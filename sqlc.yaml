@@ -1,0 +1,26 @@
+version: "2"
+sql:
+  - engine: postgresql
+    schema: services/inventory/db/migrations
+    queries: services/inventory/db/queries.sql
+    gen:
+      go:
+        package: inventorydb
+        out: services/inventory/db/generated
+        sql_package: pgx/v5
+  - engine: postgresql
+    schema: services/checkout/db/migrations
+    queries: services/checkout/db/queries.sql
+    gen:
+      go:
+        package: checkoutdb
+        out: services/checkout/db/generated
+        sql_package: pgx/v5
+  - engine: postgresql
+    schema: services/catalog/db/migrations
+    queries: services/catalog/db/queries.sql
+    gen:
+      go:
+        package: catalogdb
+        out: services/catalog/db/generated
+        sql_package: pgx/v5

@@ -1,0 +1,16 @@
+openapi: 3.0.3
+info:
+  title: Blinkut API
+  version: 0.1.0
+paths:
+  /healthz:
+    get:
+      summary: Check process liveness
+      responses:
+        "200":
+          description: The service is running.
+          content:
+            text/plain:
+              schema:
+                type: string
+                example: ok
