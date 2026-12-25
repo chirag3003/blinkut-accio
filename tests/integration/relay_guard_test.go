@@ -44,87 +44,69 @@ func TestRelayRequiredRoutes(t *testing.T) {
 		}
 	})
 
-	t.Run("a NACK beside a routing failure spends no attempt", func(t *testing.T) {
-		EvalSetup(t, gw, "s1", "refused", 5, 1)
-		EvalSetup(t, gw, "s1", "returned", 5, 1)
-		ReadStream(t, s, inventoryStream, 10*time.Second, StockVersion("s1", "returned", 1))
+	t.Run("a NACK beside a returned event spends no attempt", func(t *testing.T) {
+		// An exchange of its own, which no topology repair touches: "order.expired"
+		// is refused by a full queue and "order.nomatch" matches nothing.
 		WithBroker(t, s, func(ch *amqp.Channel) error {
-			if _, err := ch.QueueDeclare("refuse", true, false, false, false, amqp.Table{
-				"x-max-length": 0, "x-overflow": "reject-publish",
-			}); err != nil {
+			if err := ch.ExchangeDeclare("guard.events", "topic", false, false, false, false, nil); err != nil {
 				return err
 			}
-			if err := ch.QueueBind("refuse", "stock.initialized", "inventory.events", false, nil); err != nil {
-				return err
+			for name, args := range map[string]amqp.Table{
+				"guard.refuse": {"x-max-length": 0, "x-overflow": "reject-publish"},
+				"guard.copies": nil,
+			} {
+				if _, err := ch.QueueDeclare(name, true, false, false, false, args); err != nil {
+					return err
+				}
+				if err := ch.QueueBind(name, "order.expired", "guard.events", false, nil); err != nil {
+					return err
+				}
 			}
-			if err := ch.QueueUnbind("tap", "#", "inventory.events", nil); err != nil {
-				return err
-			}
-			return ch.QueueUnbind(inventoryStream, "#", "inventory.events", nil)
+			return nil
 		})
-		// One transaction, so that one batch holds both.
-		if _, err := sale.Pool.Exec(t.Context(), `
-			INSERT INTO inventory.outbox_events
-				(event_id, aggregate_type, aggregate_id, aggregate_version, event_type, routing_key, payload)
-			SELECT id, aggregate_type, aggregate_id, 2, event_type,
-				CASE WHEN aggregate_id->>'product_id' = 'refused' THEN routing_key ELSE 'stock.other' END,
-				payload || jsonb_build_object('event_id', id, 'aggregate_version', 2)
-			FROM inventory.outbox_events, LATERAL (SELECT gen_random_uuid() AS id WHERE aggregate_version > 0) ids
-			WHERE aggregate_id->>'product_id' IN ('refused', 'returned')`); err != nil {
-			t.Fatal(err)
+		// Both rows exist before the relay starts, so one batch holds them.
+		refused := addExpiredOrder(t, sale.Pool, "order.expired")
+		returned := addExpiredOrder(t, sale.Pool, "order.nomatch")
+		t.Setenv("OUTBOX_MAX_ATTEMPTS", "2")
+		startCheckoutRelay(t, s, "guard.events")
+
+		WithBroker(t, s, func(ch *amqp.Channel) error {
+			// Each batch leaves one copy of the refused event here.
+			copies := 0
+			Eventually(t, 15*time.Second, func() bool {
+				d, ok, err := ch.Get("guard.copies", true)
+				if err != nil {
+					t.Fatal(err)
+				}
+				if ok && d.MessageId == refused {
+					copies++
+				}
+				return copies == 3
+			})
+			for id, reason := range map[string]string{
+				refused: "publication outcome unknown", returned: "no route from the exchange",
+			} {
+				Eventually(t, 10*time.Second, func() bool { return checkoutRow(t, sale.Pool, id).LastError == reason })
+				if r := checkoutRow(t, sale.Pool, id); r.Attempts != 0 {
+					t.Fatalf("spent an attempt: %+v", r)
+				}
+			}
+			// Without the return, the same refusal counts against its event.
+			return ch.QueueBind("guard.copies", "order.nomatch", "guard.events", false, nil)
+		})
+		Eventually(t, 15*time.Second, func() bool { return checkoutRow(t, sale.Pool, refused).Status == "DEAD_LETTER" })
+		if r := checkoutRow(t, sale.Pool, refused); r.LastError != "rejected by the broker" {
+			t.Fatalf("the broker did not NACK: %+v", r)
 		}
-		ReadStream(t, s, inventoryStream, 10*time.Second, StockVersion("s1", "returned", 2))
-		Eventually(t, 10*time.Second, func() bool {
-			return StockOutboxRow(t, sale.Pool, "s1", "refused", 2).Status == "DEAD_LETTER"
-		})
-		WithBroker(t, s, func(ch *amqp.Channel) error {
-			_, err := ch.QueueDelete("refuse", false, false, false)
-			return err
-		})
-		EvalSetup(t, gw, "s1", "sentinel", 5, 1)
-		all := ReadStream(t, s, inventoryStream, 10*time.Second, StockVersion("s1", "sentinel", 1))
-		// The stream keeps a refused event once per attempt made with its binding.
-		if v := versions(OfStock(all, "s1", "refused")); !slices.Equal(v, []int64{1, 2, 2}) {
-			t.Fatalf("want both attempts made with intact routing, got versions %v", v)
+		Eventually(t, 10*time.Second, func() bool { return checkoutRow(t, sale.Pool, returned).Status == "PUBLISHED" })
+		if r := checkoutRow(t, sale.Pool, returned); r.Attempts != 0 {
+			t.Fatalf("spent an attempt: %+v", r)
 		}
 	})
 
 	t.Run("no order event is published past a missing notification binding", func(t *testing.T) {
-		broker, err := rabbitmq.New(s.RabbitMQURL, 5*time.Second, 5*time.Second)
-		if err != nil {
-			t.Fatal(err)
-		}
-		relay, err := outbox.New(s.DatabaseURL, broker, "checkout.outbox_events", rabbitmq.CheckoutExchange)
-		if err != nil {
-			t.Fatal(err)
-		}
-		ctx, stop := context.WithCancel(t.Context())
-		done := make(chan struct{})
-		go func() { defer close(done); relay.Run(ctx) }()
-		t.Cleanup(func() { stop(); <-done })
-		orderID := uuid.New()
-		expire := func(version int64) string {
-			t.Helper()
-			env, err := events.NewOrderCreated(version, events.OrderEventData{
-				OrderID: orderID, UserID: uuid.New(), ReservationID: uuid.New(), StoreID: "s1", ProductID: "milk",
-				ProductName: "Milk", Qty: 1, UnitPrice: 100, Amount: 100, Currency: "INR",
-			}, "corr", time.Now())
-			if err != nil {
-				t.Fatal(err)
-			}
-			env.EventType = "OrderExpired"
-			payload, err := json.Marshal(env)
-			if err != nil {
-				t.Fatal(err)
-			}
-			if _, err := sale.Pool.Exec(t.Context(), `INSERT INTO checkout.outbox_events
-				(event_id, aggregate_type, aggregate_id, aggregate_version, event_type, routing_key, payload)
-				VALUES ($1, 'order', $2, $3, 'OrderExpired', 'order.expired', $4)`,
-				env.EventID, []byte(env.AggregateID), version, payload); err != nil {
-				t.Fatal(err)
-			}
-			return env.EventID.String()
-		}
+		startCheckoutRelay(t, s, rabbitmq.CheckoutExchange)
+		orderExpired := func() string { return addExpiredOrder(t, sale.Pool, "order.expired") }
 		WithBroker(t, s, func(ch *amqp.Channel) error {
 			queued := func(id string) {
 				t.Helper()
@@ -139,13 +121,45 @@ func TestRelayRequiredRoutes(t *testing.T) {
 					return ok
 				})
 			}
-			queued(expire(1))
+			queued(orderExpired())
 			if err := ch.QueueUnbind("notification.queue", "order.expired", "checkout.events", nil); err != nil {
 				return err
 			}
-			queued(expire(2))
+			queued(orderExpired())
 			return nil
 		})
+	})
+
+	t.Run("no event is published to a classic queue that replaced a stream", func(t *testing.T) {
+		EvalSetup(t, gw, "s1", "replaced", 5, 1)
+		ReadStream(t, s, inventoryStream, 10*time.Second, StockVersion("s1", "replaced", 1))
+		WithBroker(t, s, func(ch *amqp.Channel) error {
+			if _, err := ch.QueueDelete(inventoryStream, false, false, false); err != nil {
+				return err
+			}
+			_, err := ch.QueueDeclare(inventoryStream, true, false, false, false, nil)
+			return err
+		})
+		EvalSetup(t, gw, "s1", "replaced", 5, 1)
+		logged := []byte("declare stream inventory.stream")
+		Eventually(t, 10*time.Second, func() bool {
+			status := StockOutboxRow(t, sale.Pool, "s1", "replaced", 2).Status
+			if status == "PUBLISHED" {
+				t.Fatal("published although the stream is gone")
+			}
+			return status == "PENDING" && bytes.Contains(sale.Inventories[0].Logs(t), logged)
+		})
+		if r := StockOutboxRow(t, sale.Pool, "s1", "replaced", 2); r.Attempts != 0 {
+			t.Fatalf("spent an attempt: %+v", r)
+		}
+		WithBroker(t, s, func(ch *amqp.Channel) error {
+			queued, err := ch.QueueDelete(inventoryStream, false, false, false)
+			if queued != 0 {
+				t.Fatalf("%d events reached the classic queue", queued)
+			}
+			return err
+		})
+		ReadStream(t, s, inventoryStream, 30*time.Second, StockVersion("s1", "replaced", 2))
 	})
 }
 
@@ -293,6 +307,57 @@ func TestRelayStalledLeader(t *testing.T) {
 	if !slices.Equal(versions(got), []int64{1, 2, 3}) {
 		t.Fatalf("the stalled leader started a publish after losing leadership: %v", versions(got))
 	}
+}
+
+// startCheckoutRelay relays checkout's outbox to exchange until the test ends.
+func startCheckoutRelay(t *testing.T, s *Stack, exchange string) {
+	t.Helper()
+	broker, err := rabbitmq.New(s.RabbitMQURL, 5*time.Second, 5*time.Second)
+	if err != nil {
+		t.Fatal(err)
+	}
+	relay, err := outbox.New(s.DatabaseURL, broker, "checkout.outbox_events", exchange)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ctx, stop := context.WithCancel(t.Context())
+	done := make(chan struct{})
+	go func() { defer close(done); relay.Run(ctx) }()
+	t.Cleanup(func() { stop(); <-done })
+}
+
+// addExpiredOrder writes one order's OrderExpired event and returns its ID.
+func addExpiredOrder(t *testing.T, pool *pgxpool.Pool, routingKey string) string {
+	t.Helper()
+	orderID := uuid.New()
+	env, err := events.NewOrderCreated(1, events.OrderEventData{
+		OrderID: orderID, UserID: uuid.New(), ReservationID: uuid.New(), StoreID: "s1", ProductID: "milk",
+		ProductName: "Milk", Qty: 1, UnitPrice: 100, Amount: 100, Currency: "INR",
+	}, "corr", time.Now())
+	if err != nil {
+		t.Fatal(err)
+	}
+	env.EventType = "OrderExpired"
+	payload, err := json.Marshal(env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := pool.Exec(t.Context(), `INSERT INTO checkout.outbox_events
+		(event_id, aggregate_type, aggregate_id, aggregate_version, event_type, routing_key, payload)
+		VALUES ($1, 'order', $2, 1, 'OrderExpired', $3, $4)`,
+		env.EventID, []byte(env.AggregateID), routingKey, payload); err != nil {
+		t.Fatal(err)
+	}
+	return env.EventID.String()
+}
+
+func checkoutRow(t *testing.T, pool *pgxpool.Pool, eventID string) (r OutboxRow) {
+	t.Helper()
+	if err := pool.QueryRow(t.Context(), `SELECT status, COALESCE(last_error, ''), attempt_count
+		FROM checkout.outbox_events WHERE event_id = $1`, eventID).Scan(&r.Status, &r.LastError, &r.Attempts); err != nil {
+		t.Fatal(err)
+	}
+	return r
 }
 
 func endRelaySession(t *testing.T, pool *pgxpool.Pool) {
