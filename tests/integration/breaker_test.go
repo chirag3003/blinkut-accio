@@ -131,6 +131,10 @@ func TestGatewayBreakers(t *testing.T) {
 	if sent() != before || !changed(t, gateway, "reservations", "open") {
 		t.Fatalf("an open circuit made %d calls", sent()-before)
 	}
+	// A location change also changes the cart, so it shares the circuit.
+	if res, err := tryRevalidate(t.Context(), gw, users[0].Token, awayBody); err != nil || res.Status != 503 {
+		t.Fatalf("revalidate through an open circuit: %d %s (%v)", res.Status, res.Body, err)
+	}
 	// Cart reads go to the same service through their own circuit.
 	req, err := http.NewRequestWithContext(t.Context(), http.MethodGet, gw+"/api/cart", nil)
 	if err != nil {

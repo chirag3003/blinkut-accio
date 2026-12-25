@@ -11,6 +11,8 @@ const (
 	RoutingReservationReleased = "reservation.released"
 	QuantityIncreased          = "QUANTITY_INCREASED"
 	QuantityDecreased          = "QUANTITY_DECREASED"
+	MigrationSource            = "MIGRATION_SOURCE"
+	MigrationDestination       = "MIGRATION_DESTINATION"
 )
 
 type StockAdjustedData struct {

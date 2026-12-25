@@ -94,6 +94,7 @@ func (c rateLimitConfig) policies() []routePolicy {
 			routes: []string{
 				"POST /api/cart/reserve",
 				"GET /api/cart",
+				"POST /api/cart/revalidate",
 				"PATCH /api/cart/reservations/:id",
 				"DELETE /api/cart/reservations/:id",
 				"POST /api/checkout",

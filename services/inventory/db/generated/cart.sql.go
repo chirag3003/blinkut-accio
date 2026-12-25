@@ -112,6 +112,27 @@ func (q *Queries) LockOwnedReservation(ctx context.Context, arg LockOwnedReserva
 	return i, err
 }
 
+const moveReservation = `-- name: MoveReservation :execrows
+UPDATE inventory.reservations
+SET store_id = $1, updated_at = clock_timestamp()
+WHERE id = $2 AND store_id = $3 AND status = 'ACTIVE'
+`
+
+type MoveReservationParams struct {
+	Destination string
+	ID          pgtype.UUID
+	Source      string
+}
+
+// The expected source store guards the transfer. Price and deadline stay.
+func (q *Queries) MoveReservation(ctx context.Context, arg MoveReservationParams) (int64, error) {
+	result, err := q.db.Exec(ctx, moveReservation, arg.Destination, arg.ID, arg.Source)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const setReservationQuantity = `-- name: SetReservationQuantity :exec
 UPDATE inventory.reservations
 SET qty = $2, updated_at = clock_timestamp()

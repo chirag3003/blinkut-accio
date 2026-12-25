@@ -23,3 +23,9 @@ FROM locked;
 UPDATE inventory.reservations
 SET qty = $2, updated_at = clock_timestamp()
 WHERE id = $1;
+
+-- name: MoveReservation :execrows
+-- The expected source store guards the transfer. Price and deadline stay.
+UPDATE inventory.reservations
+SET store_id = @destination, updated_at = clock_timestamp()
+WHERE id = @id AND store_id = @source AND status = 'ACTIVE';

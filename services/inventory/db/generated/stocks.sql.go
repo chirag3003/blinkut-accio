@@ -126,6 +126,45 @@ type InsertSeedStocksParams struct {
 	Version      int64
 }
 
+const lockStocksForMove = `-- name: LockStocksForMove :many
+SELECT store_id, available
+FROM inventory.stocks
+WHERE product_id = $1 AND store_id = ANY($2::text[])
+ORDER BY store_id COLLATE "C"
+FOR NO KEY UPDATE
+`
+
+type LockStocksForMoveParams struct {
+	ProductID string
+	StoreIds  []string
+}
+
+type LockStocksForMoveRow struct {
+	StoreID   string
+	Available int64
+}
+
+// Locks in key order, byte-wise like the sweeper's sort.
+func (q *Queries) LockStocksForMove(ctx context.Context, arg LockStocksForMoveParams) ([]LockStocksForMoveRow, error) {
+	rows, err := q.db.Query(ctx, lockStocksForMove, arg.ProductID, arg.StoreIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []LockStocksForMoveRow
+	for rows.Next() {
+		var i LockStocksForMoveRow
+		if err := rows.Scan(&i.StoreID, &i.Available); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const reserveStock = `-- name: ReserveStock :one
 UPDATE inventory.stocks
 SET available = available - $1,

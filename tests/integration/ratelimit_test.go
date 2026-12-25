@@ -59,7 +59,7 @@ func TestRateLimitsAcrossReplicasDevicesAndRoutes(t *testing.T) {
 		var req *http.Request
 		var err error
 		resID := "00000000-0000-0000-0000-000000000099"
-		switch i % 5 {
+		switch i % 6 {
 		case 0:
 			req, err = http.NewRequestWithContext(t.Context(), http.MethodGet, gw+"/api/cart", nil)
 		case 1:
@@ -70,6 +70,9 @@ func TestRateLimitsAcrossReplicasDevicesAndRoutes(t *testing.T) {
 			req.Header.Set("Content-Type", "application/json")
 		case 3:
 			req, err = http.NewRequestWithContext(t.Context(), http.MethodDelete, gw+"/api/cart/reservations/"+resID, nil)
+		case 4:
+			req, err = http.NewRequestWithContext(t.Context(), http.MethodPost, gw+"/api/cart/revalidate", bytes.NewBufferString(`{}`))
+			req.Header.Set("Content-Type", "application/json")
 		default:
 			req, err = http.NewRequestWithContext(t.Context(), http.MethodPost, gw+"/api/checkout", bytes.NewBufferString(`{}`))
 			req.Header.Set("Content-Type", "application/json")

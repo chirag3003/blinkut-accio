@@ -94,8 +94,9 @@ func registerRoutes(app *fiber.App, r *service.Resources) error {
 	reserve := &reserver{pool: r.Pools["customer"], stores: stores, room: room, ttl: reservationTTL, keyTTL: keyTTL}
 	app.Post("/api/cart/reserve", auth.RequireCustomer(verifier), reservations.Handler, reserve.handle)
 	// A cancel is a Reservation Release, so it keeps the critical pool.
-	cart := &cartHandler{pool: r.Pools["customer"], critical: r.Pools["critical"]}
+	cart := &cartHandler{pool: r.Pools["customer"], critical: r.Pools["critical"], stores: stores}
 	app.Get("/api/cart", auth.RequireCustomer(verifier), cart.read)
+	app.Post("/api/cart/revalidate", auth.RequireCustomer(verifier), reservations.Handler, cart.revalidate)
 	app.Patch("/api/cart/reservations/:id", auth.RequireCustomer(verifier), cart.changeQuantity)
 	app.Delete("/api/cart/reservations/:id", auth.RequireCustomer(verifier), cart.cancel)
 	return nil

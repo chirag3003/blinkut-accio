@@ -102,6 +102,7 @@ func registerRoutes(app *fiber.App, r *service.Resources) error {
 	}).register(app)
 	app.Post("/api/cart/reserve", requireCustomer, cartCheckoutLimit, reservations.Handler, cartChanges.forward("/api/cart/reserve"))
 	app.Get("/api/cart", requireCustomer, cartCheckoutLimit, inventory.via(cartCircuit).forward("/api/cart"))
+	app.Post("/api/cart/revalidate", requireCustomer, cartCheckoutLimit, reservations.Handler, cartChanges.forward("/api/cart/revalidate"))
 	app.Patch("/api/cart/reservations/:id", requireCustomer, cartCheckoutLimit, cartChanges.forwardParam("/api/cart/reservations/", "id"))
 	app.Delete("/api/cart/reservations/:id", requireCustomer, cartCheckoutLimit, cartChanges.forwardParam("/api/cart/reservations/", "id"))
 	app.Post("/api/checkout", requireCustomer, cartCheckoutLimit, checkouts.Handler, checkout.via(checkoutCircuit).forward("/api/checkout"))

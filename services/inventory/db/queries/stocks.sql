@@ -67,3 +67,11 @@ WHERE store_id = ANY(@store_ids::text[]);
 -- name: InsertSeedStocks :copyfrom
 INSERT INTO inventory.stocks (store_id, product_id, total_stocked, available, reserved, sold, version)
 VALUES ($1, $2, $3, $4, $5, $6, $7);
+
+-- name: LockStocksForMove :many
+-- Locks in key order, byte-wise like the sweeper's sort.
+SELECT store_id, available
+FROM inventory.stocks
+WHERE product_id = @product_id AND store_id = ANY(@store_ids::text[])
+ORDER BY store_id COLLATE "C"
+FOR NO KEY UPDATE;
