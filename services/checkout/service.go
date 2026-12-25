@@ -34,7 +34,12 @@ func (s *checkoutService) checkout(ctx context.Context, userID, resID uuid.UUID,
 	if done != nil {
 		return *done, nil
 	}
+	return s.initiate(ctx, userID, resID, key, lease)
+}
 
+// initiate runs the remaining steps under a lease, up to PAYMENT_INITIATED.
+// Requests and the recovery worker both enter here.
+func (s *checkoutService) initiate(ctx context.Context, userID, resID uuid.UUID, key string, lease *sagaLease) (checkoutResponse, error) {
 	// Step 2: Bind the reservation in Inventory when not yet locked.
 	if lease.Step == stepOrderCreated {
 		snap, err := s.inventory.bindReservation(ctx, resID, userID, lease.OrderID, lease.AttemptID)

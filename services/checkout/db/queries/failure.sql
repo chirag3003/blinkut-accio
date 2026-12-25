@@ -133,6 +133,8 @@ WHERE id = @id
 RETURNING *;
 
 -- name: ClaimTimedOutPayments :many
+-- Without a failure to back off from, next_retry_at is only the next provider
+-- query, which must not delay the deadline.
 WITH due AS (
     SELECT s.id
     FROM checkout.sagas s
@@ -142,7 +144,7 @@ WITH due AS (
       AND a.payment_status = 'PENDING'
       AND a.payment_deadline IS NOT NULL
       AND a.payment_deadline <= clock_timestamp()
-      AND s.next_retry_at <= clock_timestamp()
+      AND (s.retry_count = 0 OR s.next_retry_at <= clock_timestamp())
       AND (s.lease_owner IS NULL OR s.lease_expires_at <= clock_timestamp())
     ORDER BY a.payment_deadline, s.id
     LIMIT @batch_size

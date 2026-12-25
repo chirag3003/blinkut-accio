@@ -221,6 +221,7 @@ func claimRetryCheckout(ctx context.Context, q *checkoutdb.Queries, order checko
 		ID:               pgUUID(sagaID),
 		OrderID:          order.ID,
 		PaymentAttemptID: pgUUID(attemptID),
+		CorrelationID:    pgText(telemetry.CorrelationID(ctx)),
 		LeaseOwner:       pgUUID(owner),
 		LeaseSeconds:     leaseTTL.Seconds(),
 	}); err != nil {

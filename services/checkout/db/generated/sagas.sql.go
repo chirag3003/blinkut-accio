@@ -145,24 +145,29 @@ func (q *Queries) CompleteConfirmation(ctx context.Context, arg CompleteConfirma
 }
 
 const completeInitiationSagaStep = `-- name: CompleteInitiationSagaStep :execrows
-UPDATE checkout.sagas
+UPDATE checkout.sagas s
 SET current_step = 'PAYMENT_INITIATED',
+    next_retry_at = least(clock_timestamp() + make_interval(secs => $1::float8), a.payment_deadline),
+    retry_count = 0,
     lease_owner = NULL,
     lease_expires_at = NULL,
     last_error = NULL,
     updated_at = now()
-WHERE id = $1
-  AND current_step = 'INVENTORY_LOCKED'
-  AND lease_owner = $2
+FROM checkout.payment_attempts a
+WHERE s.id = $2 AND a.id = s.payment_attempt_id
+  AND s.current_step = 'INVENTORY_LOCKED'
+  AND s.lease_owner = $3
 `
 
 type CompleteInitiationSagaStepParams struct {
-	ID         pgtype.UUID
-	LeaseOwner pgtype.UUID
+	ReconcileAfter float64
+	ID             pgtype.UUID
+	LeaseOwner     pgtype.UUID
 }
 
+// Next due for a provider query, or at the payment deadline if that is sooner.
 func (q *Queries) CompleteInitiationSagaStep(ctx context.Context, arg CompleteInitiationSagaStepParams) (int64, error) {
-	result, err := q.db.Exec(ctx, completeInitiationSagaStep, arg.ID, arg.LeaseOwner)
+	result, err := q.db.Exec(ctx, completeInitiationSagaStep, arg.ReconcileAfter, arg.ID, arg.LeaseOwner)
 	if err != nil {
 		return 0, err
 	}
@@ -182,11 +187,11 @@ func (q *Queries) DeleteSagasByOrder(ctx context.Context, orderID pgtype.UUID) e
 const insertSaga = `-- name: InsertSaga :exec
 INSERT INTO checkout.sagas (
     id, order_id, payment_attempt_id, current_step, status,
-    lease_owner, lease_expires_at
+    correlation_id, lease_owner, lease_expires_at
 )
 VALUES (
     $1, $2, $3, 'ORDER_CREATED', 'IN_PROGRESS',
-    $4, clock_timestamp() + make_interval(secs => $5::double precision)
+    $4, $5, clock_timestamp() + make_interval(secs => $6::double precision)
 )
 `
 
@@ -194,6 +199,7 @@ type InsertSagaParams struct {
 	ID               pgtype.UUID
 	OrderID          pgtype.UUID
 	PaymentAttemptID pgtype.UUID
+	CorrelationID    pgtype.Text
 	LeaseOwner       pgtype.UUID
 	LeaseSeconds     float64
 }
@@ -203,6 +209,7 @@ func (q *Queries) InsertSaga(ctx context.Context, arg InsertSagaParams) error {
 		arg.ID,
 		arg.OrderID,
 		arg.PaymentAttemptID,
+		arg.CorrelationID,
 		arg.LeaseOwner,
 		arg.LeaseSeconds,
 	)
@@ -283,20 +290,26 @@ SET lease_owner = NULL,
     lease_expires_at = NULL,
     retry_count = retry_count + 1,
     last_error = $1,
-    next_retry_at = clock_timestamp(),
+    next_retry_at = clock_timestamp() + make_interval(secs => $2::float8),
     updated_at = now()
-WHERE id = $2
-  AND lease_owner = $3
+WHERE id = $3
+  AND lease_owner = $4
 `
 
 type ReleaseSagaLeaseParams struct {
 	LastError  pgtype.Text
+	Delay      float64
 	ID         pgtype.UUID
 	LeaseOwner pgtype.UUID
 }
 
 func (q *Queries) ReleaseSagaLease(ctx context.Context, arg ReleaseSagaLeaseParams) (int64, error) {
-	result, err := q.db.Exec(ctx, releaseSagaLease, arg.LastError, arg.ID, arg.LeaseOwner)
+	result, err := q.db.Exec(ctx, releaseSagaLease,
+		arg.LastError,
+		arg.Delay,
+		arg.ID,
+		arg.LeaseOwner,
+	)
 	if err != nil {
 		return 0, err
 	}

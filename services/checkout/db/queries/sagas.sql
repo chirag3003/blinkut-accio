@@ -1,11 +1,11 @@
 -- name: InsertSaga :exec
 INSERT INTO checkout.sagas (
     id, order_id, payment_attempt_id, current_step, status,
-    lease_owner, lease_expires_at
+    correlation_id, lease_owner, lease_expires_at
 )
 VALUES (
     @id, @order_id, @payment_attempt_id, 'ORDER_CREATED', 'IN_PROGRESS',
-    @lease_owner, clock_timestamp() + make_interval(secs => @lease_seconds::double precision)
+    @correlation_id, @lease_owner, clock_timestamp() + make_interval(secs => @lease_seconds::double precision)
 );
 
 -- name: LockSagaByAttempt :one
@@ -41,15 +41,19 @@ WHERE id = @id
   AND lease_owner = @lease_owner;
 
 -- name: CompleteInitiationSagaStep :execrows
-UPDATE checkout.sagas
+-- Next due for a provider query, or at the payment deadline if that is sooner.
+UPDATE checkout.sagas s
 SET current_step = 'PAYMENT_INITIATED',
+    next_retry_at = least(clock_timestamp() + make_interval(secs => @reconcile_after::float8), a.payment_deadline),
+    retry_count = 0,
     lease_owner = NULL,
     lease_expires_at = NULL,
     last_error = NULL,
     updated_at = now()
-WHERE id = @id
-  AND current_step = 'INVENTORY_LOCKED'
-  AND lease_owner = @lease_owner;
+FROM checkout.payment_attempts a
+WHERE s.id = @id AND a.id = s.payment_attempt_id
+  AND s.current_step = 'INVENTORY_LOCKED'
+  AND s.lease_owner = @lease_owner;
 
 -- name: ReleaseSagaLease :execrows
 UPDATE checkout.sagas
@@ -57,7 +61,7 @@ SET lease_owner = NULL,
     lease_expires_at = NULL,
     retry_count = retry_count + 1,
     last_error = @last_error,
-    next_retry_at = clock_timestamp(),
+    next_retry_at = clock_timestamp() + make_interval(secs => @delay::float8),
     updated_at = now()
 WHERE id = @id
   AND lease_owner = @lease_owner;

@@ -40,11 +40,14 @@ type sagaLease struct {
 	IsFirstBind bool
 	Amount      int64
 	Currency    string
+	RetryCount  int32
 }
 
 type checkoutSaga struct {
-	pool     *pgxpool.Pool
-	leaseTTL time.Duration
+	pool                *pgxpool.Pool
+	leaseTTL            time.Duration
+	retryBase, retryCap time.Duration
+	reconcileAfter      time.Duration
 }
 
 // claimCheckout atomically validates the idempotency key and either returns
@@ -114,6 +117,7 @@ func (s *checkoutSaga) claimCheckout(ctx context.Context, userID, resID uuid.UUI
 				IsFirstBind: order.EventVersion == 0,
 				Amount:      attempt.Amount.Int64,
 				Currency:    attempt.Currency,
+				RetryCount:  saga.RetryCount,
 			}
 			return nil
 		}
@@ -143,6 +147,7 @@ func (s *checkoutSaga) claimCheckout(ctx context.Context, userID, resID uuid.UUI
 				ID:               pgUUID(sagaID),
 				OrderID:          pgUUID(orderID),
 				PaymentAttemptID: pgUUID(attemptID),
+				CorrelationID:    pgText(telemetry.CorrelationID(ctx)),
 				LeaseOwner:       pgUUID(owner),
 				LeaseSeconds:     s.leaseTTL.Seconds(),
 			}); err != nil {
@@ -278,8 +283,9 @@ func (s *checkoutSaga) recordPaymentInitiated(ctx context.Context, lease *sagaLe
 			return err
 		}
 		n, err := q.CompleteInitiationSagaStep(ctx, checkoutdb.CompleteInitiationSagaStepParams{
-			ID:         pgUUID(lease.SagaID),
-			LeaseOwner: pgUUID(lease.LeaseOwner),
+			ID:             pgUUID(lease.SagaID),
+			LeaseOwner:     pgUUID(lease.LeaseOwner),
+			ReconcileAfter: s.reconcileAfter.Seconds(),
 		})
 		if err != nil {
 			return err
@@ -344,7 +350,7 @@ func (s *checkoutSaga) abortProvisional(ctx context.Context, userID, resID uuid.
 }
 
 // releaseLease relinquishes ownership after a transient failure so the caller
-// or recovery worker can immediately retry the same attempt.
+// can immediately retry the same attempt, and the recovery worker after a backoff.
 func (s *checkoutSaga) releaseLease(ctx context.Context, lease *sagaLease, cause error) {
 	msg := ""
 	if cause != nil {
@@ -358,6 +364,7 @@ func (s *checkoutSaga) releaseLease(ctx context.Context, lease *sagaLease, cause
 			ID:         pgUUID(lease.SagaID),
 			LeaseOwner: pgUUID(lease.LeaseOwner),
 			LastError:  pgText(msg),
+			Delay:      backoff(s.retryBase, s.retryCap, lease.RetryCount).Seconds(),
 		})
 		return err
 	})

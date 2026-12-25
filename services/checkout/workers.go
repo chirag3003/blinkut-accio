@@ -84,12 +84,14 @@ func (w *outcomeWorker) processReceipts(ctx context.Context) error {
 }
 
 func (w *outcomeWorker) confirmPayments(ctx context.Context) error {
+	owner := pgUUID(uuid.New())
 	rows, err := checkoutdb.New(w.pool).ClaimConfirmations(ctx, checkoutdb.ClaimConfirmationsParams{
-		Owner: pgUUID(uuid.New()), Ttl: w.lease.Seconds(), BatchSize: w.batch,
+		Owner: owner, Ttl: w.lease.Seconds(), BatchSize: w.batch,
 	})
-	if err != nil {
+	if err != nil || len(rows) == 0 {
 		return err
 	}
+	defer keepLeases(ctx, w.pool, owner, w.lease)()
 	var jobs sync.WaitGroup
 	for _, row := range rows {
 		jobs.Go(func() { w.confirmPayment(telemetry.WithCorrelationID(ctx, row.CorrelationID.String), row) })
