@@ -50,7 +50,7 @@ func backoff(base, cap time.Duration, retries int32) time.Duration {
 	for ; retries > 0 && delay < cap; retries-- {
 		delay += min(delay, cap-delay)
 	}
-	return delay - time.Duration(rand.Float64()*float64(delay)/4)
+	return delay + time.Duration(rand.Float64()*float64(min(delay/4, cap-delay)))
 }
 
 func scan(ctx context.Context, interval time.Duration, run func(context.Context) error) {

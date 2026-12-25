@@ -16,7 +16,7 @@ import (
 
 func TestCheckout(t *testing.T) {
 	s := NewStack(t)
-	cs := StartCheckout(t, s, 1)
+	cs := StartCheckout(t, s, 1, "MOCK_PAYMENT_PROFILE=manual")
 	gw := cs.Gateways[0].URL
 
 	t.Run("a Customer checks out a Reservation and polls the pending order", func(t *testing.T) {

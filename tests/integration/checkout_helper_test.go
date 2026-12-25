@@ -52,7 +52,7 @@ func StartCheckout(t *testing.T, s *Stack, replicas int, checkoutEnv ...string) 
 			"PROXY_TIMEOUT=15s",
 		)...)
 		jwks := "JWKS_URL=" + gateway.URL + "/.well-known/jwks.json"
-		checkout.Restart(t, jwks)
+		checkout.Restart(t, jwks, "GATEWAY_URL="+gateway.URL)
 		cs.Checkouts = append(cs.Checkouts, checkout)
 		cs.Gateways = append(cs.Gateways, gateway)
 	}

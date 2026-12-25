@@ -15,7 +15,7 @@ import (
 
 func TestCheckoutRaces(t *testing.T) {
 	s := NewStack(t)
-	cs := StartCheckout(t, s, 2)
+	cs := StartCheckout(t, s, 2, "MOCK_PAYMENT_PROFILE=manual")
 	gw0 := cs.Gateways[0].URL
 	gw1 := cs.Gateways[1].URL
 	gateway := func(i int) string { return cs.Gateways[i%2].URL }

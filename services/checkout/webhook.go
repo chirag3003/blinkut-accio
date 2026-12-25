@@ -6,7 +6,6 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"errors"
-	"os"
 	"time"
 	"unicode/utf8"
 
@@ -51,8 +50,7 @@ func digest(secret []byte, stamp string, body []byte) []byte {
 	return mac.Sum(nil)
 }
 
-func receiveWebhook(pool *pgxpool.Pool, timeout time.Duration) (fiber.Handler, error) {
-	secret := []byte(os.Getenv("PAYMENT_WEBHOOK_SECRET"))
+func receiveWebhook(pool *pgxpool.Pool, timeout time.Duration, secret []byte) (fiber.Handler, error) {
 	if len(secret) == 0 {
 		return nil, errors.New("PAYMENT_WEBHOOK_SECRET is required")
 	}

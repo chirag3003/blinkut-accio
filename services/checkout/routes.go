@@ -18,12 +18,16 @@ func registerRoutes(app *fiber.App, r *service.Resources) error {
 	if err != nil {
 		return err
 	}
-	mockProfile, err := loadMockProfile()
+	provider, err := newMockProvider(r.Pools["payments"])
 	if err != nil {
 		return err
 	}
 
-	receive, err := receiveWebhook(r.Pools["payments"], r.Config.ProxyTimeout)
+	dispatcher, err := newDispatcher(r.Pools["payments"])
+	if err != nil {
+		return err
+	}
+	receive, err := receiveWebhook(r.Pools["payments"], r.Config.ProxyTimeout, dispatcher.secret)
 	if err != nil {
 		return err
 	}
@@ -45,12 +49,14 @@ func registerRoutes(app *fiber.App, r *service.Resources) error {
 	})
 
 	var workers sync.WaitGroup
+	workers.Go(func() { scan(vCtx, dispatcher.interval, dispatcher.dispatch) })
 	workers.Go(func() { scan(vCtx, worker.interval, worker.processReceipts) })
 	workers.Go(func() { scan(vCtx, worker.interval, worker.confirmPayments) })
 
 	app.Hooks().OnPostShutdown(func(error) error {
 		stopVerifier()
 		workers.Wait()
+		dispatcher.client.CloseIdleConnections()
 		invClient.closeIdleConnections()
 		return nil
 	})
@@ -59,7 +65,7 @@ func registerRoutes(app *fiber.App, r *service.Resources) error {
 		pool:      r.Pools["customer"],
 		saga:      &checkoutSaga{pool: r.Pools["customer"], leaseTTL: leaseTTL},
 		inventory: invClient,
-		provider:  newMockProvider(r.Pools["payments"], mockProfile),
+		provider:  provider,
 	}
 	h := &checkoutHandler{svc: svc}
 

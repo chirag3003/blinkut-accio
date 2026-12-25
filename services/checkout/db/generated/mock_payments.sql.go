@@ -12,25 +12,14 @@ import (
 )
 
 const getMockPaymentByAttempt = `-- name: GetMockPaymentByAttempt :one
-SELECT payment_id, payment_attempt_id, order_id, amount, currency, scenario, status, created_at
+SELECT payment_id, payment_attempt_id, order_id, amount, currency, scenario, status, created_at, updated_at, resolves_at
 FROM checkout.mock_payments
 WHERE payment_attempt_id = $1
 `
 
-type GetMockPaymentByAttemptRow struct {
-	PaymentID        string
-	PaymentAttemptID pgtype.UUID
-	OrderID          pgtype.UUID
-	Amount           int64
-	Currency         string
-	Scenario         string
-	Status           string
-	CreatedAt        pgtype.Timestamptz
-}
-
-func (q *Queries) GetMockPaymentByAttempt(ctx context.Context, paymentAttemptID pgtype.UUID) (GetMockPaymentByAttemptRow, error) {
+func (q *Queries) GetMockPaymentByAttempt(ctx context.Context, paymentAttemptID pgtype.UUID) (CheckoutMockPayment, error) {
 	row := q.db.QueryRow(ctx, getMockPaymentByAttempt, paymentAttemptID)
-	var i GetMockPaymentByAttemptRow
+	var i CheckoutMockPayment
 	err := row.Scan(
 		&i.PaymentID,
 		&i.PaymentAttemptID,
@@ -40,17 +29,19 @@ func (q *Queries) GetMockPaymentByAttempt(ctx context.Context, paymentAttemptID 
 		&i.Scenario,
 		&i.Status,
 		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.ResolvesAt,
 	)
 	return i, err
 }
 
 const insertMockPayment = `-- name: InsertMockPayment :one
 INSERT INTO checkout.mock_payments (
-    payment_id, payment_attempt_id, order_id, amount, currency, scenario, status
+    payment_id, payment_attempt_id, order_id, amount, currency, scenario, status, resolves_at
 )
-VALUES ($1, $2, $3, $4, $5, $6, 'PENDING')
+VALUES ($1, $2, $3, $4, $5, $6, 'PENDING', $7)
 ON CONFLICT (payment_attempt_id) DO NOTHING
-RETURNING payment_id, payment_attempt_id, order_id, amount, currency, scenario, status, created_at
+RETURNING payment_id, payment_attempt_id, order_id, amount, currency, scenario, status, created_at, updated_at, resolves_at
 `
 
 type InsertMockPaymentParams struct {
@@ -60,20 +51,10 @@ type InsertMockPaymentParams struct {
 	Amount           int64
 	Currency         string
 	Scenario         string
+	ResolvesAt       pgtype.Timestamptz
 }
 
-type InsertMockPaymentRow struct {
-	PaymentID        string
-	PaymentAttemptID pgtype.UUID
-	OrderID          pgtype.UUID
-	Amount           int64
-	Currency         string
-	Scenario         string
-	Status           string
-	CreatedAt        pgtype.Timestamptz
-}
-
-func (q *Queries) InsertMockPayment(ctx context.Context, arg InsertMockPaymentParams) (InsertMockPaymentRow, error) {
+func (q *Queries) InsertMockPayment(ctx context.Context, arg InsertMockPaymentParams) (CheckoutMockPayment, error) {
 	row := q.db.QueryRow(ctx, insertMockPayment,
 		arg.PaymentID,
 		arg.PaymentAttemptID,
@@ -81,8 +62,9 @@ func (q *Queries) InsertMockPayment(ctx context.Context, arg InsertMockPaymentPa
 		arg.Amount,
 		arg.Currency,
 		arg.Scenario,
+		arg.ResolvesAt,
 	)
-	var i InsertMockPaymentRow
+	var i CheckoutMockPayment
 	err := row.Scan(
 		&i.PaymentID,
 		&i.PaymentAttemptID,
@@ -92,6 +74,25 @@ func (q *Queries) InsertMockPayment(ctx context.Context, arg InsertMockPaymentPa
 		&i.Scenario,
 		&i.Status,
 		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.ResolvesAt,
 	)
 	return i, err
+}
+
+const resolveMockPayments = `-- name: ResolveMockPayments :exec
+WITH due AS (
+    SELECT payment_id FROM checkout.mock_payments
+    WHERE status = 'PENDING' AND resolves_at <= now()
+    ORDER BY resolves_at, payment_id LIMIT $1 FOR UPDATE SKIP LOCKED
+)
+UPDATE checkout.mock_payments p
+SET status = CASE WHEN scenario = 'failure' THEN 'FAILED' ELSE 'SUCCEEDED' END,
+    updated_at = clock_timestamp()
+FROM due WHERE p.payment_id = due.payment_id
+`
+
+func (q *Queries) ResolveMockPayments(ctx context.Context, batchSize int32) error {
+	_, err := q.db.Exec(ctx, resolveMockPayments, batchSize)
+	return err
 }

@@ -29,6 +29,24 @@ type CheckoutMockPayment struct {
 	Status           string
 	CreatedAt        pgtype.Timestamptz
 	UpdatedAt        pgtype.Timestamptz
+	ResolvesAt       pgtype.Timestamptz
+}
+
+type CheckoutMockWebhookDelivery struct {
+	ID             pgtype.UUID
+	EventID        string
+	EventType      string
+	PaymentID      string
+	Payload        []byte
+	CorrelationID  string
+	ScheduledAt    pgtype.Timestamptz
+	Status         string
+	AttemptCount   int32
+	NextRetryAt    pgtype.Timestamptz
+	LeaseOwner     pgtype.UUID
+	LeaseExpiresAt pgtype.Timestamptz
+	LastError      pgtype.Text
+	DeliveredAt    pgtype.Timestamptz
 }
 
 type CheckoutOrder struct {

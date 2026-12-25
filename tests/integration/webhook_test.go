@@ -70,6 +70,9 @@ func TestWebhookConfirmation(t *testing.T) {
 	r := Reserve(t, gw, u.Token, "", reserveBody("s1", "cake", 2), 200, "")
 	order := Checkout(t, gw, u.Token, "buy-cake", checkoutBody(r.ReservationID), 200, "")
 	body := manualSuccess(t, cs, order.ID)
+	// A forged event with this same ID must not occupy the receipt.
+	bad := strings.Replace(body, "20000", "19999", 1)
+	postWebhook(t, gw, bad, "application/json", signature(body, webhookSecret, time.Now()), 401)
 	// Hold the reservation lock through both acknowledgements. Neither
 	// callback should wait for fulfilment, even across replicas.
 	tx, err := cs.Pool.Begin(t.Context())
@@ -90,6 +93,58 @@ func TestWebhookConfirmation(t *testing.T) {
 		t.Fatal(err)
 	}
 	expectConfirmed(t, cs, u, order.ID, "cake")
+}
+
+func TestConfirmationRecovery(t *testing.T) {
+	s := NewStack(t)
+	cs := StartCheckout(t, s, 1, "MOCK_PAYMENT_PROFILE=manual", "PAYMENT_WORKER_INTERVAL=50ms", "SAGA_LEASE_DURATION=1s")
+	gw := cs.Gateways[0].URL
+	u := EvalSetup(t, gw, "s1", "bread", 5, 1)[0]
+	r := Reserve(t, gw, u.Token, "", reserveBody("s1", "bread", 2), 200, "")
+	order := Checkout(t, gw, u.Token, "buy-bread", checkoutBody(r.ReservationID), 200, "")
+	body := manualSuccess(t, cs, order.ID)
+
+	ctx := t.Context()
+	hold, err := cs.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer hold.Rollback(ctx)
+	if _, err := hold.Exec(ctx, "SELECT id FROM inventory.reservations WHERE id=$1 FOR UPDATE", r.ReservationID); err != nil {
+		t.Fatal(err)
+	}
+	postWebhook(t, gw, body, "application/json", signature(body, webhookSecret, time.Now()), 200)
+	Eventually(t, 5*time.Second, func() bool {
+		o := GetOrder(t, gw, u.Token, order.ID, 200, "")
+		return o.PaymentStatus == "SUCCEEDED" && o.OrderStatus == "PENDING"
+	})
+
+	// Allow the sale through only once we can prevent Checkout from
+	// completing its local transaction. No lock queue ordering required.
+	local, err := cs.Pool.Begin(ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer local.Rollback(ctx)
+	if _, err := local.Exec(ctx, "SELECT id FROM checkout.orders WHERE id=$1 FOR UPDATE", order.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := hold.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	Eventually(t, 5*time.Second, func() bool {
+		return CheckStock(t, cs.Pool, "s1", "bread", 5).Sold == 2
+	})
+	cs.Checkouts[0].Kill(t)
+	if _, err := local.Exec(ctx, "UPDATE inventory.reservations SET payment_deadline=now() WHERE id=$1", r.ReservationID); err != nil {
+		t.Fatal(err)
+	}
+	if err := local.Commit(ctx); err != nil {
+		t.Fatal(err)
+	}
+	cs.Checkouts[0].Restart(t)
+	cs.Gateways[0].Restart(t)
+	expectConfirmed(t, cs, u, order.ID, "bread")
 }
 
 func TestWebhookMatching(t *testing.T) {
@@ -194,5 +249,12 @@ func TestWebhookProtection(t *testing.T) {
 		t.Fatal("webhook secret logged")
 	}
 	s.KillDependency(t, "postgres")
+	postWebhook(t, gw.URL, body, media, valid, 503)
+	co.Stop(t)
+	// Even when Checkout cannot be reached the Gateway rejects structural errors.
+	postWebhook(t, gw.URL, strings.Repeat("x", 16385), media, valid, 413)
+	postWebhook(t, gw.URL, body, "text/plain", valid, 415)
+	postWebhook(t, gw.URL, body, media, valid+"a", 401)
+	postWebhook(t, gw.URL, body, media, signature(body, webhookSecret, now.Add(6*time.Minute)), 401)
 	postWebhook(t, gw.URL, body, media, valid, 503)
 }
