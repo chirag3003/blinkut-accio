@@ -3,3 +3,54 @@
 //   sqlc v1.31.1
 
 package notificationdb
+
+import (
+	"github.com/jackc/pgx/v5/pgtype"
+)
+
+type NotificationDeadLetterEvent struct {
+	ID           pgtype.UUID
+	EventID      pgtype.UUID
+	EventType    pgtype.Text
+	ConsumerName string
+	StreamName   pgtype.Text
+	StreamOffset pgtype.Int8
+	RawPayload   []byte
+	ErrorReason  string
+	RetryCount   int32
+	Status       string
+	CreatedAt    pgtype.Timestamptz
+	ReplayedAt   pgtype.Timestamptz
+}
+
+type NotificationDelivery struct {
+	ID               pgtype.UUID
+	EventID          pgtype.UUID
+	UserID           pgtype.UUID
+	Channel          string
+	OrderID          pgtype.UUID
+	AggregateVersion int64
+	PaymentAttemptID pgtype.UUID
+	RefundID         pgtype.Text
+	NotificationType string
+	Payload          []byte
+	Status           string
+	AttemptCount     int32
+	NextRetryAt      pgtype.Timestamptz
+	LeaseOwner       pgtype.UUID
+	LeaseExpiresAt   pgtype.Timestamptz
+	LastError        pgtype.Text
+	CreatedAt        pgtype.Timestamptz
+	DeliveredAt      pgtype.Timestamptz
+	SupersededAt     pgtype.Timestamptz
+}
+
+type NotificationMockDelivery struct {
+	NotificationID    pgtype.UUID
+	UserID            pgtype.UUID
+	Channel           string
+	NotificationType  string
+	Message           string
+	ProviderMessageID pgtype.UUID
+	DeliveredAt       pgtype.Timestamptz
+}

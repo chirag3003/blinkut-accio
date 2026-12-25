@@ -1,0 +1,193 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"strings"
+
+	"blinkut/internal/events"
+	notificationdb "blinkut/services/notification/db/generated"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
+)
+
+const (
+	defaultChannel = "push"
+	consumerName   = "notification"
+	maxErrorLen    = 500
+)
+
+var notifiableEventTypes = map[string]bool{
+	"OrderConfirmed":  true,
+	"PaymentFailed":   true,
+	"OrderExpired":    true,
+	"OrderCancelled":  true,
+	"RefundInitiated": true,
+	"RefundCompleted": true,
+}
+
+type validationError struct {
+	msg string
+}
+
+func (e *validationError) Error() string { return e.msg }
+
+func validationErr(msg string) error { return &validationError{msg: msg} }
+
+type parsedEvent struct {
+	Envelope events.Envelope
+	Data     events.OrderEventData
+	Raw      []byte
+}
+
+type ingestResult struct {
+	Created      bool
+	Quarantined  bool
+	JobID        uuid.UUID
+	DeadLetterID uuid.UUID
+	Reason       string
+	Event        parsedEvent
+	EventType    string
+}
+
+// parseOrderEvent validates a raw message against the v1 event schema and the
+// notification consumer's contract.
+func parseOrderEvent(raw []byte) (parsedEvent, error) {
+	if err := events.Validate(raw); err != nil {
+		return parsedEvent{}, validationErr(truncateError(err.Error()))
+	}
+	var env events.Envelope
+	if err := json.Unmarshal(raw, &env); err != nil {
+		return parsedEvent{}, validationErr("decode envelope: " + truncateError(err.Error()))
+	}
+	if env.Producer != "checkout" || env.AggregateType != "order" {
+		return parsedEvent{}, validationErr(fmt.Sprintf("unsupported producer/aggregate %s/%s", env.Producer, env.AggregateType))
+	}
+	if !notifiableEventTypes[env.EventType] {
+		return parsedEvent{}, validationErr(fmt.Sprintf("unsupported notification event type %q", env.EventType))
+	}
+	var data events.OrderEventData
+	if err := json.Unmarshal(env.Data, &data); err != nil {
+		return parsedEvent{}, validationErr("decode order data: " + truncateError(err.Error()))
+	}
+	var aggID string
+	if err := json.Unmarshal(env.AggregateID, &aggID); err != nil || aggID != data.OrderID.String() {
+		return parsedEvent{}, validationErr("aggregate_id does not match data.order_id")
+	}
+	if data.Amount != data.Qty*data.UnitPrice {
+		return parsedEvent{}, validationErr("data.amount does not equal qty * unit_price")
+	}
+	return parsedEvent{
+		Envelope: env,
+		Data:     data,
+		Raw:      append([]byte(nil), raw...),
+	}, nil
+}
+
+// ingestMessage validates raw and either commits one unique delivery job or
+// durably quarantines raw into notification.dead_letter_events. A non-nil error
+// means PostgreSQL could not commit the decision and the caller must not ACK.
+func ingestMessage(ctx context.Context, pool *pgxpool.Pool, raw []byte) (ingestResult, error) {
+	ev, err := parseOrderEvent(raw)
+	if err != nil {
+		var ve *validationError
+		if errors.As(err, &ve) {
+			dlID, eventType, qErr := quarantineMessage(ctx, pool, raw, ve.Error())
+			if qErr != nil {
+				return ingestResult{}, qErr
+			}
+			return ingestResult{
+				Quarantined:  true,
+				DeadLetterID: dlID,
+				Reason:       ve.Error(),
+				EventType:    eventType,
+			}, nil
+		}
+		return ingestResult{}, err
+	}
+	created, jobID, err := createDeliveryJob(ctx, pool, ev)
+	if err != nil {
+		return ingestResult{}, err
+	}
+	return ingestResult{
+		Created:   created,
+		JobID:     jobID,
+		Event:     ev,
+		EventType: ev.Envelope.EventType,
+	}, nil
+}
+
+// createDeliveryJob commits one job per (event_id, user_id, channel) in a
+// transaction. Duplicate deliveries recognize the existing job and succeed.
+func createDeliveryJob(ctx context.Context, pool *pgxpool.Pool, ev parsedEvent) (bool, uuid.UUID, error) {
+	jobID := uuid.New()
+	var inserted int64
+	err := withTx(ctx, pool, func(q *notificationdb.Queries) error {
+		var err error
+		inserted, err = q.InsertDeliveryJob(ctx, notificationdb.InsertDeliveryJobParams{
+			ID:               pgUUID(jobID),
+			EventID:          pgUUID(ev.Envelope.EventID),
+			UserID:           pgUUID(ev.Data.UserID),
+			Channel:          defaultChannel,
+			OrderID:          pgUUID(ev.Data.OrderID),
+			AggregateVersion: ev.Envelope.AggregateVersion,
+			PaymentAttemptID: pgNullableUUID(ev.Data.PaymentAttemptID),
+			RefundID:         pgNullableText(ev.Data.RefundID),
+			NotificationType: ev.Envelope.EventType,
+			Payload:          ev.Raw,
+		})
+		return err
+	})
+	if err != nil {
+		return false, uuid.Nil, err
+	}
+	return inserted == 1, jobID, nil
+}
+
+// quarantineMessage stores an invalid message's exact raw bytes in
+// notification.dead_letter_events so an operator can inspect and replay it.
+func quarantineMessage(ctx context.Context, pool *pgxpool.Pool, raw []byte, reason string) (uuid.UUID, string, error) {
+	var partial struct {
+		EventID   string `json:"event_id"`
+		EventType string `json:"event_type"`
+	}
+	_ = json.Unmarshal(raw, &partial)
+
+	var eventID pgtype.UUID
+	if parsed, err := uuid.Parse(partial.EventID); err == nil {
+		eventID = pgUUID(parsed)
+	}
+	var eventType pgtype.Text
+	if partial.EventType != "" {
+		eventType = pgText(partial.EventType)
+	}
+	dlID := uuid.New()
+	payload := raw
+	if payload == nil {
+		payload = []byte{}
+	}
+	err := notificationdb.New(pool).InsertDeadLetterEvent(ctx, notificationdb.InsertDeadLetterEventParams{
+		ID:           pgUUID(dlID),
+		EventID:      eventID,
+		EventType:    eventType,
+		ConsumerName: consumerName,
+		RawPayload:   payload,
+		ErrorReason:  truncateError(reason),
+	})
+	if err != nil {
+		return uuid.Nil, "", err
+	}
+	return dlID, partial.EventType, nil
+}
+
+func truncateError(s string) string {
+	s = strings.ToValidUTF8(s, "")
+	if len(s) > maxErrorLen {
+		return strings.ToValidUTF8(s[:maxErrorLen], "")
+	}
+	return s
+}

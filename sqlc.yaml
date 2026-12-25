@@ -10,7 +10,7 @@ sql:
         sql_package: pgx/v5
   - engine: postgresql
     schema: services/notification/db/migrations
-    queries: services/notification/db/queries.sql
+    queries: services/notification/db/queries
     gen:
       go:
         package: notificationdb
