@@ -2,14 +2,18 @@ package main
 
 import (
 	"bytes"
+	"context"
 	"crypto/sha256"
 	"encoding/base64"
+	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
 	"blinkut/internal/auth"
 	"blinkut/internal/config"
 
+	"github.com/gofiber/fiber/v3"
 	"github.com/google/uuid"
 )
 
@@ -83,5 +87,167 @@ func TestIssueAccessTokenCapsAtSessionExpiry(t *testing.T) {
 	}
 	if resp.ExpiresIn != 120 {
 		t.Fatalf("expires_in = %d; want 120", resp.ExpiresIn)
+	}
+}
+
+func TestLoadSignInConfigAllowedOriginAndRevocationIntervals(t *testing.T) {
+	base := config.Config{JWTAccessTTL: 15 * time.Minute}
+	t.Setenv("OTP_HMAC_SECRET", "0123456789abcdef0123456789abcdef")
+
+	cfg, err := loadSignInConfig(base)
+	if err != nil {
+		t.Fatalf("default config: %v", err)
+	}
+	if cfg.AllowedOrigin != "http://localhost:3000" {
+		t.Fatalf("default AllowedOrigin = %q; want http://localhost:3000", cfg.AllowedOrigin)
+	}
+	if cfg.RevocationSyncInterval != 5*time.Second || cfg.RevocationRetryInterval != 200*time.Millisecond {
+		t.Fatalf("unexpected revocation intervals: sync=%s retry=%s", cfg.RevocationSyncInterval, cfg.RevocationRetryInterval)
+	}
+
+	t.Setenv("ALLOWED_ORIGIN", "HTTPS://Shop.Blinkut.IN:8443")
+	cfg, err = loadSignInConfig(base)
+	if err != nil {
+		t.Fatalf("valid mixed-case origin: %v", err)
+	}
+	if cfg.AllowedOrigin != "https://shop.blinkut.in:8443" {
+		t.Fatalf("normalized AllowedOrigin = %q; want https://shop.blinkut.in:8443", cfg.AllowedOrigin)
+	}
+
+	for _, bad := range []string{"*", "null", "ftp://example.com", "https://example.com/", "https://example.com/app", "https://user@example.com", "https://example.com?a=1", "example.com"} {
+		t.Setenv("ALLOWED_ORIGIN", bad)
+		if _, err := loadSignInConfig(base); err == nil {
+			t.Fatalf("expected error for invalid ALLOWED_ORIGIN %q", bad)
+		}
+	}
+}
+
+func TestClearRefreshCookieEmitsMaxAgeZeroAndOriginalPath(t *testing.T) {
+	app := fiber.New()
+	app.Post("/clear", func(c fiber.Ctx) error {
+		clearRefreshCookie(c)
+		return c.SendStatus(fiber.StatusUnauthorized)
+	})
+	resp, err := app.Test(httptest.NewRequest("POST", "/clear", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+
+	raw := strings.ToLower(resp.Header.Get("Set-Cookie"))
+	for _, want := range []string{"refresh_token=;", "path=/api/auth", "max-age=0", "httponly", "secure", "samesite=strict"} {
+		if !strings.Contains(raw, want) {
+			t.Fatalf("Set-Cookie %q missing %q", resp.Header.Get("Set-Cookie"), want)
+		}
+	}
+}
+
+func TestCheckOriginRejectsMissingMismatchedAndDuplicateOrigins(t *testing.T) {
+	s := &signIn{cfg: signInConfig{AllowedOrigin: "https://shop.blinkut.in"}}
+	app := fiber.New()
+	app.Post("/refresh", func(c fiber.Ctx) error {
+		if !s.originAllowed(c) {
+			return errorResponse(c, fiber.StatusForbidden, "FORBIDDEN_ORIGIN")
+		}
+		return c.SendStatus(fiber.StatusOK)
+	})
+
+	cases := []struct {
+		name    string
+		origins []string
+		want    int
+	}{
+		{"missing", nil, fiber.StatusForbidden},
+		{"null", []string{"null"}, fiber.StatusForbidden},
+		{"wrong host", []string{"https://evil.example"}, fiber.StatusForbidden},
+		{"wrong scheme", []string{"http://shop.blinkut.in"}, fiber.StatusForbidden},
+		{"trailing slash", []string{"https://shop.blinkut.in/"}, fiber.StatusForbidden},
+		{"duplicate", []string{"https://shop.blinkut.in", "https://evil.example"}, fiber.StatusForbidden},
+		{"exact", []string{"https://shop.blinkut.in"}, fiber.StatusOK},
+		{"case-normalized", []string{"HTTPS://Shop.Blinkut.IN"}, fiber.StatusOK},
+	}
+	for _, tc := range cases {
+		req := httptest.NewRequest("POST", "/refresh", nil)
+		for _, o := range tc.origins {
+			req.Header.Add("Origin", o)
+		}
+		resp, err := app.Test(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != tc.want {
+			t.Fatalf("%s: got %d, want %d", tc.name, resp.StatusCode, tc.want)
+		}
+	}
+}
+
+type stubRevocationChecker func(ctx context.Context, sid string) error
+
+func (f stubRevocationChecker) check(ctx context.Context, sid string) error { return f(ctx, sid) }
+
+func TestRequireCustomerSessionHandlesActiveRevokedAndUnavailable(t *testing.T) {
+	key, err := auth.GenerateRSAKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	signer, err := auth.NewSigner("k1", key, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	verifier := auth.NewStaticVerifier(signer.PublicKeys(), 30*time.Second)
+	now := time.Now().UTC()
+	uid, sid := uuid.New(), uuid.New()
+	tok, _, err := signer.Sign(uid, sid, now, now.Add(5*time.Minute))
+	if err != nil {
+		t.Fatal(err)
+	}
+
+	var checkErr error
+	var checkedSID string
+	app := fiber.New()
+	app.Get("/protected", requireCustomerSession(verifier, stubRevocationChecker(func(_ context.Context, s string) error {
+		checkedSID = s
+		return checkErr
+	})), func(c fiber.Ctx) error {
+		claims, ok := auth.ClaimsFromContext(c.Context())
+		if !ok || claims.Sub != uid.String() || claims.Sid != sid.String() {
+			t.Errorf("missing verified claims: %+v %v", claims, ok)
+		}
+		return c.SendStatus(fiber.StatusOK)
+	})
+
+	cases := []struct {
+		name   string
+		header string
+		err    error
+		want   int
+	}{
+		{"missing bearer", "", nil, fiber.StatusUnauthorized},
+		{"tampered token", "Bearer " + tok + "x", nil, fiber.StatusUnauthorized},
+		{"revoked", "Bearer " + tok, errSessionRevoked, fiber.StatusUnauthorized},
+		{"unavailable", "Bearer " + tok, errRevocationUnavailable, fiber.StatusServiceUnavailable},
+		{"active", "Bearer " + tok, nil, fiber.StatusOK},
+	}
+	for _, tc := range cases {
+		checkErr = tc.err
+		checkedSID = ""
+		req := httptest.NewRequest("GET", "/protected", nil)
+		if tc.header != "" {
+			req.Header.Set("Authorization", tc.header)
+		}
+		resp, err := app.Test(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != tc.want {
+			t.Fatalf("%s: got %d, want %d", tc.name, resp.StatusCode, tc.want)
+		}
+		if tc.want != fiber.StatusUnauthorized || tc.err != nil {
+			if checkedSID != sid.String() {
+				t.Fatalf("%s: checkedSID = %q, want %q", tc.name, checkedSID, sid.String())
+			}
+		}
 	}
 }

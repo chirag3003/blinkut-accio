@@ -48,3 +48,52 @@ VALUES (
     sqlc.arg(id), sqlc.arg(user_id), sqlc.arg(refresh_token_hash), sqlc.narg(user_agent),
     sqlc.narg(ip_address), sqlc.arg(created_at), sqlc.arg(created_at), sqlc.arg(expires_at)
 );
+
+-- name: LockSessionByRefreshHash :one
+SELECT s.id, s.user_id, s.expires_at, s.revoked_at, u.status AS user_status
+FROM auth.sessions s
+JOIN auth.users u ON u.id = s.user_id
+WHERE s.refresh_token_hash = $1
+FOR UPDATE OF s;
+
+-- name: TouchSession :exec
+UPDATE auth.sessions
+SET last_used_at = sqlc.arg(now)
+WHERE id = sqlc.arg(id);
+
+-- name: LockSessionForLogout :one
+SELECT id, revoked_at, expires_at
+FROM auth.sessions
+WHERE id = sqlc.arg(id) AND user_id = sqlc.arg(user_id)
+FOR UPDATE;
+
+-- name: RevokeSession :exec
+UPDATE auth.sessions
+SET revoked_at = sqlc.arg(now)
+WHERE id = sqlc.arg(id) AND user_id = sqlc.arg(user_id) AND revoked_at IS NULL;
+
+-- name: LockCustomerByID :one
+SELECT id FROM auth.users WHERE id = $1 FOR UPDATE;
+
+-- name: LockUserSessionsForLogoutAll :many
+SELECT id
+FROM auth.sessions
+WHERE user_id = sqlc.arg(user_id)
+  AND (
+      (revoked_at IS NULL AND (expires_at > sqlc.arg(now) OR id = sqlc.arg(current_session_id)))
+      OR (revoked_at IS NOT NULL AND revoked_at > sqlc.arg(revoked_cutoff))
+  )
+ORDER BY id
+FOR UPDATE;
+
+-- name: RevokeSessionsByIDs :exec
+UPDATE auth.sessions
+SET revoked_at = sqlc.arg(now)
+WHERE id = ANY(sqlc.arg(ids)::uuid[]) AND revoked_at IS NULL;
+
+-- name: ListActiveRevokedSessions :many
+SELECT id, revoked_at, expires_at
+FROM auth.sessions
+WHERE revoked_at IS NOT NULL
+  AND revoked_at > sqlc.arg(cutoff)::timestamptz
+ORDER BY revoked_at ASC, id ASC;

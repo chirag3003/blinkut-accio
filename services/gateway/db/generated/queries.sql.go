@@ -143,6 +143,51 @@ func (q *Queries) InsertSession(ctx context.Context, arg InsertSessionParams) er
 	return err
 }
 
+const listActiveRevokedSessions = `-- name: ListActiveRevokedSessions :many
+SELECT id, revoked_at, expires_at
+FROM auth.sessions
+WHERE revoked_at IS NOT NULL
+  AND revoked_at > $1::timestamptz
+ORDER BY revoked_at ASC, id ASC
+`
+
+type ListActiveRevokedSessionsRow struct {
+	ID        pgtype.UUID
+	RevokedAt pgtype.Timestamptz
+	ExpiresAt pgtype.Timestamptz
+}
+
+func (q *Queries) ListActiveRevokedSessions(ctx context.Context, cutoff pgtype.Timestamptz) ([]ListActiveRevokedSessionsRow, error) {
+	rows, err := q.db.Query(ctx, listActiveRevokedSessions, cutoff)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListActiveRevokedSessionsRow
+	for rows.Next() {
+		var i ListActiveRevokedSessionsRow
+		if err := rows.Scan(&i.ID, &i.RevokedAt, &i.ExpiresAt); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockCustomerByID = `-- name: LockCustomerByID :one
+SELECT id FROM auth.users WHERE id = $1 FOR UPDATE
+`
+
+func (q *Queries) LockCustomerByID(ctx context.Context, id pgtype.UUID) (pgtype.UUID, error) {
+	row := q.db.QueryRow(ctx, lockCustomerByID, id)
+	var id_2 pgtype.UUID
+	err := row.Scan(&id_2)
+	return id_2, err
+}
+
 const lockCustomerByPhone = `-- name: LockCustomerByPhone :one
 SELECT id, name, status FROM auth.users WHERE phone = $1 FOR UPDATE
 `
@@ -160,6 +205,104 @@ func (q *Queries) LockCustomerByPhone(ctx context.Context, phone pgtype.Text) (L
 	return i, err
 }
 
+const lockSessionByRefreshHash = `-- name: LockSessionByRefreshHash :one
+SELECT s.id, s.user_id, s.expires_at, s.revoked_at, u.status AS user_status
+FROM auth.sessions s
+JOIN auth.users u ON u.id = s.user_id
+WHERE s.refresh_token_hash = $1
+FOR UPDATE OF s
+`
+
+type LockSessionByRefreshHashRow struct {
+	ID         pgtype.UUID
+	UserID     pgtype.UUID
+	ExpiresAt  pgtype.Timestamptz
+	RevokedAt  pgtype.Timestamptz
+	UserStatus string
+}
+
+func (q *Queries) LockSessionByRefreshHash(ctx context.Context, refreshTokenHash []byte) (LockSessionByRefreshHashRow, error) {
+	row := q.db.QueryRow(ctx, lockSessionByRefreshHash, refreshTokenHash)
+	var i LockSessionByRefreshHashRow
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.ExpiresAt,
+		&i.RevokedAt,
+		&i.UserStatus,
+	)
+	return i, err
+}
+
+const lockSessionForLogout = `-- name: LockSessionForLogout :one
+SELECT id, revoked_at, expires_at
+FROM auth.sessions
+WHERE id = $1 AND user_id = $2
+FOR UPDATE
+`
+
+type LockSessionForLogoutParams struct {
+	ID     pgtype.UUID
+	UserID pgtype.UUID
+}
+
+type LockSessionForLogoutRow struct {
+	ID        pgtype.UUID
+	RevokedAt pgtype.Timestamptz
+	ExpiresAt pgtype.Timestamptz
+}
+
+func (q *Queries) LockSessionForLogout(ctx context.Context, arg LockSessionForLogoutParams) (LockSessionForLogoutRow, error) {
+	row := q.db.QueryRow(ctx, lockSessionForLogout, arg.ID, arg.UserID)
+	var i LockSessionForLogoutRow
+	err := row.Scan(&i.ID, &i.RevokedAt, &i.ExpiresAt)
+	return i, err
+}
+
+const lockUserSessionsForLogoutAll = `-- name: LockUserSessionsForLogoutAll :many
+SELECT id
+FROM auth.sessions
+WHERE user_id = $1
+  AND (
+      (revoked_at IS NULL AND (expires_at > $2 OR id = $3))
+      OR (revoked_at IS NOT NULL AND revoked_at > $4)
+  )
+ORDER BY id
+FOR UPDATE
+`
+
+type LockUserSessionsForLogoutAllParams struct {
+	UserID           pgtype.UUID
+	Now              pgtype.Timestamptz
+	CurrentSessionID pgtype.UUID
+	RevokedCutoff    pgtype.Timestamptz
+}
+
+func (q *Queries) LockUserSessionsForLogoutAll(ctx context.Context, arg LockUserSessionsForLogoutAllParams) ([]pgtype.UUID, error) {
+	rows, err := q.db.Query(ctx, lockUserSessionsForLogoutAll,
+		arg.UserID,
+		arg.Now,
+		arg.CurrentSessionID,
+		arg.RevokedCutoff,
+	)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []pgtype.UUID
+	for rows.Next() {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		items = append(items, id)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const recordCustomerLogin = `-- name: RecordCustomerLogin :exec
 UPDATE auth.users SET last_login_at = $1 WHERE id = $2
 `
@@ -174,6 +317,39 @@ func (q *Queries) RecordCustomerLogin(ctx context.Context, arg RecordCustomerLog
 	return err
 }
 
+const revokeSession = `-- name: RevokeSession :exec
+UPDATE auth.sessions
+SET revoked_at = $1
+WHERE id = $2 AND user_id = $3 AND revoked_at IS NULL
+`
+
+type RevokeSessionParams struct {
+	Now    pgtype.Timestamptz
+	ID     pgtype.UUID
+	UserID pgtype.UUID
+}
+
+func (q *Queries) RevokeSession(ctx context.Context, arg RevokeSessionParams) error {
+	_, err := q.db.Exec(ctx, revokeSession, arg.Now, arg.ID, arg.UserID)
+	return err
+}
+
+const revokeSessionsByIDs = `-- name: RevokeSessionsByIDs :exec
+UPDATE auth.sessions
+SET revoked_at = $1
+WHERE id = ANY($2::uuid[]) AND revoked_at IS NULL
+`
+
+type RevokeSessionsByIDsParams struct {
+	Now pgtype.Timestamptz
+	Ids []pgtype.UUID
+}
+
+func (q *Queries) RevokeSessionsByIDs(ctx context.Context, arg RevokeSessionsByIDsParams) error {
+	_, err := q.db.Exec(ctx, revokeSessionsByIDs, arg.Now, arg.Ids)
+	return err
+}
+
 const schemaExists = `-- name: SchemaExists :one
 SELECT EXISTS (
     SELECT 1 FROM information_schema.schemata WHERE schema_name = 'auth'
@@ -185,4 +361,20 @@ func (q *Queries) SchemaExists(ctx context.Context) (bool, error) {
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err
+}
+
+const touchSession = `-- name: TouchSession :exec
+UPDATE auth.sessions
+SET last_used_at = $1
+WHERE id = $2
+`
+
+type TouchSessionParams struct {
+	Now pgtype.Timestamptz
+	ID  pgtype.UUID
+}
+
+func (q *Queries) TouchSession(ctx context.Context, arg TouchSessionParams) error {
+	_, err := q.db.Exec(ctx, touchSession, arg.Now, arg.ID)
+	return err
 }

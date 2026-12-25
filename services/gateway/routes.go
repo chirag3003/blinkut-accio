@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"net/http"
 
+	"blinkut/internal/auth"
 	"blinkut/internal/service"
 
 	"github.com/gofiber/fiber/v3"
@@ -31,9 +32,17 @@ func registerRoutes(app *fiber.App, r *service.Resources) error {
 		return err
 	}
 	internalClient := &http.Client{Timeout: r.Config.ProxyTimeout}
+	revocations := newRevocationStore(
+		r.Redis, r.Pools["auth"], signInCfg.StoreTimeout,
+		r.Config.JWTAccessTTL+r.Config.JWTClockSkew,
+		signInCfg.RevocationSyncInterval, signInCfg.RevocationRetryInterval,
+	)
+	stopRevocations := revocations.start()
 	stopCleanup := startEvalCleanup(r.Pools["auth"], r.Config.EvalCleanupInterval)
+	requireCustomer := requireCustomerSession(auth.NewStaticVerifier(signer.PublicKeys(), r.Config.JWTClockSkew), revocations)
 
 	app.Hooks().OnPostShutdown(func(error) error {
+		stopRevocations()
 		stopCleanup()
 		internalClient.CloseIdleConnections()
 		catalog.client.CloseIdleConnections()
@@ -44,10 +53,10 @@ func registerRoutes(app *fiber.App, r *service.Resources) error {
 
 	app.Get("/healthz/catalog", catalog.forward("/healthz"))
 	app.Get("/.well-known/jwks.json", jwksHandler(signer))
-	(&signIn{cfg: signInCfg, redis: r.Redis, pool: r.Pools["auth"], signer: signer}).register(app)
-	app.Post("/api/cart/reserve", inventory.forward("/api/cart/reserve"))
-	app.Post("/api/checkout", checkout.forward("/api/checkout"))
-	app.Get("/api/orders/:id", checkout.forwardParam("/api/orders/", "id"))
+	(&signIn{cfg: signInCfg, redis: r.Redis, pool: r.Pools["auth"], signer: signer, revocations: revocations, requireCustomer: requireCustomer}).register(app)
+	app.Post("/api/cart/reserve", requireCustomer, inventory.forward("/api/cart/reserve"))
+	app.Post("/api/checkout", requireCustomer, checkout.forward("/api/checkout"))
+	app.Get("/api/orders/:id", requireCustomer, checkout.forwardParam("/api/orders/", "id"))
 
 	if r.Config.EvalEnabled {
 		eval := &evalHandler{

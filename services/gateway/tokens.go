@@ -93,3 +93,18 @@ func (s *signIn) writeSignIn(c fiber.Ctx, sess customerSession) error {
 		User:                signInUser{ID: sess.UserID.String(), Name: sess.Name, IsNewUser: sess.IsNewUser},
 	})
 }
+
+// clearRefreshCookie deletes the refresh cookie using its original path and
+// Max-Age=0 (represented by MaxAge: -1 in Fiber/fasthttp).
+func clearRefreshCookie(c fiber.Ctx) {
+	c.Cookie(&fiber.Cookie{
+		Name:     refreshCookieName,
+		Value:    "",
+		Path:     refreshCookiePath,
+		MaxAge:   -1,
+		Expires:  time.Unix(0, 0).UTC(),
+		Secure:   true,
+		HTTPOnly: true,
+		SameSite: fiber.CookieSameSiteStrictMode,
+	})
+}
