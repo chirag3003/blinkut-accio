@@ -2,11 +2,11 @@ package main
 
 import (
 	"context"
-	"errors"
 	"strconv"
 	"time"
 
 	"blinkut/internal/geodiscovery"
+	"blinkut/internal/resilience"
 	"blinkut/internal/telemetry"
 	catalogdb "blinkut/services/catalog/db/generated"
 
@@ -49,12 +49,9 @@ func (h *catalogHandler) nearbyProducts(index *storeIndex, threshold int64, defa
 		ctx, cancel := context.WithTimeout(c.Context(), timeout)
 		defer cancel()
 
-		candidates, err := discover.Candidates(ctx, at)
-		if errors.Is(err, geodiscovery.ErrIndex) {
-			index.requestRecovery()
-		}
+		candidates, err := index.candidates(ctx, discover, at)
 		if err != nil {
-			return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{"code": "SERVICE_UNAVAILABLE"})
+			return resilience.FeatureOff(c)
 		}
 		listing, err := h.svc.listNearbyProducts(ctx, candidates, threshold, options)
 		if err != nil {

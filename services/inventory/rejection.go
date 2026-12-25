@@ -4,6 +4,8 @@ import (
 	"errors"
 	"strconv"
 
+	"blinkut/internal/geodiscovery"
+	"blinkut/internal/resilience"
 	"blinkut/internal/telemetry"
 
 	"github.com/gofiber/fiber/v3"
@@ -33,6 +35,12 @@ var (
 )
 
 func respondError(c fiber.Ctx, err error) error {
+	// Discovery being off says nothing about the rest of Inventory, so the
+	// Gateway's circuit must not count it.
+	if errors.Is(err, geodiscovery.ErrRedis) || errors.Is(err, geodiscovery.ErrIndex) {
+		telemetry.Logger(c.Context()).Warn("reservation discovery unavailable", "error", err)
+		return resilience.FeatureOff(c)
+	}
 	var r *rejection
 	if !errors.As(err, &r) {
 		telemetry.Logger(c.Context()).Error("request failed", "route", c.Route().Path, "error", err)

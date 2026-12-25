@@ -6,15 +6,12 @@ package main
 
 import (
 	"context"
-	"errors"
 	"sync"
-	"time"
 
-	"blinkut/internal/telemetry"
+	"blinkut/internal/resilience"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 	goredis "github.com/redis/go-redis/v9"
-	"github.com/sony/gobreaker/v2"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/metric"
 	"golang.org/x/sync/singleflight"
@@ -25,7 +22,7 @@ type cache struct {
 	pool     *pgxpool.Pool
 	settings cacheSettings
 	health   *stockHealth
-	breaker  *gobreaker.CircuitBreaker[struct{}]
+	breaker  *resilience.Breaker
 	// flights collapses concurrent loads of one key; loading tracks them.
 	flights  singleflight.Group
 	loading  sync.WaitGroup
@@ -45,22 +42,11 @@ func newCache(redis *goredis.Client, pool *pgxpool.Pool, settings cacheSettings)
 	c.categories = cachedSet[category]{
 		name: "categories", soft: settings.categorySoft, hard: settings.categoryHard, load: c.loadCategories,
 	}
-	// Flow 07 §7.7.2's opening and recovery rules.
-	c.breaker = gobreaker.NewCircuitBreaker[struct{}](gobreaker.Settings{
-		Name: "catalog-redis", MaxRequests: 3,
-		Interval: 10 * time.Second, BucketPeriod: time.Second, Timeout: 5 * time.Second,
-		ReadyToTrip: func(n gobreaker.Counts) bool {
-			counted := n.TotalSuccesses + n.TotalFailures
-			return n.ConsecutiveFailures >= 10 || (counted >= 20 && 2*n.TotalFailures >= counted)
-		},
-		IsExcluded: func(err error) bool { return errors.Is(err, context.Canceled) },
-		OnStateChange: func(name string, from, to gobreaker.State) {
-			telemetry.Logger(context.Background()).Warn("circuit breaker changed state",
-				"caller", "catalog", "dependency", "redis", "from", from.String(), "to", to.String())
-		},
-	})
-	meter := otel.Meter("blinkut")
 	var err error
+	if c.breaker, err = resilience.NewBreaker(resilience.CatalogCache); err != nil {
+		return nil, err
+	}
+	meter := otel.Meter("blinkut")
 	if c.reads, err = meter.Int64Counter("catalog.cache.reads"); err != nil {
 		return nil, err
 	}

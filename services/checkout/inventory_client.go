@@ -12,6 +12,7 @@ import (
 	"time"
 
 	"blinkut/internal/auth"
+	"blinkut/internal/resilience"
 	"blinkut/internal/telemetry"
 
 	"github.com/google/uuid"
@@ -23,6 +24,9 @@ type inventoryClient struct {
 	baseURL string
 	secret  string
 	http    *http.Client
+	// One circuit each for binding, confirmation and release (Flow 07 §7.7).
+	// An open one leaves the saga where it is, to be tried again.
+	binding, confirmation, release *resilience.Breaker
 }
 
 type bindInventoryRequest struct {
@@ -53,26 +57,38 @@ type bindRejection struct {
 func (e *bindRejection) Error() string { return e.err.Error() }
 func (e *bindRejection) Unwrap() error { return e.err }
 
-func newInventoryClient(baseURL, secret string, timeout time.Duration) *inventoryClient {
-	return &inventoryClient{
+func newInventoryClient(baseURL, secret string, timeout time.Duration) (*inventoryClient, error) {
+	c := &inventoryClient{
 		baseURL: strings.TrimRight(baseURL, "/"),
 		secret:  secret,
 		http:    &http.Client{Timeout: timeout},
 	}
+	var err error
+	for circuit, breaker := range map[resilience.Circuit]**resilience.Breaker{
+		resilience.CheckoutBind: &c.binding, resilience.CheckoutConfirm: &c.confirmation,
+		resilience.CheckoutRelease: &c.release,
+	} {
+		if *breaker, err = resilience.NewBreaker(circuit); err != nil {
+			return nil, err
+		}
+	}
+	return c, nil
 }
 
 func (c *inventoryClient) closeIdleConnections() {
 	c.http.CloseIdleConnections()
 }
 
-func (c *inventoryClient) command(ctx context.Context, resID uuid.UUID, action string, body any) (*http.Response, error) {
+// command sends one reservation command through its circuit. read turns the
+// answer into the command's result; its error counts as that of the call.
+func (c *inventoryClient) command(ctx context.Context, circuit *resilience.Breaker, resID uuid.UUID, action string, body any, read func(status int, raw []byte) error) error {
 	payload, err := json.Marshal(body)
 	if err != nil {
-		return nil, err
+		return err
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/internal/reservations/"+resID.String()+"/"+action, bytes.NewReader(payload))
 	if err != nil {
-		return nil, err
+		return err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	auth.SetInternalHeaders(req, "checkout", c.secret)
@@ -81,93 +97,92 @@ func (c *inventoryClient) command(ctx context.Context, resID uuid.UUID, action s
 	}
 	otel.GetTextMapPropagator().Inject(ctx, propagation.HeaderCarrier(req.Header))
 
-	return c.http.Do(req)
+	return circuit.Do(ctx, func() (int, error) {
+		resp, err := c.http.Do(req)
+		if err != nil {
+			return 0, err
+		}
+		defer resp.Body.Close()
+		raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+		if err != nil {
+			return 0, err
+		}
+		return resp.StatusCode, read(resp.StatusCode, raw)
+	})
 }
 
 func (c *inventoryClient) confirm(ctx context.Context, resID, orderID, attemptID uuid.UUID) error {
-	resp, err := c.command(ctx, resID, "confirm", map[string]uuid.UUID{"order_id": orderID, "payment_attempt_id": attemptID})
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-	switch resp.StatusCode {
-	case http.StatusOK:
-		_, err := io.Copy(io.Discard, resp.Body)
-		return err
-	case http.StatusConflict:
-		var body struct {
-			Code string `json:"code"`
+	body := map[string]uuid.UUID{"order_id": orderID, "payment_attempt_id": attemptID}
+	return c.command(ctx, c.confirmation, resID, "confirm", body, func(status int, raw []byte) error {
+		switch status {
+		case http.StatusOK:
+			return nil
+		case http.StatusConflict:
+			var body struct {
+				Code string `json:"code"`
+			}
+			if err := json.Unmarshal(raw, &body); err != nil {
+				return err
+			}
+			switch body.Code {
+			case "RESERVATION_EXPIRED":
+				return errReservationExpired
+			case "RESERVATION_RELEASED":
+				return errReservationReleased
+			case "RESERVATION_CONFLICT":
+				return errReservationConflict
+			}
 		}
-		if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
-			return err
-		}
-		switch body.Code {
-		case "RESERVATION_EXPIRED":
-			return errReservationExpired
-		case "RESERVATION_RELEASED":
-			return errReservationReleased
-		case "RESERVATION_CONFLICT":
-			return errReservationConflict
-		}
-	}
-	return fmt.Errorf("inventory confirm returned %d", resp.StatusCode)
+		return fmt.Errorf("inventory confirm returned %d", status)
+	})
 }
 
 func (c *inventoryClient) bindReservation(ctx context.Context, resID, userID, orderID, attemptID uuid.UUID) (orderSnapshot, error) {
-	resp, err := c.command(ctx, resID, "bind", bindInventoryRequest{
-		UserID:           userID,
-		OrderID:          orderID,
-		PaymentAttemptID: attemptID,
-	})
-	if err != nil {
-		return orderSnapshot{}, err
-	}
-	defer resp.Body.Close()
-
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		return orderSnapshot{}, err
-	}
-
-	switch resp.StatusCode {
-	case http.StatusOK:
-		var out bindInventoryResponse
-		if err := json.Unmarshal(raw, &out); err != nil {
-			return orderSnapshot{}, fmt.Errorf("decode inventory bind response: %w", err)
-		}
-		if out.StoreID == "" || out.ProductID == "" || out.ProductName == "" || out.Qty <= 0 || out.Currency != "INR" {
-			return orderSnapshot{}, errors.New("incomplete inventory bind snapshot")
-		}
-		return orderSnapshot{
-			StoreID:              out.StoreID,
-			ProductID:            out.ProductID,
-			ProductName:          out.ProductName,
-			Qty:                  out.Qty,
-			UnitPrice:            out.UnitPrice,
-			PriceVersion:         out.PriceVersion,
-			Amount:               out.Amount,
-			Currency:             out.Currency,
-			ReservationExpiresAt: out.ExpiresAt.UTC(),
-			PaymentDeadline:      out.PaymentDeadline.UTC(),
-		}, nil
-	case http.StatusNotFound:
-		return orderSnapshot{}, &bindRejection{err: errReservationNotFound}
-	case http.StatusBadRequest:
-		return orderSnapshot{}, &bindRejection{err: errInvalidRequest}
-	case http.StatusConflict:
-		var body struct {
-			Code string `json:"code"`
-		}
-		_ = json.Unmarshal(raw, &body)
-		switch body.Code {
-		case "RESERVATION_EXPIRED":
-			return orderSnapshot{}, &bindRejection{err: errReservationExpired}
-		case "RESERVATION_RELEASED":
-			return orderSnapshot{}, &bindRejection{err: errReservationReleased}
+	var snap orderSnapshot
+	body := bindInventoryRequest{UserID: userID, OrderID: orderID, PaymentAttemptID: attemptID}
+	err := c.command(ctx, c.binding, resID, "bind", body, func(status int, raw []byte) error {
+		switch status {
+		case http.StatusOK:
+			var out bindInventoryResponse
+			if err := json.Unmarshal(raw, &out); err != nil {
+				return fmt.Errorf("decode inventory bind response: %w", err)
+			}
+			if out.StoreID == "" || out.ProductID == "" || out.ProductName == "" || out.Qty <= 0 || out.Currency != "INR" {
+				return errors.New("incomplete inventory bind snapshot")
+			}
+			snap = orderSnapshot{
+				StoreID:              out.StoreID,
+				ProductID:            out.ProductID,
+				ProductName:          out.ProductName,
+				Qty:                  out.Qty,
+				UnitPrice:            out.UnitPrice,
+				PriceVersion:         out.PriceVersion,
+				Amount:               out.Amount,
+				Currency:             out.Currency,
+				ReservationExpiresAt: out.ExpiresAt.UTC(),
+				PaymentDeadline:      out.PaymentDeadline.UTC(),
+			}
+			return nil
+		case http.StatusNotFound:
+			return &bindRejection{err: errReservationNotFound}
+		case http.StatusBadRequest:
+			return &bindRejection{err: errInvalidRequest}
+		case http.StatusConflict:
+			var body struct {
+				Code string `json:"code"`
+			}
+			_ = json.Unmarshal(raw, &body)
+			switch body.Code {
+			case "RESERVATION_EXPIRED":
+				return &bindRejection{err: errReservationExpired}
+			case "RESERVATION_RELEASED":
+				return &bindRejection{err: errReservationReleased}
+			default:
+				return &bindRejection{err: errReservationConflict}
+			}
 		default:
-			return orderSnapshot{}, &bindRejection{err: errReservationConflict}
+			return fmt.Errorf("inventory bind returned %d", status)
 		}
-	default:
-		return orderSnapshot{}, fmt.Errorf("inventory bind returned %d", resp.StatusCode)
-	}
+	})
+	return snap, err
 }

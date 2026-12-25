@@ -5,7 +5,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"sync"
 	"time"
@@ -24,44 +23,38 @@ type failInventoryResult struct {
 }
 
 func (c *inventoryClient) failPayment(ctx context.Context, resID, orderID, attemptID uuid.UUID) (failInventoryResult, error) {
-	resp, err := c.command(ctx, resID, "fail", map[string]uuid.UUID{
-		"order_id":           orderID,
-		"payment_attempt_id": attemptID,
+	var out failInventoryResult
+	body := map[string]uuid.UUID{"order_id": orderID, "payment_attempt_id": attemptID}
+	err := c.command(ctx, c.release, resID, "fail", body, func(status int, raw []byte) error {
+		switch status {
+		case http.StatusOK:
+			if err := json.Unmarshal(raw, &out); err != nil {
+				return fmt.Errorf("decode inventory fail response: %w", err)
+			}
+			if out.Outcome != "RESTORED" && out.Outcome != "EXPIRED" {
+				return fmt.Errorf("unexpected inventory fail outcome %q", out.Outcome)
+			}
+			return nil
+		case http.StatusConflict:
+			var body struct {
+				Code string `json:"code"`
+			}
+			_ = json.Unmarshal(raw, &body)
+			switch body.Code {
+			case "RESERVATION_RELEASED":
+				return errReservationReleased
+			case "RESERVATION_CONFLICT":
+				return errReservationConflict
+			}
+		case http.StatusNotFound:
+			return errReservationNotFound
+		}
+		return fmt.Errorf("inventory fail returned %d", status)
 	})
 	if err != nil {
 		return failInventoryResult{}, err
 	}
-	defer resp.Body.Close()
-
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		return failInventoryResult{}, err
-	}
-	switch resp.StatusCode {
-	case http.StatusOK:
-		var out failInventoryResult
-		if err := json.Unmarshal(raw, &out); err != nil {
-			return failInventoryResult{}, fmt.Errorf("decode inventory fail response: %w", err)
-		}
-		if out.Outcome != "RESTORED" && out.Outcome != "EXPIRED" {
-			return failInventoryResult{}, fmt.Errorf("unexpected inventory fail outcome %q", out.Outcome)
-		}
-		return out, nil
-	case http.StatusConflict:
-		var body struct {
-			Code string `json:"code"`
-		}
-		_ = json.Unmarshal(raw, &body)
-		switch body.Code {
-		case "RESERVATION_RELEASED":
-			return failInventoryResult{}, errReservationReleased
-		case "RESERVATION_CONFLICT":
-			return failInventoryResult{}, errReservationConflict
-		}
-	case http.StatusNotFound:
-		return failInventoryResult{}, errReservationNotFound
-	}
-	return failInventoryResult{}, fmt.Errorf("inventory fail returned %d", resp.StatusCode)
+	return out, nil
 }
 
 func applyPaymentFailed(ctx context.Context, q *checkoutdb.Queries, o checkoutdb.CheckoutOrder, a checkoutdb.CheckoutPaymentAttempt) error {
@@ -327,39 +320,29 @@ func (s *checkoutSaga) abortRetryBind(ctx context.Context, userID, resID uuid.UU
 var errReservationNotDue = errors.New("reservation payment deadline not yet due")
 
 func (c *inventoryClient) expirePayment(ctx context.Context, resID, orderID, attemptID uuid.UUID) error {
-	resp, err := c.command(ctx, resID, "expire", map[string]uuid.UUID{
-		"order_id":           orderID,
-		"payment_attempt_id": attemptID,
+	body := map[string]uuid.UUID{"order_id": orderID, "payment_attempt_id": attemptID}
+	return c.command(ctx, c.release, resID, "expire", body, func(status int, raw []byte) error {
+		switch status {
+		case http.StatusOK:
+			return nil
+		case http.StatusConflict:
+			var body struct {
+				Code string `json:"code"`
+			}
+			_ = json.Unmarshal(raw, &body)
+			switch body.Code {
+			case "RESERVATION_NOT_DUE":
+				return errReservationNotDue
+			case "RESERVATION_RELEASED":
+				return errReservationReleased
+			case "RESERVATION_CONFLICT":
+				return errReservationConflict
+			}
+		case http.StatusNotFound:
+			return errReservationNotFound
+		}
+		return fmt.Errorf("inventory expire returned %d", status)
 	})
-	if err != nil {
-		return err
-	}
-	defer resp.Body.Close()
-
-	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
-	if err != nil {
-		return err
-	}
-	switch resp.StatusCode {
-	case http.StatusOK:
-		return nil
-	case http.StatusConflict:
-		var body struct {
-			Code string `json:"code"`
-		}
-		_ = json.Unmarshal(raw, &body)
-		switch body.Code {
-		case "RESERVATION_NOT_DUE":
-			return errReservationNotDue
-		case "RESERVATION_RELEASED":
-			return errReservationReleased
-		case "RESERVATION_CONFLICT":
-			return errReservationConflict
-		}
-	case http.StatusNotFound:
-		return errReservationNotFound
-	}
-	return fmt.Errorf("inventory expire returned %d", resp.StatusCode)
 }
 
 func (w *outcomeWorker) expireTimedOutPayments(ctx context.Context) error {

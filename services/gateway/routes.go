@@ -33,6 +33,16 @@ func registerRoutes(app *fiber.App, r *service.Resources) error {
 			return err
 		}
 	}
+	var reserveCircuit, cartCircuit, checkoutCircuit, ordersCircuit, catalogCircuit *resilience.Breaker
+	for circuit, breaker := range map[resilience.Circuit]**resilience.Breaker{
+		resilience.GatewayReservations: &reserveCircuit, resilience.GatewayCartReads: &cartCircuit,
+		resilience.GatewayCheckout: &checkoutCircuit, resilience.GatewayOrderReads: &ordersCircuit,
+		resilience.GatewayCatalogReads: &catalogCircuit,
+	} {
+		if *breaker, err = resilience.NewBreaker(circuit); err != nil {
+			return err
+		}
+	}
 	signer, err := loadSigner(r.Config)
 	if err != nil {
 		return err
@@ -71,13 +81,15 @@ func registerRoutes(app *fiber.App, r *service.Resources) error {
 	catalogLimit := limits.middleware("catalog")
 
 	app.Get("/healthz/catalog", catalog.forward("/healthz"))
-	app.Get("/api/locations", catalogLimit, catalogReads.Handler, catalog.forward("/api/locations"))
-	app.Get("/api/products", catalogLimit, catalogReads.Handler, catalog.forward("/api/products"))
-	app.Get("/api/products/:id", catalogLimit, catalogReads.Handler, catalog.forwardParam("/api/products/", "id"))
+	products := catalog.via(catalogCircuit)
+	cartChanges := inventory.via(reserveCircuit)
+	app.Get("/api/locations", catalogLimit, catalogReads.Handler, products.forward("/api/locations"))
+	app.Get("/api/products", catalogLimit, catalogReads.Handler, products.forward("/api/products"))
+	app.Get("/api/products/:id", catalogLimit, catalogReads.Handler, products.forwardParam("/api/products/", "id"))
 	app.Get("/api/stores/:storeId/products", catalogLimit, catalogReads.Handler, func(c fiber.Ctx) error {
-		return catalog.do(c, "/api/stores/"+c.Params("storeId")+"/products")
+		return products.do(c, "/api/stores/"+c.Params("storeId")+"/products")
 	})
-	app.Get("/api/categories", catalogLimit, catalogReads.Handler, catalog.forward("/api/categories"))
+	app.Get("/api/categories", catalogLimit, catalogReads.Handler, products.forward("/api/categories"))
 	app.Get("/.well-known/jwks.json", jwksHandler(signer))
 	(&signIn{
 		cfg:             signInCfg,
@@ -88,12 +100,12 @@ func registerRoutes(app *fiber.App, r *service.Resources) error {
 		requireCustomer: requireCustomer,
 		proxies:         rateLimitCfg.TrustedProxies,
 	}).register(app)
-	app.Post("/api/cart/reserve", requireCustomer, cartCheckoutLimit, reservations.Handler, inventory.forward("/api/cart/reserve"))
-	app.Get("/api/cart", requireCustomer, cartCheckoutLimit, inventory.forward("/api/cart"))
-	app.Patch("/api/cart/reservations/:id", requireCustomer, cartCheckoutLimit, inventory.forwardParam("/api/cart/reservations/", "id"))
-	app.Delete("/api/cart/reservations/:id", requireCustomer, cartCheckoutLimit, inventory.forwardParam("/api/cart/reservations/", "id"))
-	app.Post("/api/checkout", requireCustomer, cartCheckoutLimit, checkouts.Handler, checkout.forward("/api/checkout"))
-	app.Get("/api/orders/:id", requireCustomer, ordersLimit, orderReads.Handler, checkout.forwardParam("/api/orders/", "id"))
+	app.Post("/api/cart/reserve", requireCustomer, cartCheckoutLimit, reservations.Handler, cartChanges.forward("/api/cart/reserve"))
+	app.Get("/api/cart", requireCustomer, cartCheckoutLimit, inventory.via(cartCircuit).forward("/api/cart"))
+	app.Patch("/api/cart/reservations/:id", requireCustomer, cartCheckoutLimit, cartChanges.forwardParam("/api/cart/reservations/", "id"))
+	app.Delete("/api/cart/reservations/:id", requireCustomer, cartCheckoutLimit, cartChanges.forwardParam("/api/cart/reservations/", "id"))
+	app.Post("/api/checkout", requireCustomer, cartCheckoutLimit, checkouts.Handler, checkout.via(checkoutCircuit).forward("/api/checkout"))
+	app.Get("/api/orders/:id", requireCustomer, ordersLimit, orderReads.Handler, checkout.via(ordersCircuit).forwardParam("/api/orders/", "id"))
 
 	if r.Config.EvalEnabled {
 		eval := &evalHandler{

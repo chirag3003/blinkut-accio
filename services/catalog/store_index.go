@@ -29,6 +29,7 @@ type storeIndex struct {
 	maxRadiusM           int
 	lease, timeout, poll time.Duration
 	recover              chan struct{}
+	lookup               time.Duration
 }
 
 func newStoreIndex(r *service.Resources) (*storeIndex, error) {
@@ -48,10 +49,29 @@ func newStoreIndex(r *service.Resources) (*storeIndex, error) {
 	if err != nil {
 		return nil, err
 	}
+	// Well inside PROXY_TIMEOUT: a hung Redis must be answered as discovery
+	// being unavailable, not look to the Gateway like a dead Catalog.
+	lookup, err := config.Duration("GEO_LOOKUP_TIMEOUT", time.Second)
+	if err != nil {
+		return nil, err
+	}
 	return &storeIndex{
+		lookup: lookup,
 		client: r.Redis, pool: r.Pools["background"], maxRadiusM: maxRadiusM,
 		lease: lease, timeout: timeout, poll: poll, recover: make(chan struct{}, 1),
 	}, nil
+}
+
+// candidates looks up the stores serving at, asking for a rebuild if the index
+// cannot be trusted.
+func (s *storeIndex) candidates(ctx context.Context, discover *geodiscovery.Discovery, at geodiscovery.Coordinate) ([]geodiscovery.Candidate, error) {
+	ctx, cancel := context.WithTimeout(ctx, s.lookup)
+	defer cancel()
+	candidates, err := discover.Candidates(ctx, at)
+	if errors.Is(err, geodiscovery.ErrIndex) {
+		s.requestRecovery()
+	}
+	return candidates, err
 }
 
 func (s *storeIndex) requestRecovery() {

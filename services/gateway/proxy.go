@@ -2,10 +2,12 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"net/url"
 	"time"
 
 	"blinkut/internal/config"
+	"blinkut/internal/resilience"
 	"blinkut/internal/telemetry"
 
 	"github.com/gofiber/fiber/v3"
@@ -18,6 +20,7 @@ type proxy struct {
 	origin  string
 	client  *fasthttp.HostClient
 	timeout time.Duration
+	breaker *resilience.Breaker // nil for calls outside any circuit
 }
 
 func newProxy(target string, cfg config.Config) (*proxy, error) {
@@ -40,6 +43,13 @@ func newProxy(target string, cfg config.Config) (*proxy, error) {
 			MaxIdleConnDuration: cfg.ReadTimeout / 3,
 		},
 	}, nil
+}
+
+// via is p calling through a circuit.
+func (p *proxy) via(breaker *resilience.Breaker) *proxy {
+	through := *p
+	through.breaker = breaker
+	return &through
 }
 
 func (p *proxy) forward(path string) fiber.Handler {
@@ -75,7 +85,25 @@ func (p *proxy) do(c fiber.Ctx, path string) error {
 	for key, value := range trace {
 		req.Header.Set(key, value)
 	}
-	if err := p.client.DoTimeout(req, c.Response(), p.timeout); err != nil {
+	// One attempt. An error here is no answer or an open circuit; the client
+	// retries, the Gateway never does (Flow 07 §7.8).
+	err := p.breaker.Do(c.Context(), func() (int, error) {
+		err := p.client.DoTimeout(req, c.Response(), p.timeout)
+		if errors.Is(err, fasthttp.ErrNoFreeConns) {
+			return 0, fmt.Errorf("%w: %w", resilience.ErrLocalRejection, err)
+		}
+		if err != nil {
+			return 0, err
+		}
+		response := c.Response()
+		status := response.StatusCode()
+		if resilience.IsFeatureOff(status, string(response.Header.Peek(resilience.FeatureOffHeader)), response.Body()) {
+			return status, resilience.ErrFeatureOff
+		}
+		return status, nil
+	})
+	c.Response().Header.Del(resilience.FeatureOffHeader)
+	if err != nil && !errors.Is(err, resilience.ErrFeatureOff) {
 		c.Response().Reset()
 		return c.Status(503).JSON(fiber.Map{"code": "SERVICE_UNAVAILABLE"})
 	}

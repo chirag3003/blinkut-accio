@@ -2,12 +2,12 @@ package main
 
 import (
 	"context"
-	"errors"
 	"net/url"
 	"strings"
 	"time"
 
 	"blinkut/internal/geodiscovery"
+	"blinkut/internal/resilience"
 	"blinkut/internal/telemetry"
 
 	"github.com/gofiber/fiber/v3"
@@ -56,12 +56,10 @@ func (h *catalogHandler) productDetails(index *storeIndex, threshold int64, time
 		}
 		out := productDetails{productMetadata: product}
 		if located {
-			candidates, err := discover.Candidates(ctx, at)
-			if errors.Is(err, geodiscovery.ErrIndex) {
-				index.requestRecovery()
-			}
+			candidates, err := index.candidates(ctx, discover, at)
 			if err != nil {
-				return unavailable(err)
+				telemetry.Logger(ctx).Warn("product discovery unavailable", "error", err)
+				return resilience.FeatureOff(c)
 			}
 			if out.productLocation, err = h.svc.locateProduct(ctx, candidates, id, threshold); err != nil {
 				return unavailable(err)

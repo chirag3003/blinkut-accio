@@ -45,7 +45,10 @@ func registerRoutes(app *fiber.App, r *service.Resources) error {
 	}
 	app.Post(webhook.Path, webhooks.Handler, receive)
 
-	invClient := newInventoryClient(r.Config.InventoryURL, r.Config.InternalSecrets["checkout"], r.Config.ProxyTimeout)
+	invClient, err := newInventoryClient(r.Config.InventoryURL, r.Config.InternalSecrets["checkout"], r.Config.ProxyTimeout)
+	if err != nil {
+		return err
+	}
 	worker, err := newOutcomeWorker(r.Pools["payments"], invClient, leaseTTL)
 	if err != nil {
 		return err

@@ -325,7 +325,10 @@ func TestReserveByLocationWithoutStoreIndex(t *testing.T) {
 	if err := rdb.Del(t.Context(), geodiscovery.MetadataKey).Err(); err != nil {
 		t.Fatal(err)
 	}
-	Reserve(t, gw, users[2].Token, "", locationBody(home, "lost", 1), 503, "SERVICE_UNAVAILABLE")
+	// More than would open the Gateway's reservation circuit, were they counted.
+	for range 12 {
+		Reserve(t, gw, users[2].Token, "", locationBody(home, "lost", 1), 503, "SERVICE_UNAVAILABLE")
+	}
 	Reserve(t, gw, users[2].Token, "", reserveBody("near", "lost", 1), 200, "")
 	CheckStock(t, sale.Pool, "near", "lost", 3)
 	CheckStock(t, sale.Pool, "next", "lost", 3)

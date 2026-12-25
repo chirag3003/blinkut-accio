@@ -19,6 +19,11 @@ func registerWebhook(app *fiber.App, cfg config.Config) error {
 	if err != nil {
 		return err
 	}
+	breaker, err := resilience.NewBreaker(resilience.GatewayWebhooks)
+	if err != nil {
+		return err
+	}
+	p = p.via(breaker)
 	handler, err := webhook.Check(func(c fiber.Ctx, _ webhook.Signature) error {
 		return limiter.Run(c, func() error { return p.do(c, webhook.Path) })
 	})

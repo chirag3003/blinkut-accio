@@ -19,13 +19,13 @@ func (c *cache) wait() { c.loading.Wait() }
 
 // call runs one bounded Redis operation behind the breaker.
 func (c *cache) call(ctx context.Context, operation string, fn func(context.Context) error) error {
-	_, err := c.breaker.Execute(func() (struct{}, error) {
+	err := c.breaker.Do(ctx, func() (int, error) {
 		ctx, cancel := context.WithTimeout(ctx, c.settings.timeout)
 		defer cancel()
 		if err := fn(ctx); !errors.Is(err, goredis.Nil) {
-			return struct{}{}, err
+			return 0, err
 		}
-		return struct{}{}, nil
+		return 0, nil
 	})
 	if err != nil {
 		c.failures.Add(ctx, 1, metric.WithAttributes(attribute.String("operation", operation)))
