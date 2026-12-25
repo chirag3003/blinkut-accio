@@ -55,6 +55,9 @@ func registerRoutes(app *fiber.App, r *service.Resources) error {
 	app.Get("/.well-known/jwks.json", jwksHandler(signer))
 	(&signIn{cfg: signInCfg, redis: r.Redis, pool: r.Pools["auth"], signer: signer, revocations: revocations, requireCustomer: requireCustomer}).register(app)
 	app.Post("/api/cart/reserve", requireCustomer, inventory.forward("/api/cart/reserve"))
+	app.Get("/api/cart", requireCustomer, inventory.forward("/api/cart"))
+	app.Patch("/api/cart/reservations/:id", requireCustomer, inventory.forwardParam("/api/cart/reservations/", "id"))
+	app.Delete("/api/cart/reservations/:id", requireCustomer, inventory.forwardParam("/api/cart/reservations/", "id"))
 	app.Post("/api/checkout", requireCustomer, checkout.forward("/api/checkout"))
 	app.Get("/api/orders/:id", requireCustomer, checkout.forwardParam("/api/orders/", "id"))
 

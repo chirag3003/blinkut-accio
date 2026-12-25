@@ -14,7 +14,7 @@ type stockLevel struct {
 	Available, Version int64
 }
 
-// returnStock moves the units of an ended reservation back to available.
+// returnStock moves units from reserved back to available.
 func returnStock(ctx context.Context, q *inventorydb.Queries, storeID, productID string, qty int64) (stockLevel, error) {
 	row, err := q.ReturnStock(ctx, inventorydb.ReturnStockParams{StoreID: storeID, ProductID: productID, Qty: qty})
 	return stockLevel{Available: row.Available, Version: row.Version}, err

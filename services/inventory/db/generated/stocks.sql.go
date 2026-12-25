@@ -137,7 +137,7 @@ type ReturnStockRow struct {
 	Version   int64
 }
 
-// Gives the units of an ended reservation back. Call only after EndReservation.
+// Returns units from a reservation that is already locked by the caller.
 func (q *Queries) ReturnStock(ctx context.Context, arg ReturnStockParams) (ReturnStockRow, error) {
 	row := q.db.QueryRow(ctx, returnStock, arg.Qty, arg.StoreID, arg.ProductID)
 	var i ReturnStockRow

@@ -29,7 +29,7 @@ SET total_stocked = $3,
 WHERE store_id = $1 AND product_id = $2;
 
 -- name: ReturnStock :one
--- Gives the units of an ended reservation back. Call only after EndReservation.
+-- Returns units from a reservation that is already locked by the caller.
 UPDATE inventory.stocks
 SET available = available + @qty,
     reserved = reserved - @qty,

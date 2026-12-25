@@ -60,5 +60,9 @@ func registerRoutes(app *fiber.App, r *service.Resources) error {
 
 	reserve := &reserver{pool: r.Pools["customer"], ttl: reservationTTL, keyTTL: keyTTL}
 	app.Post("/api/cart/reserve", auth.RequireCustomer(verifier), reserve.handle)
+	cart := &cartHandler{pool: r.Pools["customer"]}
+	app.Get("/api/cart", auth.RequireCustomer(verifier), cart.read)
+	app.Patch("/api/cart/reservations/:id", auth.RequireCustomer(verifier), cart.changeQuantity)
+	app.Delete("/api/cart/reservations/:id", auth.RequireCustomer(verifier), cart.cancel)
 	return nil
 }
