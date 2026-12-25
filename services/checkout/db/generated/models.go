@@ -3,3 +3,110 @@
 //   sqlc v1.31.1
 
 package checkoutdb
+
+import (
+	"github.com/jackc/pgx/v5/pgtype"
+)
+
+type CheckoutIdempotencyKey struct {
+	UserID           pgtype.UUID
+	IdempotencyKey   string
+	RequestHash      []byte
+	OrderID          pgtype.UUID
+	PaymentAttemptID pgtype.UUID
+	Status           string
+	CreatedAt        pgtype.Timestamptz
+	UpdatedAt        pgtype.Timestamptz
+}
+
+type CheckoutMockPayment struct {
+	PaymentID        string
+	PaymentAttemptID pgtype.UUID
+	OrderID          pgtype.UUID
+	Amount           int64
+	Currency         string
+	Scenario         string
+	Status           string
+	CreatedAt        pgtype.Timestamptz
+	UpdatedAt        pgtype.Timestamptz
+}
+
+type CheckoutOrder struct {
+	ID                   pgtype.UUID
+	UserID               pgtype.UUID
+	ReservationID        pgtype.UUID
+	Status               string
+	CurrentAttemptID     pgtype.UUID
+	FulfillingAttemptID  pgtype.UUID
+	StoreID              pgtype.Text
+	ProductID            pgtype.Text
+	ProductName          pgtype.Text
+	Qty                  pgtype.Int8
+	UnitPrice            pgtype.Int8
+	PriceVersion         pgtype.Int8
+	Amount               pgtype.Int8
+	Currency             string
+	ReservationExpiresAt pgtype.Timestamptz
+	EventVersion         int64
+	CreatedAt            pgtype.Timestamptz
+	UpdatedAt            pgtype.Timestamptz
+	ConfirmedAt          pgtype.Timestamptz
+}
+
+type CheckoutOutboxEvent struct {
+	EventID          pgtype.UUID
+	AggregateType    string
+	AggregateID      []byte
+	AggregateVersion int64
+	EventType        string
+	RoutingKey       string
+	Payload          []byte
+	Status           string
+	AttemptCount     int32
+	NextRetryAt      pgtype.Timestamptz
+	LeaseOwner       pgtype.UUID
+	LeaseExpiresAt   pgtype.Timestamptz
+	LastError        pgtype.Text
+	CreatedAt        pgtype.Timestamptz
+	PublishedAt      pgtype.Timestamptz
+}
+
+type CheckoutPaymentAttempt struct {
+	ID                pgtype.UUID
+	OrderID           pgtype.UUID
+	AttemptNumber     int32
+	ProviderPaymentID pgtype.Text
+	ReservationID     pgtype.UUID
+	StoreID           pgtype.Text
+	ProductID         pgtype.Text
+	ProductName       pgtype.Text
+	Qty               pgtype.Int8
+	UnitPrice         pgtype.Int8
+	PriceVersion      pgtype.Int8
+	Amount            pgtype.Int8
+	Currency          string
+	PaymentStatus     string
+	RefundStatus      string
+	PaymentDeadline   pgtype.Timestamptz
+	RefundID          pgtype.Text
+	RefundReason      pgtype.Text
+	RefundRequestedAt pgtype.Timestamptz
+	RefundedAt        pgtype.Timestamptz
+	CreatedAt         pgtype.Timestamptz
+	UpdatedAt         pgtype.Timestamptz
+}
+
+type CheckoutSaga struct {
+	ID               pgtype.UUID
+	OrderID          pgtype.UUID
+	PaymentAttemptID pgtype.UUID
+	CurrentStep      string
+	Status           string
+	RetryCount       int32
+	NextRetryAt      pgtype.Timestamptz
+	LeaseOwner       pgtype.UUID
+	LeaseExpiresAt   pgtype.Timestamptz
+	LastError        pgtype.Text
+	CreatedAt        pgtype.Timestamptz
+	UpdatedAt        pgtype.Timestamptz
+}

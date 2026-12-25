@@ -18,6 +18,10 @@ func registerRoutes(app *fiber.App, r *service.Resources) error {
 	if err != nil {
 		return fmt.Errorf("INVENTORY_URL: %w", err)
 	}
+	checkout, err := newProxy(r.Config.CheckoutURL, r.Config)
+	if err != nil {
+		return fmt.Errorf("CHECKOUT_URL: %w", err)
+	}
 	signer, err := loadSigner(r.Config)
 	if err != nil {
 		return err
@@ -34,6 +38,7 @@ func registerRoutes(app *fiber.App, r *service.Resources) error {
 		internalClient.CloseIdleConnections()
 		catalog.client.CloseIdleConnections()
 		inventory.client.CloseIdleConnections()
+		checkout.client.CloseIdleConnections()
 		return nil
 	})
 
@@ -41,6 +46,8 @@ func registerRoutes(app *fiber.App, r *service.Resources) error {
 	app.Get("/.well-known/jwks.json", jwksHandler(signer))
 	(&signIn{cfg: signInCfg, redis: r.Redis, pool: r.Pools["auth"], signer: signer}).register(app)
 	app.Post("/api/cart/reserve", inventory.forward("/api/cart/reserve"))
+	app.Post("/api/checkout", checkout.forward("/api/checkout"))
+	app.Get("/api/orders/:id", checkout.forwardParam("/api/orders/", "id"))
 
 	if r.Config.EvalEnabled {
 		eval := &evalHandler{

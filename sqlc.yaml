@@ -26,7 +26,7 @@ sql:
         sql_package: pgx/v5
   - engine: postgresql
     schema: services/checkout/db/migrations
-    queries: services/checkout/db/queries.sql
+    queries: services/checkout/db/queries
     gen:
       go:
         package: checkoutdb
