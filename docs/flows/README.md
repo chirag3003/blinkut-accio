@@ -6,7 +6,7 @@ This index tracks finalized Blinkut user flows and their backend designs.
 | --- | --- | --- |
 | [01 — Authentication and onboarding](01-authentication.md) ([diagram](../architecture/01-authentication.svg)) | Guest access, OTP, JWT/JWKS, device sessions, revocation and evaluation setup | Implemented except per-customer rate limits (#28) |
 | [02 — Location and store discovery](02-location-and-store-discovery.md) ([diagram](../architecture/02-location-and-store-discovery.svg)) | Serviceability, shared Redis index, nearest-store allocation and cart revalidation | Implemented |
-| [03 — Product catalog, CQRS and caching](03-catalog-and-cqrs.md) | Product listings, pricing, projections, caching, failover and replay | Pending |
+| [03 — Product catalog, CQRS and caching](03-catalog-and-cqrs.md) ([diagram](../architecture/03-catalog-and-cqrs.svg)) | Product listings, pricing, projections, caching, failover and replay | Implemented |
 | [04 — Inventory and reservations](04-inventory-and-reservations.md) ([diagram](../architecture/04-inventory-and-reservations.svg)) | Zero oversell, reservation-based cart, expiry, payment handoff and stock release | Implemented |
 | [05 — Checkout saga, orders and payments](05-checkout-and-payments.md) ([diagram](../architecture/05-checkout-and-payments.svg)) | Idempotent checkout, mock payments, signed webhooks, reconciliation, refunds and order events | Implemented |
 | [06 — RabbitMQ, transactional outbox and notifications](06-rabbitmq-outbox-and-notifications.md) | Ordered publication, replay, snapshot recovery, dead letters, notification delivery and selective degradation | Pending |

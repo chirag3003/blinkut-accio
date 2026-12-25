@@ -1,0 +1,328 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1180" width="1600" height="1180" role="img" aria-label="Flow 03 product catalog, CQRS and caching architecture showing clear split between Catalog read side with Redis cache and PostgreSQL projection behind it, Inventory write side with stock outbox and RabbitMQ streams, reverse Catalog to Inventory product and price sync, availability decision order, and failure recovery paths">
+  <defs>
+    <marker id="arr-happy" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M0,1 L9,5 L0,9 z" fill="#1D4ED8"/>
+    </marker>
+    <marker id="arr-fail" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M0,1 L9,5 L0,9 z" fill="#B91C1C"/>
+    </marker>
+    <marker id="arr-async" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M0,1 L9,5 L0,9 z" fill="#0F766E"/>
+    </marker>
+    <marker id="arr-slate" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M0,1 L9,5 L0,9 z" fill="#475569"/>
+    </marker>
+  </defs>
+
+  <style>
+    text { font-family: Inter, system-ui, "Segoe UI", Arial, sans-serif; }
+    .title { font-size: 24px; font-weight: 700; fill: #0F172A; }
+    .subtitle { font-size: 15px; font-weight: 400; fill: #475569; }
+    .band-title { font-size: 16px; font-weight: 700; }
+    .box-title { font-size: 17px; font-weight: 700; fill: #0F172A; }
+    .box-sub { font-size: 15px; font-weight: 400; fill: #475569; }
+    .box-body { font-size: 15px; font-weight: 400; fill: #334155; }
+    .box-bold { font-size: 15px; font-weight: 700; fill: #0F172A; }
+    .arrow-lbl { font-size: 15px; font-weight: 600; fill: #0F172A; }
+    .arrow-async-lbl { font-size: 15px; font-weight: 600; fill: #0F766E; }
+    .arrow-fail-lbl { font-size: 15px; font-weight: 600; fill: #991B1B; }
+    .badge-num { font-size: 15px; font-weight: 700; fill: #FFFFFF; text-anchor: middle; }
+    .key-lbl { font-size: 15px; font-weight: 500; fill: #334155; }
+    .legend-txt { font-size: 15px; font-weight: 400; fill: #0F172A; }
+    .state-lbl { font-size: 15px; font-weight: 700; fill: #0F172A; text-anchor: middle; }
+    .state-sub { font-size: 15px; font-weight: 400; fill: #334155; text-anchor: middle; }
+  </style>
+
+  <!-- Opaque Light Background -->
+  <rect x="0" y="0" width="1600" height="1180" fill="#F8FAFC"/>
+
+  <!-- Header & Line-Style Key -->
+  <text x="20" y="38" class="title">Flow 03 — Product catalog, CQRS and caching</text>
+  <text x="20" y="64" class="subtitle">Read-side Redis cache with PostgreSQL projection, write-side Inventory stock outbox, reverse product sync, and health</text>
+
+  <rect x="960" y="20" width="620" height="40" rx="8" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.5"/>
+  <line x1="980" y1="40" x2="1028" y2="40" stroke="#1D4ED8" stroke-width="2.5" marker-end="url(#arr-happy)"/>
+  <text x="1040" y="45" class="key-lbl">Happy path</text>
+  <line x1="1152" y1="40" x2="1200" y2="40" stroke="#0F766E" stroke-width="2.5" stroke-dasharray="4 5" marker-end="url(#arr-async)"/>
+  <text x="1212" y="45" class="key-lbl">Async / CQRS</text>
+  <line x1="1380" y1="40" x2="1428" y2="40" stroke="#B91C1C" stroke-width="2.5" stroke-dasharray="8 6" marker-end="url(#arr-fail)"/>
+  <text x="1440" y="45" class="key-lbl">Failure &amp; recovery</text>
+
+  <!-- ===================================================================== -->
+  <!-- CQRS SPLIT ZONES: READ SIDE (top) vs WRITE SIDE (bottom)              -->
+  <!-- ===================================================================== -->
+  <!-- Read Side Zone (y=80..320, h=240) -->
+  <rect x="20" y="80" width="1560" height="240" rx="12" fill="#EFF6FF" stroke="#BFDBFE" stroke-width="1.5"/>
+  <text x="40" y="106" class="band-title" fill="#1E40AF">READ SIDE — Catalog browse, Redis cache &amp; stock projection</text>
+
+  <!-- Write Side Zone (y=340..680, h=340) -->
+  <rect x="20" y="340" width="1560" height="340" rx="12" fill="#F0FDFA" stroke="#99F6E4" stroke-width="1.5"/>
+  <text x="40" y="366" class="band-title" fill="#0F766E">WRITE SIDE — Inventory stock &amp; CQRS streams</text>
+
+  <!-- ===================================================================== -->
+  <!-- MAIN FLOW COMPONENTS (20px grid; equal 200px column gaps)             -->
+  <!-- Col 1: x=40..240 | Col 2: x=440..640 | Col 3: x=840..1080 | Col 4: 1280..1560 -->
+  <!-- ===================================================================== -->
+
+  <!-- Column 1 Top: Guest Client (y=120..280, h=160) -->
+  <rect x="40" y="120" width="200" height="160" rx="10" fill="#FFFFFF" stroke="#334155" stroke-width="2"/>
+  <text x="140" y="152" class="box-title" text-anchor="middle">Guest Client</text>
+  <text x="140" y="174" class="box-sub" text-anchor="middle">Browse &amp; search</text>
+  <line x1="60" y1="188" x2="220" y2="188" stroke="#E2E8F0" stroke-width="1.5"/>
+  <text x="140" y="212" class="box-body" text-anchor="middle">/api/products?lat&amp;lng</text>
+  <text x="140" y="236" class="box-body" text-anchor="middle">/api/products/:id</text>
+  <text x="140" y="260" class="box-sub" text-anchor="middle">/api/categories · stores</text>
+
+  <!-- Column 2 Top: Gateway (y=120..280, h=160) -->
+  <rect x="440" y="120" width="200" height="160" rx="10" fill="#FFFFFF" stroke="#334155" stroke-width="2"/>
+  <text x="540" y="152" class="box-title" text-anchor="middle">Gateway</text>
+  <text x="540" y="174" class="box-sub" text-anchor="middle">Read &amp; write proxy</text>
+  <line x1="460" y1="188" x2="620" y2="188" stroke="#E2E8F0" stroke-width="1.5"/>
+  <text x="540" y="212" class="box-body" text-anchor="middle">Public GET → Catalog</text>
+  <text x="540" y="236" class="box-body" text-anchor="middle">JWT cart → Inventory</text>
+  <text x="540" y="260" class="box-sub" text-anchor="middle">Browse skips Inventory</text>
+
+  <!-- Column 3 Top: Catalog Service (y=120..280, h=160) -->
+  <rect x="840" y="120" width="240" height="160" rx="10" fill="#FFFFFF" stroke="#334155" stroke-width="2"/>
+  <text x="960" y="152" class="box-title" text-anchor="middle">Catalog Service</text>
+  <text x="960" y="174" class="box-sub" text-anchor="middle">Browse API &amp; projectors</text>
+  <line x1="860" y1="188" x2="1060" y2="188" stroke="#E2E8F0" stroke-width="1.5"/>
+  <text x="960" y="212" class="box-body" text-anchor="middle">Health view (500ms) + filter</text>
+  <text x="960" y="236" class="box-body" text-anchor="middle">Stock projector (100/50ms)</text>
+  <text x="960" y="260" class="box-sub" text-anchor="middle">Outbox relay (product/price)</text>
+
+  <!-- Column 1 Bottom: Customer Client (y=540..660, h=120; level with Inventory & PG inv) -->
+  <rect x="40" y="540" width="200" height="120" rx="10" fill="#FFFFFF" stroke="#334155" stroke-width="2"/>
+  <text x="140" y="568" class="box-title" text-anchor="middle">Customer Client</text>
+  <text x="140" y="590" class="box-sub" text-anchor="middle">Reserve / edit / cancel</text>
+  <line x1="60" y1="602" x2="220" y2="602" stroke="#E2E8F0" stroke-width="1.5"/>
+  <text x="140" y="624" class="box-body" text-anchor="middle">Bearer JWT · price_ver</text>
+  <text x="140" y="646" class="box-sub" text-anchor="middle">No wait for Catalog/Redis</text>
+
+  <!-- Column 3 Bottom: Inventory Service (y=540..660, h=120; level with PG inv) -->
+  <rect x="840" y="540" width="240" height="120" rx="10" fill="#FFFFFF" stroke="#334155" stroke-width="2"/>
+  <text x="960" y="568" class="box-title" text-anchor="middle">Inventory Service</text>
+  <text x="960" y="590" class="box-sub" text-anchor="middle">Authoritative stock owner</text>
+  <line x1="860" y1="602" x2="1060" y2="602" stroke="#E2E8F0" stroke-width="1.5"/>
+  <text x="960" y="624" class="box-body" text-anchor="middle">Price check (409/503) · 5s beat</text>
+  <text x="960" y="646" class="box-sub" text-anchor="middle">Outbox relay · product projector</text>
+
+  <!-- Column 4 Cylinders (x=1280..1560, w=280, ry=12; titles ≥9px below top ellipse) -->
+
+  <!-- Cylinder 1: Redis Cache (y=100..200, h=100; top ellipse bottom=124, title y=146 -> 9px gap) -->
+  <path d="M1280,112 L1280,188 A140,12 0 0,0 1560,188 L1560,112 Z" fill="#F1F5F9" stroke="#334155" stroke-width="2"/>
+  <ellipse cx="1420" cy="112" rx="140" ry="12" fill="#E2E8F0" stroke="#334155" stroke-width="2"/>
+  <text x="1420" y="146" class="box-title" text-anchor="middle">Redis Cache</text>
+  <text x="1296" y="168" class="box-bold">catalog:products<tspan class="box-sub"> · cat (5m/30m)</tspan></text>
+  <text x="1296" y="188" class="box-bold">catalog:stock:&lt;s&gt;<tspan class="box-sub"> (8–10s Lua)</tspan></text>
+
+  <!-- Cylinder 2: PostgreSQL (catalog) (y=220..320, h=100; top ellipse bottom=244, title y=266 -> 9px gap) -->
+  <path d="M1280,232 L1280,308 A140,12 0 0,0 1560,308 L1560,232 Z" fill="#F1F5F9" stroke="#334155" stroke-width="2"/>
+  <ellipse cx="1420" cy="232" rx="140" ry="12" fill="#E2E8F0" stroke="#334155" stroke-width="2"/>
+  <text x="1420" y="266" class="box-title" text-anchor="middle">PostgreSQL (catalog)</text>
+  <text x="1296" y="288" class="box-bold">products<tspan class="box-sub"> · inv_projection · outbox</tspan></text>
+  <text x="1296" y="308" class="box-bold">checkpoints<tspan class="box-sub"> · heartbeat · states</tspan></text>
+
+  <!-- Cylinder 3: RabbitMQ Streams (y=360..520, h=160; top ellipse bottom=384, title y=408 -> 11px gap) -->
+  <path d="M1280,372 L1280,508 A140,12 0 0,0 1560,508 L1560,372 Z" fill="#F1F5F9" stroke="#334155" stroke-width="2"/>
+  <ellipse cx="1420" cy="372" rx="140" ry="12" fill="#E2E8F0" stroke="#334155" stroke-width="2"/>
+  <text x="1420" y="408" class="box-title" text-anchor="middle">RabbitMQ Streams</text>
+  <text x="1296" y="434" class="box-bold">inventory.stream<tspan class="box-sub"> (7D / 5 GiB)</tspan></text>
+  <text x="1296" y="456" class="box-body">Stock events + 5s heartbeat</text>
+  <text x="1296" y="482" class="box-bold">catalog.stream<tspan class="box-sub"> (7D / 1 GiB)</tspan></text>
+  <text x="1296" y="504" class="box-body">ProductUpdated (price &amp; flags)</text>
+
+  <!-- Cylinder 4: PostgreSQL (inventory) (y=540..660, h=120; 20px below RabbitMQ; level with Inventory; title y=588 -> 11px gap) -->
+  <path d="M1280,552 L1280,648 A140,12 0 0,0 1560,648 L1560,552 Z" fill="#F1F5F9" stroke="#334155" stroke-width="2"/>
+  <ellipse cx="1420" cy="552" rx="140" ry="12" fill="#E2E8F0" stroke="#334155" stroke-width="2"/>
+  <text x="1420" y="588" class="box-title" text-anchor="middle">PostgreSQL (inventory)</text>
+  <text x="1296" y="614" class="box-bold">stocks<tspan class="box-sub"> · reservations · outbox</tspan></text>
+  <text x="1296" y="638" class="box-bold">product_projection<tspan class="box-sub"> · checkpoints</tspan></text>
+
+  <!-- ===================================================================== -->
+  <!-- ARROWS: ZERO CROSSINGS, ZERO DOGLEGS, 40px SPACING ON RABBITMQ        -->
+  <!-- ===================================================================== -->
+
+  <!-- Step 1: Guest -> Gateway (GET /api/products, straight y=200) -->
+  <line x1="240" y1="200" x2="440" y2="200" stroke="#1D4ED8" stroke-width="2.5" marker-end="url(#arr-happy)"/>
+  <circle cx="260" cy="180" r="12" fill="#1D4ED8"/>
+  <text x="260" y="185" class="badge-num">1</text>
+  <text x="278" y="185" class="arrow-lbl">GET /api/products</text>
+
+  <!-- Step 2: Gateway -> Catalog (Browse proxy, straight y=200) -->
+  <line x1="640" y1="200" x2="840" y2="200" stroke="#1D4ED8" stroke-width="2.5" marker-end="url(#arr-happy)"/>
+  <circle cx="660" cy="180" r="12" fill="#1D4ED8"/>
+  <text x="660" y="185" class="badge-num">2</text>
+  <text x="678" y="185" class="arrow-lbl">Browse (no Inv.)</text>
+
+  <!-- Step 3: Catalog -> Redis (HMGET cache read, straight y=140) -->
+  <line x1="1080" y1="140" x2="1280" y2="140" stroke="#1D4ED8" stroke-width="2.5" marker-end="url(#arr-happy)"/>
+  <circle cx="1096" cy="120" r="12" fill="#1D4ED8"/>
+  <text x="1096" y="125" class="badge-num">3</text>
+  <text x="1114" y="125" class="arrow-lbl">HMGET cache</text>
+
+  <!-- Step 4: Catalog -> PG (catalog) (Cache miss refill + health view, straight y=240) -->
+  <line x1="1080" y1="240" x2="1280" y2="240" stroke="#1D4ED8" stroke-width="2.5" marker-end="url(#arr-happy)"/>
+  <circle cx="1096" cy="220" r="12" fill="#1D4ED8"/>
+  <text x="1096" y="225" class="badge-num">4</text>
+  <text x="1114" y="225" class="arrow-lbl">Miss refill + health</text>
+
+  <!-- Step 5a: Customer -> Gateway (POST /api/cart/reserve, y=600 up at x=500) -->
+  <polyline points="240,600 500,600 500,280" fill="none" stroke="#1D4ED8" stroke-width="2.5" marker-end="url(#arr-happy)"/>
+  <circle cx="260" cy="580" r="12" fill="#1D4ED8"/>
+  <text x="260" y="585" class="badge-num">5</text>
+  <text x="278" y="585" class="arrow-lbl">POST /api/cart/reserve</text>
+
+  <!-- Step 5b: Gateway -> Inventory (Forward JWT + price_version, down at x=580 -> y=600) -->
+  <polyline points="580,280 580,600 840,600" fill="none" stroke="#1D4ED8" stroke-width="2.5" marker-end="url(#arr-happy)"/>
+  <circle cx="604" cy="580" r="12" fill="#1D4ED8"/>
+  <text x="604" y="585" class="badge-num">5</text>
+  <text x="622" y="585" class="arrow-lbl">Reserve + price_ver</text>
+
+  <!-- Step 6: Inventory -> PG (inventory) (Tx: stock + outbox, straight y=600) -->
+  <line x1="1080" y1="600" x2="1280" y2="600" stroke="#1D4ED8" stroke-width="2.5" marker-end="url(#arr-happy)"/>
+  <circle cx="1096" cy="580" r="12" fill="#1D4ED8"/>
+  <text x="1096" y="585" class="badge-num">6</text>
+  <text x="1114" y="585" class="arrow-lbl">Tx: stock + outbox</text>
+
+  <!-- Step 9a: Catalog Projector -> PG (catalog) (Tx: projection + checkpoint + DLQ, one bend y=300) -->
+  <polyline points="1040,280 1040,300 1280,300" fill="none" stroke="#0F766E" stroke-width="2.5" stroke-dasharray="4 5" marker-end="url(#arr-async)"/>
+  <circle cx="1096" cy="280" r="12" fill="#0F766E"/>
+  <text x="1096" y="285" class="badge-num">9</text>
+  <text x="1114" y="285" class="arrow-async-lbl">Tx: proj + ckpt</text>
+
+  <!-- Step 9b: Catalog Projector -> Redis (Lua versioned write + ACK, straight y=180) -->
+  <line x1="1080" y1="180" x2="1280" y2="180" stroke="#0F766E" stroke-width="2.5" stroke-dasharray="4 5" marker-end="url(#arr-async)"/>
+  <circle cx="1096" cy="160" r="12" fill="#0F766E"/>
+  <text x="1096" y="165" class="badge-num">9</text>
+  <text x="1114" y="165" class="arrow-async-lbl">Lua write + ACK</text>
+
+  <!-- Four RabbitMQ Stream Arrows: ALL meet left edge x=1280 at y=380, 420, 460, 500 (40px apart, one clean bend each) -->
+
+  <!-- Step 8: RabbitMQ (inventory.stream) -> Catalog Projector (y=380, one bend at x=1000) -->
+  <polyline points="1280,380 1000,380 1000,280" fill="none" stroke="#0F766E" stroke-width="2.5" stroke-dasharray="4 5" marker-end="url(#arr-async)"/>
+  <circle cx="1096" cy="360" r="12" fill="#0F766E"/>
+  <text x="1096" y="365" class="badge-num">8</text>
+  <text x="1114" y="365" class="arrow-async-lbl">Consume inv.stream</text>
+
+  <!-- Step 10: Catalog Relay -> RabbitMQ (catalog.stream, y=420, one bend at x=920; label right on its arrow) -->
+  <polyline points="920,280 920,420 1280,420" fill="none" stroke="#0F766E" stroke-width="2.5" stroke-dasharray="4 5" marker-end="url(#arr-async)"/>
+  <circle cx="1056" cy="400" r="12" fill="#0F766E"/>
+  <text x="1056" y="405" class="badge-num">10</text>
+  <text x="1074" y="405" class="arrow-async-lbl">Relay → catalog.stream</text>
+
+  <!-- Step 7: Inventory Relay -> RabbitMQ (inventory.stream, y=460, one bend at x=960) -->
+  <polyline points="960,540 960,460 1280,460" fill="none" stroke="#0F766E" stroke-width="2.5" stroke-dasharray="4 5" marker-end="url(#arr-async)"/>
+  <circle cx="1096" cy="440" r="12" fill="#0F766E"/>
+  <text x="1096" y="445" class="badge-num">7</text>
+  <text x="1114" y="445" class="arrow-async-lbl">Relay → inv.stream</text>
+
+  <!-- Step 11: RabbitMQ (catalog.stream) -> Inventory Product Projector (y=500, one bend at x=1020) -->
+  <polyline points="1280,500 1020,500 1020,540" fill="none" stroke="#0F766E" stroke-width="2.5" stroke-dasharray="4 5" marker-end="url(#arr-async)"/>
+  <circle cx="1096" cy="480" r="12" fill="#0F766E"/>
+  <text x="1096" y="485" class="badge-num">11</text>
+  <text x="1114" y="485" class="arrow-async-lbl">Consume cat.stream</text>
+
+  <!-- ===================================================================== -->
+  <!-- AVAILABILITY DECISION BAND (y=700..820, h=120)                        -->
+  <!-- ===================================================================== -->
+  <rect x="20" y="700" width="1560" height="120" rx="12" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.5"/>
+  <text x="40" y="724" class="band-title" fill="#0F172A">Availability decision (Catalog read path · checked in order; health overlay beats cache hit)</text>
+  <text x="1560" y="724" class="box-sub" text-anchor="end">in_stock=true keeps LOW_STOCK &amp; IN_STOCK only</text>
+
+  <!-- 4 Equal Decision Cards (w=320, h=60, 80px arrow gaps: x=40, 440, 840, 1240) -->
+  <rect x="40" y="740" width="320" height="60" rx="8" fill="#FEF2F2" stroke="#B91C1C" stroke-width="2" stroke-dasharray="8 6"/>
+  <text x="200" y="762" class="state-lbl">1. UNKNOWN</text>
+  <text x="200" y="786" class="state-sub">Stale &gt;10s, blocked or rebuild · no qty</text>
+
+  <line x1="360" y1="770" x2="440" y2="770" stroke="#475569" stroke-width="2" marker-end="url(#arr-slate)"/>
+  <text x="400" y="760" class="box-sub" text-anchor="middle">else</text>
+
+  <rect x="440" y="740" width="320" height="60" rx="8" fill="#F1F5F9" stroke="#334155" stroke-width="2"/>
+  <text x="600" y="762" class="state-lbl">2. OUT_OF_STOCK</text>
+  <text x="600" y="786" class="state-sub">qty ≤ 0 · no qty (no row = not sold)</text>
+
+  <line x1="760" y1="770" x2="840" y2="770" stroke="#475569" stroke-width="2" marker-end="url(#arr-slate)"/>
+  <text x="800" y="760" class="box-sub" text-anchor="middle">else</text>
+
+  <rect x="840" y="740" width="320" height="60" rx="8" fill="#F0FDFA" stroke="#0F766E" stroke-width="2"/>
+  <text x="1000" y="762" class="state-lbl">3. LOW_STOCK</text>
+  <text x="1000" y="786" class="state-sub">1 ≤ qty ≤ 5 · shows remaining_qty</text>
+
+  <line x1="1160" y1="770" x2="1240" y2="770" stroke="#475569" stroke-width="2" marker-end="url(#arr-slate)"/>
+  <text x="1200" y="760" class="box-sub" text-anchor="middle">else</text>
+
+  <rect x="1240" y="740" width="320" height="60" rx="8" fill="#EFF6FF" stroke="#1D4ED8" stroke-width="2"/>
+  <text x="1400" y="762" class="state-lbl">4. IN_STOCK</text>
+  <text x="1400" y="786" class="state-sub">qty &gt; 5 · no qty (idle healthy valid)</text>
+
+  <!-- ===================================================================== -->
+  <!-- FAILURE & RECOVERY BAND (y=840..1000, h=160)                          -->
+  <!-- ===================================================================== -->
+  <rect x="20" y="840" width="1560" height="160" rx="12" fill="#FEF2F2" stroke="#FCA5A5" stroke-width="1.5"/>
+  <text x="40" y="866" class="band-title" fill="#991B1B">Failure and recovery paths</text>
+
+  <!-- Card 1: Projector failover & DB errors (x=40..520, w=480, h=100) -->
+  <rect x="40" y="880" width="480" height="100" rx="10" fill="#FFFFFF" stroke="#B91C1C" stroke-width="2" stroke-dasharray="8 6"/>
+  <text x="60" y="902" class="box-title">Projector failover &amp; DB errors</text>
+  <text x="60" y="926" class="box-body">• Advisory lock loss stops intake; standby wins in 2s</text>
+  <text x="60" y="948" class="box-body">• Resumes at committed checkpoint (verifies history)</text>
+  <text x="60" y="970" class="box-body">• DB error retries (no ACK); bad msg → dead_letter_events</text>
+
+  <!-- Card 2: Redis down & stuck stock key (x=560..1040, w=480, h=100) -->
+  <rect x="560" y="880" width="480" height="100" rx="10" fill="#FFFFFF" stroke="#B91C1C" stroke-width="2" stroke-dasharray="8 6"/>
+  <text x="580" y="902" class="box-title">Redis down &amp; stuck stock key</text>
+  <text x="580" y="926" class="box-body">• Redis outage opens breaker; reads fall back to PG</text>
+  <text x="580" y="948" class="box-body">• 5s beat flags keys stuck &gt;10s → UNKNOWN (reserve ok)</text>
+  <text x="580" y="970" class="box-body">• Markers enforce floor on cache hits; 8–10s TTL repairs</text>
+
+  <!-- Card 3: Rebuild from stream or snapshot (x=1080..1560, w=480, h=100) -->
+  <rect x="1080" y="880" width="480" height="100" rx="10" fill="#FFFFFF" stroke="#0F766E" stroke-width="2" stroke-dasharray="4 5"/>
+  <text x="1100" y="902" class="box-title">Stream rebuild &amp; snapshot recovery</text>
+  <text x="1100" y="926" class="box-body">• projection-rebuild: pause, replay stream, atomic swap</text>
+  <text x="1100" y="948" class="box-body">• History lost → projection-recover fetches snapshot</text>
+  <text x="1100" y="970" class="box-body">• Bumps generation (no flush); UNKNOWN until fresh beat</text>
+
+  <!-- ===================================================================== -->
+  <!-- NUMBERED STEP LEGEND BAND (y=1020..1160, h=140)                       -->
+  <!-- ===================================================================== -->
+  <rect x="20" y="1020" width="1560" height="140" rx="12" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.5"/>
+
+  <!-- Column 1: Steps 1-4 (x=40..520) -->
+  <circle cx="52" cy="1042" r="12" fill="#1D4ED8"/><text x="52" y="1047" class="badge-num">1</text>
+  <text x="72" y="1047" class="legend-txt">Guest requests listings, categories or product details</text>
+
+  <circle cx="52" cy="1074" r="12" fill="#1D4ED8"/><text x="52" y="1079" class="badge-num">2</text>
+  <text x="72" y="1079" class="legend-txt">Gateway routes public reads straight to Catalog</text>
+
+  <circle cx="52" cy="1106" r="12" fill="#1D4ED8"/><text x="52" y="1111" class="badge-num">3</text>
+  <text x="72" y="1111" class="legend-txt">Catalog reads Redis hashes (metadata + stock TTL)</text>
+
+  <circle cx="52" cy="1138" r="12" fill="#1D4ED8"/><text x="52" y="1143" class="badge-num">4</text>
+  <text x="72" y="1143" class="legend-txt">Cache miss refills from PG (singleflight) + health</text>
+
+  <!-- Column 2: Steps 5-8 (x=560..1040) -->
+  <circle cx="572" cy="1042" r="12" fill="#1D4ED8"/><text x="572" y="1047" class="badge-num">5</text>
+  <text x="592" y="1047" class="legend-txt">Customer reserves via Gateway with price_version</text>
+
+  <circle cx="572" cy="1074" r="12" fill="#1D4ED8"/><text x="572" y="1079" class="badge-num">6</text>
+  <text x="592" y="1079" class="legend-txt">Inventory checks price; commits stock + outbox in 1 Tx</text>
+
+  <circle cx="572" cy="1106" r="12" fill="#0F766E"/><text x="572" y="1111" class="badge-num">7</text>
+  <text x="592" y="1111" class="legend-txt">Leading Inventory relay publishes to inventory.stream</text>
+
+  <circle cx="572" cy="1138" r="12" fill="#0F766E"/><text x="572" y="1143" class="badge-num">8</text>
+  <text x="592" y="1143" class="legend-txt">Leading Catalog projector consumes &amp; coalesces batch</text>
+
+  <!-- Column 3: Steps 9-11 (x=1080..1560) -->
+  <circle cx="1092" cy="1042" r="12" fill="#0F766E"/><text x="1092" y="1047" class="badge-num">9</text>
+  <text x="1112" y="1047" class="legend-txt">Commit proj + checkpoint in 1 Tx; Lua cache + ACK</text>
+
+  <circle cx="1092" cy="1074" r="12" fill="#0F766E"/><text x="1092" y="1079" class="badge-num">10</text>
+  <text x="1112" y="1079" class="legend-txt">Catalog commits product/price; relay → catalog.stream</text>
+
+  <circle cx="1092" cy="1106" r="12" fill="#0F766E"/><text x="1092" y="1111" class="badge-num">11</text>
+  <text x="1112" y="1111" class="legend-txt">Inventory projector reads catalog.stream → product_proj</text>
+
+  <text x="1092" y="1143" class="box-sub">Writes never wait for projections, cache or RabbitMQ</text>
+</svg>

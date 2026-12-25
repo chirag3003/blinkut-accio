@@ -1,31 +1,17 @@
 # Flow 03 — Product catalog, CQRS and caching
 
-[All flows](README.md) · [Store discovery](02-location-and-store-discovery.md) · **Design finalized** · Implementation pending
+[All flows](README.md) · [Store discovery](02-location-and-store-discovery.md) · **Design finalized** · Implemented
 
 **Inventory reserves stock immediately. Catalog updates what customers see
 asynchronously.** Browsing never calls Inventory, and a reservation never waits
 for Catalog's projector, Redis cache updates or a RabbitMQ acknowledgement.
 
+![Flow 03 product catalog, CQRS and caching architecture showing the Catalog read side with Redis cache and PostgreSQL projection behind it, the Inventory write side with stock outbox and RabbitMQ streams, reverse product and price sync, availability decision precedence, and failure recovery.](../architecture/03-catalog-and-cqrs.svg)
+
 ## 3.1 Read and write ownership
 
 CQRS separates the model that accepts a change from the model used to answer
 queries. A projection is a local copy of the fields a consumer needs.
-
-```mermaid
-flowchart LR
-    Browse[Browse] --> Catalog
-    Catalog --> Cache[Redis]
-    Catalog --> CDB[(Catalog PostgreSQL)]
-    Reserve[Reserve] --> Inventory
-    Inventory --> IDB[(Inventory PostgreSQL)]
-    IDB -->|Stock outbox| S[inventory.stream]
-    S --> CP[Catalog projector]
-    CP -->|Availability| CDB
-    CP -->|After commit| Cache
-    CDB -->|Product outbox| P[catalog.stream]
-    P --> IP[Inventory projector]
-    IP -->|Product and price| IDB
-```
 
 | Authoritative data | Owner | Consumer's read model |
 | --- | --- | --- |
@@ -204,22 +190,16 @@ lock key and its own checkpoint table.
 Process one batch at a time. Do not restart the timer when new events arrive.
 The 50 ms bound is for buffering, not end-to-end delivery.
 
-```mermaid
-sequenceDiagram
-    participant S as RabbitMQ Stream
-    participant P as Active projector
-    participant DB as Catalog PostgreSQL
-    participant R as Redis
-    S->>P: Ordered deliveries with stream offsets
-    P->>P: Validate and coalesce valid stock snapshots
-    P->>DB: Commit projection rows, dead letters and checkpoint together
-    alt Commit succeeded
-        P->>R: Best-effort pipeline of versioned writes
-        P->>S: ACK committed deliveries
-    else Transient database failure
-        P->>P: Pause and retry without advancing the checkpoint
-    end
-```
+1. The RabbitMQ Stream delivers ordered messages with `x-stream-offset` headers
+   to the active projector.
+2. The projector validates each delivery and coalesces valid stock snapshots to
+   the latest version per key.
+3. It commits the projection rows, any dead letters and the new checkpoint
+   together in one Catalog PostgreSQL transaction.
+4. If the commit succeeds, it runs a best-effort Redis pipeline of versioned
+   writes and ACKs the committed deliveries.
+5. On a transient database failure, it pauses and retries with backoff without
+   advancing the checkpoint or ACKing.
 
 - Keep the highest valid version per `(store_id, product_id)` in the batch.
   Only coalesce latest-state projections, never payment or notification effects.
