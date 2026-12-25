@@ -1,7 +1,18 @@
 package main
 
-import "log"
+import (
+	"context"
+	"log/slog"
+
+	"blinkut/internal/service"
+)
 
 func main() {
-	log.Print("notification worker: consumer not configured yet")
+	service.Main("notification", run)
+}
+
+func run(ctx context.Context, r *service.Resources) error {
+	slog.Info("ready")
+	<-ctx.Done()
+	return nil
 }

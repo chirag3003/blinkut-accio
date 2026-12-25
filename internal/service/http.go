@@ -1,0 +1,31 @@
+package service
+
+import (
+	"context"
+	"log/slog"
+	"net"
+
+	"blinkut/internal/middleware"
+	"blinkut/internal/telemetry"
+
+	"github.com/gofiber/fiber/v3"
+)
+
+func HTTP(register func(*fiber.App, *Resources) error) Run {
+	return func(ctx context.Context, r *Resources) error {
+		app := fiber.New(fiber.Config{ReadTimeout: r.Config.ReadTimeout, DisablePreParseMultipartForm: true})
+		app.Use(telemetry.HTTP())
+		app.Get("/healthz", middleware.Health)
+		if err := register(app, r); err != nil {
+			return err
+		}
+		return app.Listen(r.Config.HTTPAddr, fiber.ListenConfig{
+			DisableStartupMessage: true,
+			GracefulContext:       ctx,
+			ShutdownTimeout:       r.Config.ShutdownTimeout,
+			ListenerAddrFunc: func(addr net.Addr) {
+				slog.Info("ready", "addr", addr.String())
+			},
+		})
+	}
+}

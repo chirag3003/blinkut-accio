@@ -1,15 +1,7 @@
 package main
 
-import (
-	"log"
-
-	"blinkut/internal/config"
-
-	"github.com/gofiber/fiber/v3"
-)
+import "blinkut/internal/service"
 
 func main() {
-	app := fiber.New()
-	registerRoutes(app)
-	log.Fatal(app.Listen(config.HTTPAddr(":8083")))
+	service.Main("catalog", service.HTTP(registerRoutes))
 }

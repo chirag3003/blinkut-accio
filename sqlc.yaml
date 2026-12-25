@@ -1,6 +1,22 @@
 version: "2"
 sql:
   - engine: postgresql
+    schema: services/gateway/db/migrations
+    queries: services/gateway/db/queries.sql
+    gen:
+      go:
+        package: authdb
+        out: services/gateway/db/generated
+        sql_package: pgx/v5
+  - engine: postgresql
+    schema: services/notification/db/migrations
+    queries: services/notification/db/queries.sql
+    gen:
+      go:
+        package: notificationdb
+        out: services/notification/db/generated
+        sql_package: pgx/v5
+  - engine: postgresql
     schema: services/inventory/db/migrations
     queries: services/inventory/db/queries.sql
     gen:

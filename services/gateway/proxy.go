@@ -1,3 +1,67 @@
 package main
 
-// Forward API requests to the owning service.
+import (
+	"errors"
+	"net/url"
+	"time"
+
+	"blinkut/internal/config"
+	"blinkut/internal/telemetry"
+
+	"github.com/gofiber/fiber/v3"
+	"github.com/valyala/fasthttp"
+	"go.opentelemetry.io/otel"
+	"go.opentelemetry.io/otel/propagation"
+)
+
+type proxy struct {
+	origin  string
+	client  *fasthttp.HostClient
+	timeout time.Duration
+}
+
+func newProxy(target string, cfg config.Config) (*proxy, error) {
+	u, err := url.Parse(target)
+	if err != nil || u.Hostname() == "" || u.User != nil ||
+		(u.Scheme != "http" && u.Scheme != "https") ||
+		(u.Path != "" && u.Path != "/") || u.RawQuery != "" || u.Fragment != "" {
+		return nil, errors.New("invalid downstream URL")
+	}
+	return &proxy{
+		origin:  u.Scheme + "://" + u.Host,
+		timeout: cfg.ProxyTimeout,
+		client: &fasthttp.HostClient{
+			Addr: u.Host, IsTLS: u.Scheme == "https", MaxConns: cfg.ProxyMaxConns,
+			MaxIdemponentCallAttempts: 1, SecureErrorLogMessage: true,
+		},
+	}, nil
+}
+
+func (p *proxy) forward(path string) fiber.Handler {
+	return func(c fiber.Ctx) error {
+		req := fasthttp.AcquireRequest()
+		defer fasthttp.ReleaseRequest(req)
+		req.Header.SetMethod(c.Method())
+		req.SetRequestURI(p.origin + path)
+		req.URI().SetQueryStringBytes(c.Request().URI().QueryString())
+		req.SetBodyRaw(c.BodyRaw())
+		// Start with empty headers: client identity, forwarding and service
+		// credentials must never become trusted downstream assertions.
+		for _, name := range []string{"Accept", "Content-Type", "Content-Encoding", "Authorization", "Idempotency-Key", "X-Signature"} {
+			if value := c.Get(name); value != "" {
+				req.Header.Set(name, value)
+			}
+		}
+		req.Header.Set(telemetry.CorrelationHeader, telemetry.CorrelationID(c.Context()))
+		trace := propagation.MapCarrier{}
+		otel.GetTextMapPropagator().Inject(c.Context(), trace)
+		for key, value := range trace {
+			req.Header.Set(key, value)
+		}
+		if err := p.client.DoTimeout(req, c.Response(), p.timeout); err != nil {
+			c.Response().Reset()
+			return c.Status(503).JSON(fiber.Map{"code": "SERVICE_UNAVAILABLE"})
+		}
+		return nil
+	}
+}
