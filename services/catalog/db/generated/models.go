@@ -17,6 +17,36 @@ type CatalogCategory struct {
 	UpdatedAt pgtype.Timestamptz
 }
 
+type CatalogConsumerCheckpoint struct {
+	ConsumerName        string
+	StreamName          string
+	LastProcessedOffset int64
+	UpdatedAt           pgtype.Timestamptz
+}
+
+type CatalogDeadLetterEvent struct {
+	ID           pgtype.UUID
+	ConsumerName string
+	StreamName   string
+	StreamOffset int64
+	EventID      pgtype.UUID
+	EventType    pgtype.Text
+	RawPayload   []byte
+	ErrorReason  string
+	RetryCount   int32
+	Status       string
+	CreatedAt    pgtype.Timestamptz
+	ReplayedAt   pgtype.Timestamptz
+}
+
+type CatalogInventoryProjection struct {
+	StoreID      string
+	ProductID    string
+	AvailableQty int64
+	Version      int64
+	UpdatedAt    pgtype.Timestamptz
+}
+
 type CatalogOutboxEvent struct {
 	EventID          pgtype.UUID
 	AggregateType    string

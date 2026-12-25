@@ -10,6 +10,97 @@ tags:
   - name: Checkout
     description: Flow 05 routes. Checkout, order reads and webhook ingestion implemented.
 paths:
+  /api/stores/{storeId}/products:
+    get:
+      summary: List an active store's products with projected stock availability
+      security: []
+      parameters:
+        - name: storeId
+          in: path
+          required: true
+          schema: {type: string, minLength: 1}
+        - name: search
+          in: query
+          description: Case-insensitive substring of name or brand.
+          schema: {type: string}
+        - name: category_id
+          in: query
+          schema: {type: string, format: uuid}
+        - name: min_price
+          in: query
+          description: Inclusive selling price in paise.
+          schema: {type: integer, format: int64, minimum: 0}
+        - name: max_price
+          in: query
+          description: Inclusive selling price in paise.
+          schema: {type: integer, format: int64, minimum: 0}
+        - name: flash_sale
+          in: query
+          schema: {type: boolean}
+        - name: in_stock
+          in: query
+          description: True includes low and in stock; false includes out of stock.
+          schema: {type: boolean}
+        - name: sort
+          in: query
+          schema:
+            type: string
+            enum: [name_asc, name_desc, price_asc, price_desc, discount_desc]
+            default: name_asc
+        - name: page
+          in: query
+          schema: {type: integer, minimum: 1, default: 1}
+        - name: limit
+          in: query
+          schema: {type: integer, minimum: 1, maximum: 100, default: 20}
+      responses:
+        "200":
+          description: The full listing when neither page nor limit is supplied.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [serviceable, products]
+                properties:
+                  serviceable: {type: boolean}
+                  products:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, name, brand, quantity, unit, mrp, selling_price, price_version, category_id, image_url, is_flash_sale, availability, store_id]
+                      properties:
+                        id: {type: string}
+                        name: {type: string}
+                        brand: {type: string, nullable: true}
+                        quantity: {type: number, minimum: 0, exclusiveMinimum: true}
+                        unit: {type: string}
+                        mrp: {type: integer, format: int64, minimum: 0}
+                        selling_price: {type: integer, format: int64, minimum: 0}
+                        price_version: {type: integer, format: int64, minimum: 1}
+                        category_id: {type: string, format: uuid, nullable: true}
+                        image_url: {type: string, nullable: true}
+                        is_flash_sale: {type: boolean}
+                        availability: {type: string, enum: [IN_STOCK, LOW_STOCK, OUT_OF_STOCK]}
+                        remaining_qty:
+                          description: Exact count, present only for LOW_STOCK.
+                          type: integer
+                          format: int64
+                          minimum: 1
+                        store_id: {type: string}
+                  pagination:
+                    type: object
+                    required: [page, limit, total, total_pages, has_next, has_previous]
+                    properties:
+                      page: {type: integer, minimum: 1}
+                      limit: {type: integer, minimum: 1}
+                      total: {type: integer, minimum: 0}
+                      total_pages: {type: integer, minimum: 0}
+                      has_next: {type: boolean}
+                      has_previous: {type: boolean}
+        "400":
+          description: Invalid store ID, search filter, sort, or pagination.
+        "503":
+          description: Catalog could not read the listing.
   /healthz:
     get:
       summary: Check process liveness

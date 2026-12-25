@@ -13,6 +13,15 @@ import (
 
 func validateCartResponse(t *testing.T, method string, status int, body string) {
 	t.Helper()
+	path := "/api/cart"
+	if method != http.MethodGet {
+		path += "/reservations/{id}"
+	}
+	validateOpenAPIResponse(t, path, method, status, body)
+}
+
+func validateOpenAPIResponse(t *testing.T, path, method string, status int, body string) {
+	t.Helper()
 	raw, err := os.ReadFile("../../docs/openapi.yaml")
 	if err != nil {
 		t.Fatal(err)
@@ -22,10 +31,6 @@ func validateCartResponse(t *testing.T, method string, status int, body string) 
 	}
 	if err := yaml.Unmarshal(raw, &spec); err != nil {
 		t.Fatal(err)
-	}
-	path := "/api/cart"
-	if method != http.MethodGet {
-		path += "/reservations/{id}"
 	}
 	node, ok := spec.Paths[path][strings.ToLower(method)]
 	if !ok {
@@ -59,10 +64,10 @@ func validateCartResponse(t *testing.T, method string, status int, body string) 
 	if schema == nil {
 		t.Fatalf("OpenAPI is missing the 200 JSON schema for %s %s", method, path)
 	}
-	const name = "cart-response.json"
+	const name = "response.json"
 	compiler := jsonschema.NewCompiler()
 	compiler.AssertFormat()
-	if err := compiler.AddResource(name, schema); err != nil {
+	if err := compiler.AddResource(name, openAPIToJSONSchema(schema)); err != nil {
 		t.Fatal(err)
 	}
 	compiled, err := compiler.Compile(name)
@@ -74,6 +79,30 @@ func validateCartResponse(t *testing.T, method string, status int, body string) 
 		t.Fatal(err)
 	}
 	if err := compiled.Validate(payload); err != nil {
-		t.Fatalf("cart response violates OpenAPI: %v\n%s", err, body)
+		t.Fatalf("%s %s response violates OpenAPI: %v\n%s", method, path, err, body)
 	}
+}
+
+// Translate the OpenAPI 3.0 keywords that differ from current JSON Schema.
+func openAPIToJSONSchema(node any) any {
+	switch node := node.(type) {
+	case map[string]any:
+		if kind, ok := node["type"].(string); ok && node["nullable"] == true {
+			node["type"] = []any{kind, "null"}
+		}
+		if exclusive, ok := node["exclusiveMinimum"].(bool); ok {
+			delete(node, "exclusiveMinimum")
+			if minimum, ok := node["minimum"]; exclusive && ok {
+				node["exclusiveMinimum"] = minimum
+			}
+		}
+		for key, value := range node {
+			node[key] = openAPIToJSONSchema(value)
+		}
+	case []any:
+		for i, value := range node {
+			node[i] = openAPIToJSONSchema(value)
+		}
+	}
+	return node
 }

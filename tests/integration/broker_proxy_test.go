@@ -12,6 +12,9 @@ import (
 type BrokerProxy struct {
 	URL string
 	mu  sync.Mutex // Held while stalled.
+
+	connsMu sync.Mutex
+	servers map[net.Conn]struct{}
 }
 
 func NewBrokerProxy(t *testing.T, s *Stack) *BrokerProxy {
@@ -27,7 +30,8 @@ func NewBrokerProxy(t *testing.T, s *Stack) *BrokerProxy {
 	t.Cleanup(func() { listener.Close() })
 	upstream := broker.Host
 	broker.Host = listener.Addr().String()
-	p := &BrokerProxy{URL: broker.String()}
+	p := &BrokerProxy{URL: broker.String(), servers: make(map[net.Conn]struct{})}
+	t.Cleanup(p.Disconnect)
 	go func() {
 		for {
 			client, err := listener.Accept()
@@ -39,12 +43,20 @@ func NewBrokerProxy(t *testing.T, s *Stack) *BrokerProxy {
 				client.Close()
 				continue
 			}
+			p.connsMu.Lock()
+			p.servers[server] = struct{}{}
+			p.connsMu.Unlock()
 			go func() {
 				defer client.Close()
 				io.Copy(client, server)
 			}()
 			go func() {
-				defer server.Close()
+				defer func() {
+					p.connsMu.Lock()
+					delete(p.servers, server)
+					p.connsMu.Unlock()
+					server.Close()
+				}()
 				buf := make([]byte, 32<<10)
 				for {
 					n, err := client.Read(buf)
@@ -63,3 +75,12 @@ func NewBrokerProxy(t *testing.T, s *Stack) *BrokerProxy {
 
 func (p *BrokerProxy) Stall()  { p.mu.Lock() }
 func (p *BrokerProxy) Resume() { p.mu.Unlock() }
+
+// Disconnect discards any traffic held by Stall before it can reach RabbitMQ.
+func (p *BrokerProxy) Disconnect() {
+	p.connsMu.Lock()
+	defer p.connsMu.Unlock()
+	for conn := range p.servers {
+		conn.Close()
+	}
+}

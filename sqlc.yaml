@@ -34,7 +34,7 @@ sql:
         sql_package: pgx/v5
   - engine: postgresql
     schema: services/catalog/db/migrations
-    queries: services/catalog/db/queries.sql
+    queries: services/catalog/db/queries
     gen:
       go:
         package: catalogdb

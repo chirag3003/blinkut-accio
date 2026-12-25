@@ -31,7 +31,9 @@ func newProxy(target string, cfg config.Config) (*proxy, error) {
 		origin:  u.Scheme + "://" + u.Host,
 		timeout: cfg.ProxyTimeout,
 		client: &fasthttp.HostClient{
-			Addr: u.Host, IsTLS: u.Scheme == "https", MaxConns: cfg.ProxyMaxConns,
+			// Store IDs are opaque: an encoded slash must arrive still encoded.
+			DisablePathNormalizing: true,
+			Addr:                   u.Host, IsTLS: u.Scheme == "https", MaxConns: cfg.ProxyMaxConns,
 			MaxIdemponentCallAttempts: 1, SecureErrorLogMessage: true,
 			// Expired connections can linger for twice this long, which must stay
 			// below the HTTP_READ_TIMEOUT after which services close them.
@@ -48,7 +50,8 @@ func (p *proxy) forward(path string) fiber.Handler {
 
 func (p *proxy) forwardParam(prefix, param string) fiber.Handler {
 	return func(c fiber.Ctx) error {
-		return p.do(c, prefix+url.PathEscape(c.Params(param)))
+		// The parameter is one segment, still encoded as the client sent it.
+		return p.do(c, prefix+c.Params(param))
 	}
 }
 

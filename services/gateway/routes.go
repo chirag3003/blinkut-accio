@@ -52,6 +52,9 @@ func registerRoutes(app *fiber.App, r *service.Resources) error {
 	})
 
 	app.Get("/healthz/catalog", catalog.forward("/healthz"))
+	app.Get("/api/stores/:storeId/products", func(c fiber.Ctx) error {
+		return catalog.do(c, "/api/stores/"+c.Params("storeId")+"/products")
+	})
 	app.Get("/.well-known/jwks.json", jwksHandler(signer))
 	(&signIn{cfg: signInCfg, redis: r.Redis, pool: r.Pools["auth"], signer: signer, revocations: revocations, requireCustomer: requireCustomer}).register(app)
 	app.Post("/api/cart/reserve", requireCustomer, inventory.forward("/api/cart/reserve"))
