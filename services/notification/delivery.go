@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"math/rand/v2"
 	"sync"
 	"time"
@@ -12,6 +13,7 @@ import (
 	notificationdb "blinkut/services/notification/db/generated"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 	"go.opentelemetry.io/otel"
@@ -121,9 +123,20 @@ func (w *deliveryWorker) deliverOne(ctx context.Context, row notificationdb.Clai
 	sendCtx, cancelSend := context.WithTimeout(logCtx, w.cfg.DeliveryTimeout)
 	defer cancelSend()
 
-	// If the final attempt's lease expired, check whether the mock provider
-	// already completed it before declaring exhaustion.
-	if int(row.PreviousAttempts) >= w.cfg.MaxAttempts {
+	superseded, err := w.recheck(sendCtx, row)
+	if err != nil {
+		// The lease expires and another scan tries again.
+		if ctx.Err() == nil {
+			telemetry.Logger(logCtx).Error("could not check notification eligibility",
+				"notification_id", jobID.String(), "error", err)
+		}
+		return
+	}
+
+	// An obsolete job is not sent, nor is one whose final attempt's lease
+	// expired. An earlier worker may have sent either before it could say so.
+	exhausted := int(row.PreviousAttempts) >= w.cfg.MaxAttempts
+	if superseded || exhausted {
 		receipt, found, err := w.provider.lookup(sendCtx, jobID)
 		if err != nil {
 			return
@@ -132,7 +145,11 @@ func (w *deliveryWorker) deliverOne(ctx context.Context, row notificationdb.Clai
 			w.saveResult(logCtx, row, start, "DELIVERED", "", pgTimestamptz(receipt.DeliveredAt), 0, true, receipt.ProviderMessageID, span)
 			return
 		}
-		w.saveResult(logCtx, row, start, "DEAD_LETTER", "delivery lease expired", pgtype.Timestamptz{}, 0, false, uuid.Nil, span)
+		status, reason := "DEAD_LETTER", "delivery lease expired"
+		if superseded {
+			status, reason = "SUPERSEDED", ""
+		}
+		w.saveResult(logCtx, row, start, status, reason, pgtype.Timestamptz{}, 0, false, uuid.Nil, span)
 		return
 	}
 
@@ -168,6 +185,19 @@ func (w *deliveryWorker) deliverOne(ctx context.Context, row notificationdb.Clai
 	w.saveResult(logCtx, row, start, "FAILED", reason, pgtype.Timestamptz{}, delay, false, uuid.Nil, span)
 }
 
+// recheck reports whether the job became obsolete after it was claimed. It
+// waits for a decision about the order that is being made right now.
+func (w *deliveryWorker) recheck(ctx context.Context, row notificationdb.ClaimJobsRow) (superseded bool, err error) {
+	err = withTx(ctx, w.pool, func(q *notificationdb.Queries) error {
+		if err := q.LockOrderDecisions(ctx, row.OrderID); err != nil {
+			return err
+		}
+		superseded, err = q.IsJobSuperseded(ctx, row.ID)
+		return err
+	})
+	return superseded, err
+}
+
 func (w *deliveryWorker) saveResult(
 	ctx context.Context,
 	row notificationdb.ClaimJobsRow,
@@ -186,7 +216,8 @@ func (w *deliveryWorker) saveResult(
 	if reason != "" {
 		lastErr = pgText(reason)
 	}
-	n, err := notificationdb.New(w.pool).SaveDeliveryResult(saveCtx, notificationdb.SaveDeliveryResultParams{
+	// The store may answer SUPERSEDED instead of the outcome asked for.
+	stored, err := notificationdb.New(w.pool).SaveDeliveryResult(saveCtx, notificationdb.SaveDeliveryResultParams{
 		Status:      status,
 		LastError:   lastErr,
 		DeliveredAt: deliveredAt,
@@ -199,20 +230,26 @@ func (w *deliveryWorker) saveResult(
 	orderID := uuid.UUID(row.OrderID.Bytes).String()
 	eventID := uuid.UUID(row.EventID.Bytes).String()
 
-	if err != nil {
-		telemetry.Logger(ctx).Error("could not record notification delivery result",
-			"notification_id", jobID, "order_id", orderID, "error", err)
-		return
-	}
-	if n == 0 {
+	if errors.Is(err, pgx.ErrNoRows) {
 		w.metrics.recordDelivery(ctx, row.NotificationType, row.Channel, "lease_lost", elapsed)
 		telemetry.Logger(ctx).Warn("notification lease lost",
 			"notification_id", jobID, "order_id", orderID, "event_id", eventID,
 			"attempted_status", status, "attempt_count", row.AttemptCount)
 		return
 	}
+	if err != nil {
+		telemetry.Logger(ctx).Error("could not record notification delivery result",
+			"notification_id", jobID, "order_id", orderID, "error", err)
+		return
+	}
 
-	switch status {
+	switch stored {
+	case "SUPERSEDED":
+		w.metrics.recordDelivery(ctx, row.NotificationType, row.Channel, "superseded", elapsed)
+		telemetry.Logger(ctx).Info("notification not delivered; superseded",
+			"notification_id", jobID, "order_id", orderID, "event_id", eventID,
+			"notification_type", row.NotificationType, "attempt_count", row.AttemptCount,
+			"reason", reason)
 	case "DELIVERED":
 		result := "delivered"
 		if deduplicated {

@@ -65,6 +65,19 @@ func (m *notificationMetrics) recordDelivery(ctx context.Context, notificationTy
 	m.deliveryDuration.Record(ctx, duration.Seconds(), attrs)
 }
 
+// recordSuperseded counts a job that will not be sent. It may be the job of
+// the event being ingested.
+func (m *notificationMetrics) recordSuperseded(ctx context.Context, notificationType string) {
+	if m == nil {
+		return
+	}
+	m.deliveries.Add(ctx, 1, metric.WithAttributes(
+		attribute.String("notification_type", notificationType),
+		attribute.String("channel", defaultChannel),
+		attribute.String("result", "superseded"),
+	))
+}
+
 func pgUUID(id uuid.UUID) pgtype.UUID {
 	return pgtype.UUID{Bytes: id, Valid: true}
 }

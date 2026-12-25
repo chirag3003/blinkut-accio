@@ -127,6 +127,15 @@ func (i *ingestor) recordIngest(ctx context.Context, d amqp.Delivery, res ingest
 		return
 	}
 
+	for _, job := range res.Superseded {
+		i.metrics.recordSuperseded(ctx, job.NotificationType)
+		telemetry.Logger(ctx).Info("notification superseded",
+			"notification_id", uuid.UUID(job.ID.Bytes).String(),
+			"order_id", res.Event.Data.OrderID.String(),
+			"notification_type", job.NotificationType,
+			"superseding_event_id", res.Event.Envelope.EventID.String())
+	}
+
 	result := "duplicate"
 	if res.Created {
 		result = "created"

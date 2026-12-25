@@ -29,12 +29,37 @@ RETURNING d.id, d.event_id, d.user_id, d.channel, d.order_id, d.aggregate_versio
           d.payment_attempt_id, d.refund_id, d.notification_type, d.payload,
           d.attempt_count, d.lease_owner, due.previous_attempts;
 
--- name: SaveDeliveryResult :execrows
+-- name: SaveDeliveryResult :one
+-- A superseded job is never retried or dead-lettered. A message that did go out
+-- is still recorded as DELIVERED.
 UPDATE notification.deliveries
-SET status = @status,
+SET status = CASE WHEN superseded_at IS NOT NULL AND @status::text <> 'DELIVERED'
+                  THEN 'SUPERSEDED' ELSE @status::text END,
     last_error = @last_error,
     lease_owner = NULL,
     lease_expires_at = NULL,
-    delivered_at = CASE WHEN @status = 'DELIVERED' THEN COALESCE(@delivered_at, clock_timestamp()) ELSE delivered_at END,
-    next_retry_at = CASE WHEN @status = 'FAILED' THEN clock_timestamp() + make_interval(secs => @delay::float8) ELSE next_retry_at END
-WHERE id = @id AND lease_owner = @owner AND status = 'PROCESSING';
+    delivered_at = CASE WHEN @status::text = 'DELIVERED' THEN COALESCE(@delivered_at, clock_timestamp()) ELSE delivered_at END,
+    next_retry_at = CASE WHEN @status::text = 'FAILED' THEN clock_timestamp() + make_interval(secs => @delay::float8) ELSE next_retry_at END
+WHERE id = @id AND lease_owner = @owner AND status = 'PROCESSING'
+RETURNING status;
+
+-- name: LockOrderDecisions :exec
+-- Serializes every suppression decision about one order until commit.
+SELECT pg_advisory_xact_lock(hashtextextended('notification.order:' || CAST(sqlc.arg(order_id)::uuid AS text), 0));
+
+-- name: ListOrderJobs :many
+SELECT id, notification_type, aggregate_version, payment_attempt_id, refund_id, superseded_at
+FROM notification.deliveries
+WHERE order_id = @order_id;
+
+-- name: SupersedeJobs :many
+-- A job that is waiting becomes SUPERSEDED. One that a worker holds, or a dead
+-- letter, is only stamped: the worker or a replay reads superseded_at.
+UPDATE notification.deliveries
+SET superseded_at = clock_timestamp(),
+    status = CASE WHEN status IN ('PENDING', 'FAILED') THEN 'SUPERSEDED' ELSE status END
+WHERE id = ANY(@ids::uuid[]) AND superseded_at IS NULL AND status <> 'DELIVERED'
+RETURNING id, notification_type;
+
+-- name: IsJobSuperseded :one
+SELECT (superseded_at IS NOT NULL)::boolean AS superseded FROM notification.deliveries WHERE id = @id;

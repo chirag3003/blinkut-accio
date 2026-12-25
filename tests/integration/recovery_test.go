@@ -7,6 +7,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // checkoutIDs is what recovery must preserve. Fields not reached yet are empty.
@@ -44,7 +46,13 @@ func sagaStep(t *testing.T, cs *CheckoutStack, reservation string) (step string)
 // call twice.
 func holdLock(t *testing.T, cs *CheckoutStack, sql string, args ...any) (release func()) {
 	t.Helper()
-	tx, err := cs.Pool.Begin(t.Context())
+	return lockInTx(t, cs.Pool, sql, args...)
+}
+
+// lockInTx takes a lock and keeps it until release.
+func lockInTx(t *testing.T, pool *pgxpool.Pool, sql string, args ...any) (release func()) {
+	t.Helper()
+	tx, err := pool.Begin(t.Context())
 	if err != nil {
 		t.Fatal(err)
 	}

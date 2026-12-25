@@ -138,15 +138,80 @@ func (q *Queries) InsertDeliveryJob(ctx context.Context, arg InsertDeliveryJobPa
 	return result.RowsAffected(), nil
 }
 
-const saveDeliveryResult = `-- name: SaveDeliveryResult :execrows
+const isJobSuperseded = `-- name: IsJobSuperseded :one
+SELECT (superseded_at IS NOT NULL)::boolean AS superseded FROM notification.deliveries WHERE id = $1
+`
+
+func (q *Queries) IsJobSuperseded(ctx context.Context, id pgtype.UUID) (bool, error) {
+	row := q.db.QueryRow(ctx, isJobSuperseded, id)
+	var superseded bool
+	err := row.Scan(&superseded)
+	return superseded, err
+}
+
+const listOrderJobs = `-- name: ListOrderJobs :many
+SELECT id, notification_type, aggregate_version, payment_attempt_id, refund_id, superseded_at
+FROM notification.deliveries
+WHERE order_id = $1
+`
+
+type ListOrderJobsRow struct {
+	ID               pgtype.UUID
+	NotificationType string
+	AggregateVersion int64
+	PaymentAttemptID pgtype.UUID
+	RefundID         pgtype.Text
+	SupersededAt     pgtype.Timestamptz
+}
+
+func (q *Queries) ListOrderJobs(ctx context.Context, orderID pgtype.UUID) ([]ListOrderJobsRow, error) {
+	rows, err := q.db.Query(ctx, listOrderJobs, orderID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListOrderJobsRow
+	for rows.Next() {
+		var i ListOrderJobsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.NotificationType,
+			&i.AggregateVersion,
+			&i.PaymentAttemptID,
+			&i.RefundID,
+			&i.SupersededAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const lockOrderDecisions = `-- name: LockOrderDecisions :exec
+SELECT pg_advisory_xact_lock(hashtextextended('notification.order:' || CAST($1::uuid AS text), 0))
+`
+
+// Serializes every suppression decision about one order until commit.
+func (q *Queries) LockOrderDecisions(ctx context.Context, orderID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, lockOrderDecisions, orderID)
+	return err
+}
+
+const saveDeliveryResult = `-- name: SaveDeliveryResult :one
 UPDATE notification.deliveries
-SET status = $1,
+SET status = CASE WHEN superseded_at IS NOT NULL AND $1::text <> 'DELIVERED'
+                  THEN 'SUPERSEDED' ELSE $1::text END,
     last_error = $2,
     lease_owner = NULL,
     lease_expires_at = NULL,
-    delivered_at = CASE WHEN $1 = 'DELIVERED' THEN COALESCE($3, clock_timestamp()) ELSE delivered_at END,
-    next_retry_at = CASE WHEN $1 = 'FAILED' THEN clock_timestamp() + make_interval(secs => $4::float8) ELSE next_retry_at END
+    delivered_at = CASE WHEN $1::text = 'DELIVERED' THEN COALESCE($3, clock_timestamp()) ELSE delivered_at END,
+    next_retry_at = CASE WHEN $1::text = 'FAILED' THEN clock_timestamp() + make_interval(secs => $4::float8) ELSE next_retry_at END
 WHERE id = $5 AND lease_owner = $6 AND status = 'PROCESSING'
+RETURNING status
 `
 
 type SaveDeliveryResultParams struct {
@@ -158,8 +223,10 @@ type SaveDeliveryResultParams struct {
 	Owner       pgtype.UUID
 }
 
-func (q *Queries) SaveDeliveryResult(ctx context.Context, arg SaveDeliveryResultParams) (int64, error) {
-	result, err := q.db.Exec(ctx, saveDeliveryResult,
+// A superseded job is never retried or dead-lettered. A message that did go out
+// is still recorded as DELIVERED.
+func (q *Queries) SaveDeliveryResult(ctx context.Context, arg SaveDeliveryResultParams) (string, error) {
+	row := q.db.QueryRow(ctx, saveDeliveryResult,
 		arg.Status,
 		arg.LastError,
 		arg.DeliveredAt,
@@ -167,8 +234,42 @@ func (q *Queries) SaveDeliveryResult(ctx context.Context, arg SaveDeliveryResult
 		arg.ID,
 		arg.Owner,
 	)
+	var status string
+	err := row.Scan(&status)
+	return status, err
+}
+
+const supersedeJobs = `-- name: SupersedeJobs :many
+UPDATE notification.deliveries
+SET superseded_at = clock_timestamp(),
+    status = CASE WHEN status IN ('PENDING', 'FAILED') THEN 'SUPERSEDED' ELSE status END
+WHERE id = ANY($1::uuid[]) AND superseded_at IS NULL AND status <> 'DELIVERED'
+RETURNING id, notification_type
+`
+
+type SupersedeJobsRow struct {
+	ID               pgtype.UUID
+	NotificationType string
+}
+
+// A job that is waiting becomes SUPERSEDED. One that a worker holds, or a dead
+// letter, is only stamped: the worker or a replay reads superseded_at.
+func (q *Queries) SupersedeJobs(ctx context.Context, ids []pgtype.UUID) ([]SupersedeJobsRow, error) {
+	rows, err := q.db.Query(ctx, supersedeJobs, ids)
 	if err != nil {
-		return 0, err
+		return nil, err
 	}
-	return result.RowsAffected(), nil
+	defer rows.Close()
+	var items []SupersedeJobsRow
+	for rows.Next() {
+		var i SupersedeJobsRow
+		if err := rows.Scan(&i.ID, &i.NotificationType); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
 }
