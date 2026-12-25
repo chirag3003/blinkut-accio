@@ -1,11 +1,13 @@
 # Flow 05 — Checkout saga, orders and payments
 
-[All flows](README.md) · [Inventory and reservations](04-inventory-and-reservations.md) · [OpenAPI](../openapi.yaml) · **Design finalized** · Partly implemented (checkout, webhook, confirmation)
+[All flows](README.md) · [Inventory and reservations](04-inventory-and-reservations.md) · [OpenAPI](../openapi.yaml) · **Design finalized** · Implemented
 
 **One reservation creates at most one order. Only one payment attempt can
 fulfil it.** Checkout returns `PENDING` after initiating payment. It returns
 `CONFIRMED` only after payment has succeeded **and** Inventory has committed
 the sale for that same attempt. A timeout alone never justifies a refund.
+
+![Flow 05 checkout saga, orders and payments architecture showing idempotent checkout, Inventory bind and confirm, embedded mock provider, signed webhook inbox processed asynchronously, order polling, order states, and failure recovery paths.](../architecture/05-checkout-and-payments.svg)
 
 ## HTTP contract
 
@@ -41,39 +43,6 @@ Checkout coordinates the saga using its own PostgreSQL schema. Inventory owns
 the reservation, deadlines and stock. An embedded mock provider owns the
 payment outcome. Never read another service's tables or hold a database
 transaction open across HTTP calls, provider operations or broker publication.
-
-```mermaid
-sequenceDiagram
-    participant C as Customer
-    participant G as Gateway
-    participant O as Checkout
-    participant I as Inventory
-    participant P as Embedded mock provider
-    C->>G: POST /api/checkout with reservation ID and key
-    G->>O: Forward authenticated request
-    O->>O: Commit key, order, attempt and saga
-    O->>I: Bind reservation to customer, order and attempt
-    I-->>O: PAYMENT_PENDING, locked snapshot and deadline
-    O->>O: Save snapshot and saga progress, enqueue OrderCreated once
-    O->>P: Initiate payment with stable attempt ID
-    P-->>O: Provider payment ID
-    O->>O: Commit PENDING and complete the key
-    O-->>G: Order ID and status
-    G-->>C: PENDING
-    P->>G: Delayed signed payment.succeeded
-    G->>O: Forward original bytes and signature
-    O->>O: Commit webhook inbox receipt
-    O-->>G: 200
-    G-->>P: 200
-    O->>O: Apply payment outcome and schedule confirmation
-    O->>I: Confirm the bound attempt
-    I-->>O: Sale committed for this attempt
-    O->>O: Commit CONFIRMED, completed saga and OrderConfirmed outbox record
-    C->>G: GET /api/orders/ord_101
-    G->>O: Read owned order
-    O-->>G: CONFIRMED
-    G-->>C: CONFIRMED
-```
 
 Persist the intent and stable identifiers **before** each external operation.
 On a definitive bind rejection, end initiation without charging or emitting
