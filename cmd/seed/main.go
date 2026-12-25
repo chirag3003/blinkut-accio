@@ -18,6 +18,7 @@ import (
 
 	"blinkut/internal/config"
 	"blinkut/internal/events"
+	"blinkut/internal/geodiscovery"
 	"blinkut/internal/postgres"
 	catalogdb "blinkut/services/catalog/db/generated"
 	inventorydb "blinkut/services/inventory/db/generated"
@@ -27,17 +28,13 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// maxDeliveryRadiusM is the maximum supported delivery radius; every seeded
-// store radius must fit inside it.
-const maxDeliveryRadiusM = 10000
-
 type plan struct {
 	storeCount, productCount int
 	units                    int64
 	radiusM, batchSize       int
 }
 
-func (p plan) validate() error {
+func (p plan) validate(maxDeliveryRadiusM int) error {
 	if p.storeCount <= 0 {
 		return errors.New("stores must be positive")
 	}
@@ -73,7 +70,11 @@ func main() {
 		log.Fatalf("seed: %v", err)
 	}
 	p := plan{storeCount: *storeCount, productCount: *productCount, units: *units, radiusM: *radius, batchSize: batchSize}
-	if err := p.validate(); err != nil {
+	maxDeliveryRadiusM, err := geodiscovery.MaxRadiusM()
+	if err != nil {
+		log.Fatalf("seed: %v", err)
+	}
+	if err := p.validate(maxDeliveryRadiusM); err != nil {
 		log.Fatalf("seed: %v", err)
 	}
 	ctx := context.Background()
@@ -185,6 +186,9 @@ func seedCatalog(ctx context.Context, pool *pgxpool.Pool, p plan, corrID string,
 		if err := insertProductEvent(ctx, q, seedProductID(i), prod, 1, corrID, now); err != nil {
 			return done, err
 		}
+	}
+	if err := q.AdvanceStoreIndexRevision(ctx); err != nil {
+		return done, err
 	}
 	return done, tx.Commit(ctx)
 }

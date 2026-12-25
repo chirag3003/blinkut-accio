@@ -30,9 +30,15 @@ func registerRoutes(app *fiber.App, r *service.Resources, cache *cache) error {
 	if err != nil {
 		return err
 	}
+	index, err := newStoreIndex(r)
+	if err != nil {
+		return err
+	}
 	ctx, stop := context.WithCancel(context.Background())
+	index.refresh(ctx, false)
 	var workers sync.WaitGroup
 	workers.Go(func() { relay.Run(ctx) })
+	workers.Go(func() { index.run(ctx) })
 	app.Hooks().OnPostShutdown(func(error) error {
 		stop()
 		workers.Wait()
@@ -42,6 +48,12 @@ func registerRoutes(app *fiber.App, r *service.Resources, cache *cache) error {
 	internalAuth := auth.NewInternalAuth(r.Config.InternalSecrets)
 	h := &catalogHandler{svc: &catalogService{pool: r.Pools["customer"], cache: cache}}
 	app.Post("/internal/eval/setup", internalAuth.Allow("gateway"), h.evalSetup)
+	app.Post("/internal/geo/rebuild", internalAuth.Allow("inventory"), func(c fiber.Ctx) error {
+		index.requestRecovery()
+		return c.SendStatus(fiber.StatusAccepted)
+	})
+	app.Get("/api/locations", h.locations(r.Config.ProxyTimeout))
+	app.Get("/api/products", h.nearbyProducts(index, int64(threshold), min(pageSize, maxPageSize), maxPageSize, r.Config.ProxyTimeout))
 	app.Get("/api/stores/:storeId/products", h.storeProducts(int64(threshold), min(pageSize, maxPageSize), maxPageSize, r.Config.ProxyTimeout))
 	app.Get("/api/categories", h.categories(r.Config.ProxyTimeout))
 	return nil

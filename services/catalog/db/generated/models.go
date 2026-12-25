@@ -112,3 +112,8 @@ type CatalogStore struct {
 	CreatedAt      pgtype.Timestamptz
 	UpdatedAt      pgtype.Timestamptz
 }
+
+type CatalogStoreIndexRevision struct {
+	Singleton bool
+	Revision  int64
+}

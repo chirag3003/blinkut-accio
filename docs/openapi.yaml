@@ -45,38 +45,47 @@ paths:
           in: path
           required: true
           schema: {type: string, minLength: 1}
-        - name: search
+        - &catalogSearch
+          name: search
           in: query
           description: Case-insensitive substring of name or brand.
           schema: {type: string}
-        - name: category_id
+        - &catalogCategory
+          name: category_id
           in: query
           schema: {type: string, format: uuid}
-        - name: min_price
+        - &catalogMinPrice
+          name: min_price
           in: query
           description: Inclusive selling price in paise.
           schema: {type: integer, format: int64, minimum: 0}
-        - name: max_price
+        - &catalogMaxPrice
+          name: max_price
           in: query
           description: Inclusive selling price in paise.
           schema: {type: integer, format: int64, minimum: 0}
-        - name: flash_sale
+        - &catalogFlashSale
+          name: flash_sale
           in: query
           schema: {type: boolean}
-        - name: in_stock
+        - &catalogInStock
+          name: in_stock
           in: query
           description: True includes low and in stock; false includes out of stock.
           schema: {type: boolean}
-        - name: sort
+        - &catalogSort
+          name: sort
           in: query
           schema:
             type: string
             enum: [name_asc, name_desc, price_asc, price_desc, discount_desc]
             default: name_asc
-        - name: page
+        - &catalogPage
+          name: page
           in: query
           schema: {type: integer, minimum: 1, default: 1}
-        - name: limit
+        - &catalogLimit
+          name: limit
           in: query
           schema: {type: integer, minimum: 1, maximum: 100, default: 20}
       responses:
@@ -113,7 +122,7 @@ paths:
                           format: int64
                           minimum: 1
                         store_id: {type: string}
-                  pagination:
+                  pagination: &catalogPagination
                     type: object
                     required: [page, limit, total, total_pages, has_next, has_previous]
                     properties:
@@ -127,6 +136,101 @@ paths:
           description: Invalid store ID, search filter, sort, or pagination.
         "503":
           description: Catalog could not read the listing.
+  /api/locations:
+    get:
+      summary: List localities for manual location selection
+      security: []
+      responses:
+        "200":
+          description: Seeded localities sorted by name, then ID.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [locations]
+                properties:
+                  locations:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, name, city, latitude, longitude]
+                      properties:
+                        id: {type: string}
+                        name: {type: string}
+                        city: {type: string}
+                        latitude: {type: number, minimum: -85.05112878, maximum: 85.05112878}
+                        longitude: {type: number, minimum: -180, maximum: 180}
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "503":
+          description: Catalog could not read localities.
+  /api/products:
+    get:
+      summary: Browse products at stores that deliver to the selected coordinates
+      description: Each product suggests the nearest serviceable store with stock. Stock is never combined across stores.
+      security: []
+      parameters:
+        - name: lat
+          in: query
+          required: true
+          schema: {type: number, minimum: -85.05112878, maximum: 85.05112878}
+        - name: lng
+          in: query
+          required: true
+          schema: {type: number, minimum: -180, maximum: 180}
+        - *catalogSearch
+        - *catalogCategory
+        - *catalogMinPrice
+        - *catalogMaxPrice
+        - *catalogFlashSale
+        - *catalogInStock
+        - *catalogSort
+        - *catalogPage
+        - *catalogLimit
+      responses:
+        "200":
+          description: A product page, or an empty listing with serviceable false if no store delivers here.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [serviceable, products]
+                properties:
+                  serviceable: {type: boolean}
+                  products:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, name, brand, quantity, unit, mrp, selling_price, price_version, category_id, image_url, is_flash_sale, availability, store_id]
+                      properties:
+                        id: {type: string}
+                        name: {type: string}
+                        brand: {type: string, nullable: true}
+                        quantity: {type: number, minimum: 0, exclusiveMinimum: true}
+                        unit: {type: string}
+                        mrp: {type: integer, format: int64, minimum: 0}
+                        selling_price: {type: integer, format: int64, minimum: 0}
+                        price_version: {type: integer, format: int64, minimum: 1}
+                        category_id: {type: string, format: uuid, nullable: true}
+                        image_url: {type: string, nullable: true}
+                        is_flash_sale: {type: boolean}
+                        availability: {type: string, enum: [IN_STOCK, LOW_STOCK, OUT_OF_STOCK, UNKNOWN]}
+                        remaining_qty:
+                          description: Exact count at the suggested store, present only for LOW_STOCK.
+                          type: integer
+                          format: int64
+                          minimum: 1
+                        store_id:
+                          type: string
+                          nullable: true
+                          description: Null when no eligible store has stock.
+                  pagination: *catalogPagination
+        "400":
+          description: Missing or invalid coordinates, search filter, sort, or pagination.
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "503":
+          description: The index is missing or corrupt, Redis is unavailable, or Catalog could not read the listing.
   /healthz:
     get:
       summary: Check process liveness

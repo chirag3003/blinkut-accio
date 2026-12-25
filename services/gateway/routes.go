@@ -61,6 +61,8 @@ func registerRoutes(app *fiber.App, r *service.Resources) error {
 	catalogLimit := limits.middleware("catalog")
 
 	app.Get("/healthz/catalog", catalog.forward("/healthz"))
+	app.Get("/api/locations", catalogLimit, catalog.forward("/api/locations"))
+	app.Get("/api/products", catalogLimit, catalog.forward("/api/products"))
 	app.Get("/api/stores/:storeId/products", catalogLimit, func(c fiber.Ctx) error {
 		return catalog.do(c, "/api/stores/"+c.Params("storeId")+"/products")
 	})

@@ -282,10 +282,10 @@ func TestRateLimitClientIPTrustedProxyAndUnbucketedRoutes(t *testing.T) {
 	}
 	assertRateLimited(t, resp, 2)
 
-	// With trusted proxy, distinct forwarded client IPs get independent buckets,
-	// and a spoofed leftmost IP cannot bypass the rightmost untrusted IP's bucket.
-	for range 2 {
-		req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, gwTrusted.URL+"/api/stores/s1/products", nil)
+	// The public catalog routes share a bucket per trusted client IP, and a
+	// spoofed leftmost IP cannot bypass the rightmost untrusted IP's bucket.
+	for _, path := range []string{"/api/locations", "/api/products?lat=0&lng=0"} {
+		req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, gwTrusted.URL+path, nil)
 		req.Header.Set("X-Forwarded-For", "203.0.113.10")
 		resp, err := client.Do(req)
 		if err != nil {
