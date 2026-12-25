@@ -7,6 +7,8 @@ import (
 
 	"blinkut/internal/auth"
 	"blinkut/internal/config"
+	"blinkut/internal/outbox"
+	"blinkut/internal/rabbitmq"
 	"blinkut/internal/service"
 	"blinkut/internal/webhook"
 
@@ -63,6 +65,10 @@ func registerRoutes(app *fiber.App, r *service.Resources) error {
 	if err != nil {
 		return err
 	}
+	relay, err := outbox.New(r.Config.DatabaseURL, r.RabbitMQ, "checkout.outbox_events", rabbitmq.CheckoutExchange)
+	if err != nil {
+		return err
+	}
 
 	vCtx, stopVerifier := context.WithCancel(context.Background())
 	verifier := auth.NewJWKSVerifier(vCtx, auth.VerifierConfig{
@@ -81,6 +87,7 @@ func registerRoutes(app *fiber.App, r *service.Resources) error {
 	workers.Go(func() { scan(vCtx, worker.interval, worker.confirmPayments) })
 	workers.Go(func() { scan(vCtx, worker.interval, worker.compensateFailures) })
 	workers.Go(func() { scan(vCtx, worker.interval, worker.expireTimedOutPayments) })
+	workers.Go(func() { relay.Run(vCtx) })
 
 	app.Hooks().OnPostShutdown(func(error) error {
 		stopVerifier()
