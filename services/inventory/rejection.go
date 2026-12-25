@@ -20,8 +20,11 @@ func (r *rejection) Error() string { return r.code }
 
 var (
 	errInvalidRequest        = &rejection{status: 400, code: "INVALID_REQUEST"}
+	errReservationNotFound   = &rejection{status: 404, code: "RESERVATION_NOT_FOUND"}
 	errInsufficientStock     = &rejection{status: 409, code: "INSUFFICIENT_STOCK"}
 	errReservationConflict   = &rejection{status: 409, code: "RESERVATION_CONFLICT"}
+	errReservationExpired    = &rejection{status: 409, code: "RESERVATION_EXPIRED"}
+	errReservationReleased   = &rejection{status: 409, code: "RESERVATION_RELEASED"}
 	errIdempotencyConflict   = &rejection{status: 409, code: "IDEMPOTENCY_CONFLICT"}
 	errPriceChanged          = &rejection{status: 409, code: "PRICE_CHANGED"}
 	errProductInactive       = &rejection{status: 409, code: "PRODUCT_INACTIVE"}

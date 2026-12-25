@@ -101,3 +101,49 @@ func TestProductUpdatedEnvelope(t *testing.T) {
 		t.Fatalf("expected 8 fields in product data, got %d: %s", len(data), raw)
 	}
 }
+
+func TestOrderCreatedEnvelope(t *testing.T) {
+	orderID := uuid.New()
+	userID := uuid.New()
+	resID := uuid.New()
+	now := time.Date(2026, 12, 25, 20, 1, 0, 0, time.FixedZone("IST", 5*3600+30*60))
+	env, err := events.NewOrderCreated(1, events.OrderEventData{
+		OrderID:       orderID,
+		UserID:        userID,
+		ReservationID: resID,
+		StoreID:       "s1",
+		ProductID:     "milk",
+		ProductName:   "Amul Taaza Milk",
+		Qty:           3,
+		UnitPrice:     3000,
+		Amount:        9000,
+		Currency:      "INR",
+	}, "corr-order-1", now)
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, err := json.Marshal(env)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var m map[string]any
+	if err := json.Unmarshal(raw, &m); err != nil {
+		t.Fatal(err)
+	}
+	if m["event_type"] != "OrderCreated" || m["producer"] != "checkout" ||
+		m["aggregate_type"] != "order" || m["aggregate_id"] != orderID.String() ||
+		m["aggregate_version"].(float64) != 1 || m["correlation_id"] != "corr-order-1" {
+		t.Fatalf("unexpected envelope: %s", raw)
+	}
+	if occ, _ := m["occurred_at"].(string); !strings.HasSuffix(occ, "Z") {
+		t.Fatalf("occurred_at must be UTC ending in Z, got %q", occ)
+	}
+	data := m["data"].(map[string]any)
+	if data["order_id"] != orderID.String() || data["user_id"] != userID.String() ||
+		data["reservation_id"] != resID.String() || data["store_id"] != "s1" ||
+		data["product_id"] != "milk" || data["product_name"] != "Amul Taaza Milk" ||
+		data["qty"].(float64) != 3 || data["unit_price"].(float64) != 3000 ||
+		data["amount"].(float64) != 9000 || data["currency"] != "INR" || len(data) != 10 {
+		t.Fatalf("unexpected order data: %s", raw)
+	}
+}

@@ -25,6 +25,10 @@ func registerRoutes(app *fiber.App, r *service.Resources) error {
 	if err != nil {
 		return err
 	}
+	paymentDeadline, err := config.Duration("PAYMENT_DEADLINE_TTL", 10*time.Minute)
+	if err != nil {
+		return err
+	}
 	ctx, stop := context.WithCancel(context.Background())
 	verifier := auth.NewJWKSVerifier(ctx, auth.VerifierConfig{
 		JWKSURL:            r.Config.JWKSURL,
@@ -44,6 +48,9 @@ func registerRoutes(app *fiber.App, r *service.Resources) error {
 	internalAuth := auth.NewInternalAuth(r.Config.InternalSecrets)
 	h := &inventoryHandler{svc: &inventoryService{pool: r.Pools["customer"]}}
 	app.Post("/internal/eval/seed", internalAuth.Allow("gateway"), h.evalSeed)
+
+	handoff := &handoffHandler{pool: r.Pools["critical"], paymentDeadline: paymentDeadline}
+	app.Post("/internal/reservations/:id/bind", internalAuth.Allow("checkout"), handoff.bind)
 
 	reserve := &reserver{pool: r.Pools["customer"], ttl: reservationTTL, keyTTL: keyTTL}
 	app.Post("/api/cart/reserve", auth.RequireCustomer(verifier), reserve.handle)

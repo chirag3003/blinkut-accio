@@ -53,6 +53,24 @@ func repriceReservation(ctx context.Context, q *inventorydb.Queries, id uuid.UUI
 	})
 }
 
+func lockReservationByID(ctx context.Context, q *inventorydb.Queries, id uuid.UUID) (inventorydb.LockReservationByIDRow, error) {
+	return q.LockReservationByID(ctx, pgUUID(id))
+}
+
+func transitionReservationToPaymentPending(ctx context.Context, q *inventorydb.Queries, id, userID, orderID, attemptID uuid.UUID, paymentTTL time.Duration) (time.Time, error) {
+	deadline, err := q.BindReservation(ctx, inventorydb.BindReservationParams{
+		ID:                pgUUID(id),
+		UserID:            pgUUID(userID),
+		OrderID:           pgUUID(orderID),
+		PaymentAttemptID:  pgUUID(attemptID),
+		PaymentTtlSeconds: paymentTTL.Seconds(),
+	})
+	if err != nil {
+		return time.Time{}, err
+	}
+	return deadline.Time, nil
+}
+
 func pgUUID(id uuid.UUID) pgtype.UUID {
 	return pgtype.UUID{Bytes: id, Valid: true}
 }

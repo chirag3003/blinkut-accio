@@ -11,6 +11,41 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const bindReservation = `-- name: BindReservation :one
+UPDATE inventory.reservations
+SET status = 'PAYMENT_PENDING',
+    order_id = $1,
+    payment_attempt_id = $2,
+    payment_deadline = clock_timestamp() + make_interval(secs => $3::double precision),
+    updated_at = now()
+WHERE id = $4
+  AND user_id = $5
+  AND status = 'ACTIVE'
+  AND (order_id IS NULL OR order_id = $1)
+RETURNING payment_deadline
+`
+
+type BindReservationParams struct {
+	OrderID           pgtype.UUID
+	PaymentAttemptID  pgtype.UUID
+	PaymentTtlSeconds float64
+	ID                pgtype.UUID
+	UserID            pgtype.UUID
+}
+
+func (q *Queries) BindReservation(ctx context.Context, arg BindReservationParams) (pgtype.Timestamptz, error) {
+	row := q.db.QueryRow(ctx, bindReservation,
+		arg.OrderID,
+		arg.PaymentAttemptID,
+		arg.PaymentTtlSeconds,
+		arg.ID,
+		arg.UserID,
+	)
+	var payment_deadline pgtype.Timestamptz
+	err := row.Scan(&payment_deadline)
+	return payment_deadline, err
+}
+
 const claimReservation = `-- name: ClaimReservation :execrows
 INSERT INTO inventory.reservations (
     id, user_id, store_id, product_id, qty, unit_price, price_version, status, expires_at
@@ -138,6 +173,61 @@ func (q *Queries) LockLiveReservation(ctx context.Context, arg LockLiveReservati
 		&i.Qty,
 		&i.Status,
 		&i.Overdue,
+	)
+	return i, err
+}
+
+const lockReservationByID = `-- name: LockReservationByID :one
+WITH res AS MATERIALIZED (
+    SELECT id, user_id, store_id, product_id, qty, unit_price, price_version,
+           status, expires_at, payment_deadline, order_id, payment_attempt_id
+    FROM inventory.reservations
+    WHERE id = $1
+    FOR UPDATE
+)
+SELECT id, user_id, store_id, product_id, qty, unit_price, price_version,
+       status, expires_at, payment_deadline, order_id, payment_attempt_id,
+       (expires_at <= clock_timestamp())::boolean AS active_overdue,
+       (payment_deadline IS NOT NULL AND payment_deadline <= clock_timestamp())::boolean AS payment_overdue
+FROM res
+`
+
+type LockReservationByIDRow struct {
+	ID               pgtype.UUID
+	UserID           pgtype.UUID
+	StoreID          string
+	ProductID        string
+	Qty              int64
+	UnitPrice        int64
+	PriceVersion     int64
+	Status           string
+	ExpiresAt        pgtype.Timestamptz
+	PaymentDeadline  pgtype.Timestamptz
+	OrderID          pgtype.UUID
+	PaymentAttemptID pgtype.UUID
+	ActiveOverdue    bool
+	PaymentOverdue   bool
+}
+
+// Checks active and payment deadlines after acquiring the row lock.
+func (q *Queries) LockReservationByID(ctx context.Context, id pgtype.UUID) (LockReservationByIDRow, error) {
+	row := q.db.QueryRow(ctx, lockReservationByID, id)
+	var i LockReservationByIDRow
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.StoreID,
+		&i.ProductID,
+		&i.Qty,
+		&i.UnitPrice,
+		&i.PriceVersion,
+		&i.Status,
+		&i.ExpiresAt,
+		&i.PaymentDeadline,
+		&i.OrderID,
+		&i.PaymentAttemptID,
+		&i.ActiveOverdue,
+		&i.PaymentOverdue,
 	)
 	return i, err
 }

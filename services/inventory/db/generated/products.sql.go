@@ -11,6 +11,19 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const getProductName = `-- name: GetProductName :one
+SELECT name
+FROM inventory.product_projection
+WHERE product_id = $1
+`
+
+func (q *Queries) GetProductName(ctx context.Context, productID string) (string, error) {
+	row := q.db.QueryRow(ctx, getProductName, productID)
+	var name string
+	err := row.Scan(&name)
+	return name, err
+}
+
 const getReservationPrice = `-- name: GetReservationPrice :one
 SELECT selling_price, version, is_active
 FROM inventory.product_projection

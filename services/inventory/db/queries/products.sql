@@ -21,3 +21,8 @@ WHERE inventory.product_projection.version < EXCLUDED.version;
 SELECT selling_price, version, is_active
 FROM inventory.product_projection
 WHERE product_id = $1;
+
+-- name: GetProductName :one
+SELECT name
+FROM inventory.product_projection
+WHERE product_id = $1;

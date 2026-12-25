@@ -37,3 +37,31 @@ WHERE id = $1 AND status IN ('ACTIVE', 'PAYMENT_PENDING');
 UPDATE inventory.reservations
 SET unit_price = $2, price_version = $3
 WHERE id = $1;
+
+-- name: LockReservationByID :one
+-- Checks active and payment deadlines after acquiring the row lock.
+WITH res AS MATERIALIZED (
+    SELECT id, user_id, store_id, product_id, qty, unit_price, price_version,
+           status, expires_at, payment_deadline, order_id, payment_attempt_id
+    FROM inventory.reservations
+    WHERE id = $1
+    FOR UPDATE
+)
+SELECT id, user_id, store_id, product_id, qty, unit_price, price_version,
+       status, expires_at, payment_deadline, order_id, payment_attempt_id,
+       (expires_at <= clock_timestamp())::boolean AS active_overdue,
+       (payment_deadline IS NOT NULL AND payment_deadline <= clock_timestamp())::boolean AS payment_overdue
+FROM res;
+
+-- name: BindReservation :one
+UPDATE inventory.reservations
+SET status = 'PAYMENT_PENDING',
+    order_id = @order_id,
+    payment_attempt_id = @payment_attempt_id,
+    payment_deadline = clock_timestamp() + make_interval(secs => @payment_ttl_seconds::double precision),
+    updated_at = now()
+WHERE id = @id
+  AND user_id = @user_id
+  AND status = 'ACTIVE'
+  AND (order_id IS NULL OR order_id = @order_id)
+RETURNING payment_deadline;

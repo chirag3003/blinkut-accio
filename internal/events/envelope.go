@@ -14,6 +14,7 @@ const (
 	RoutingStockReserved      = "stock.reserved"
 	RoutingReservationExpired = "reservation.expired"
 	RoutingProductUpdated     = "product.updated"
+	RoutingOrderCreated       = "order.created"
 )
 
 type Envelope struct {
@@ -62,6 +63,23 @@ type ProductUpdatedData struct {
 	IsFlashSale  bool    `json:"is_flash_sale"`
 }
 
+type OrderEventData struct {
+	OrderID          uuid.UUID  `json:"order_id"`
+	UserID           uuid.UUID  `json:"user_id"`
+	ReservationID    uuid.UUID  `json:"reservation_id"`
+	StoreID          string     `json:"store_id"`
+	ProductID        string     `json:"product_id"`
+	ProductName      string     `json:"product_name"`
+	Qty              int64      `json:"qty"`
+	UnitPrice        int64      `json:"unit_price"`
+	Amount           int64      `json:"amount"`
+	Currency         string     `json:"currency"`
+	PaymentAttemptID *uuid.UUID `json:"payment_attempt_id,omitempty"`
+	RetryEligible    *bool      `json:"retry_eligible,omitempty"`
+	ExpiresAt        *string    `json:"expires_at,omitempty"`
+	RefundID         *string    `json:"refund_id,omitempty"`
+}
+
 func NewStockInitialized(storeID, productID string, version, availableQty int64, correlationID string, occurredAt time.Time) (Envelope, error) {
 	return newStockEvent("StockInitialized", storeID, productID, version, correlationID, occurredAt, StockInitializedData{AvailableQty: availableQty})
 }
@@ -104,6 +122,22 @@ func NewProductUpdated(productID string, version int64, data ProductUpdatedData,
 		return Envelope{}, err
 	}
 	return newEnvelope("ProductUpdated", "catalog", "product", aggID, version, correlationID, nil, occurredAt, rawData), nil
+}
+
+func NewOrderCreated(version int64, data OrderEventData, correlationID string, occurredAt time.Time) (Envelope, error) {
+	return newOrderEvent("OrderCreated", version, data, correlationID, occurredAt)
+}
+
+func newOrderEvent(eventType string, version int64, data OrderEventData, correlationID string, occurredAt time.Time) (Envelope, error) {
+	aggID, err := json.Marshal(data.OrderID.String())
+	if err != nil {
+		return Envelope{}, err
+	}
+	rawData, err := json.Marshal(data)
+	if err != nil {
+		return Envelope{}, err
+	}
+	return newEnvelope(eventType, "checkout", "order", aggID, version, correlationID, nil, occurredAt, rawData), nil
 }
 
 func newEnvelope(eventType, producer, aggregateType string, aggregateID json.RawMessage, version int64, correlationID string, causationID *uuid.UUID, occurredAt time.Time, data json.RawMessage) Envelope {
