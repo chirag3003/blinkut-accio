@@ -73,6 +73,8 @@ func TestReplayCatalogIsAtomicAndKeepsNewerStock(t *testing.T) {
 	t.Parallel()
 	s := NewStack(t)
 	sale := StartSale(t, s, 1)
+	// Inventory stops and an unreadable letter stays pending below.
+	sale.Catalog.Restart(t, noHealthExpiry)
 	gw := sale.Gateways[0].URL
 	const store, product = "s1", "milk"
 	EvalSetup(t, gw, store, product, 5, 1)

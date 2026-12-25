@@ -74,16 +74,24 @@ func (s *catalogService) listNearbyProducts(ctx context.Context, candidates []ge
 	for i, candidate := range candidates {
 		ids[i] = candidate.StoreID
 	}
+	health := s.cache.health.view()
 	rows, err := catalogdb.New(s.pool).ListNearbyProducts(ctx, ids)
 	if err != nil {
 		return out, err
 	}
 
-	// Projection rows arrive in candidate order. Keep the first store with
-	// stock, or a sold-out product with no store if every eligible row has zero.
+	// Rows arrive in candidate order. Keep the first store known to have stock,
+	// else the first whose stock is unknown, else a sold-out product with no
+	// store.
 	selected := make(map[string]catalogProduct)
 	for _, row := range rows {
-		if current, seen := selected[row.ID]; seen && (current.StoreID != "" || row.AvailableQty == 0) {
+		level := stockLevel{Available: row.AvailableQty, Version: row.Version,
+			Unknown: health.unknown(row.StoreID, row.ID, row.Version)}
+		if row.Version == 0 && !level.Unknown {
+			continue // Marked after this view was read.
+		}
+		state, remaining := stockAvailability(level, threshold)
+		if current, seen := selected[row.ID]; seen && preference(current.Availability) >= preference(state) {
 			continue
 		}
 		metadata := productMetadata{
@@ -95,8 +103,8 @@ func (s *catalogService) listNearbyProducts(ctx context.Context, candidates []ge
 			continue
 		}
 		product := catalogProduct{productMetadata: metadata}
-		product.Availability, product.RemainingQty = stockAvailability(row.AvailableQty, threshold)
-		if row.AvailableQty > 0 {
+		product.Availability, product.RemainingQty = state, remaining
+		if preference(state) > 0 {
 			product.StoreID = row.StoreID
 		}
 		selected[row.ID] = product
@@ -114,4 +122,15 @@ func (s *catalogService) listNearbyProducts(ctx context.Context, candidates []ge
 		out.Products = append(out.Products, nearby)
 	}
 	return out, nil
+}
+
+// preference ranks which store to suggest for a product.
+func preference(availability string) int {
+	switch availability {
+	case "OUT_OF_STOCK":
+		return 0
+	case "UNKNOWN":
+		return 1
+	}
+	return 2
 }

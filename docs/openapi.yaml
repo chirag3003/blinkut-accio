@@ -115,7 +115,7 @@ paths:
                         category_id: {type: string, format: uuid, nullable: true}
                         image_url: {type: string, nullable: true}
                         is_flash_sale: {type: boolean}
-                        availability: {type: string, enum: [IN_STOCK, LOW_STOCK, OUT_OF_STOCK]}
+                        availability: {type: string, enum: [IN_STOCK, LOW_STOCK, OUT_OF_STOCK, UNKNOWN]}
                         remaining_qty:
                           description: Exact count, present only for LOW_STOCK.
                           type: integer

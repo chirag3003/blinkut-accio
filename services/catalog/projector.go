@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"log/slog"
 	"time"
 
 	"blinkut/internal/config"
@@ -66,8 +67,9 @@ func (p *stockProjector) newBatch() projector.Batch {
 	return batch
 }
 
-// observe writes a committed batch to the cache and records it. A failed cache
-// write is counted and left to the entry's lifetime; consumption continues.
+// observe writes a committed batch to the cache, then records its health. A
+// failed cache write is counted and the rows' versions are required of every
+// later read; consumption continues.
 func (p *stockProjector) observe(ctx context.Context, b *stockBatch) {
 	stores := make(map[string]map[string]stockLevel)
 	for _, snapshot := range b.changed {
@@ -83,9 +85,16 @@ func (p *stockProjector) observe(ctx context.Context, b *stockBatch) {
 	for storeID, levels := range stores {
 		written[storeID] = p.cache.WriteStock(ctx, storeID, levels) == nil
 	}
+	var uncached []stockSnapshot
 	for _, snapshot := range b.changed {
 		if written[snapshot.key.StoreID] {
 			p.cache.lag.Record(ctx, max(0, time.Since(snapshot.occurredAt).Seconds()))
+		} else {
+			uncached = append(uncached, snapshot)
 		}
+	}
+	// A lost record is replaced by the next beat.
+	if err := p.cache.health.record(ctx, uncached, b.beats); err != nil {
+		slog.Error("stock health not recorded", "error", err)
 	}
 }

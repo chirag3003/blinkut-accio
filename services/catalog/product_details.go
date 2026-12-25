@@ -71,7 +71,8 @@ func (h *catalogHandler) productDetails(index *storeIndex, threshold int64, time
 	}
 }
 
-// locateProduct suggests the nearest candidate with stock, as listings do.
+// locateProduct suggests a candidate as the nearby listing does: the nearest
+// known to have stock, else the nearest whose stock is unknown.
 func (s *catalogService) locateProduct(ctx context.Context, candidates []geodiscovery.Candidate, productID string, threshold int64) (*productLocation, error) {
 	out := &productLocation{Serviceable: len(candidates) > 0}
 	if !out.Serviceable {
@@ -85,13 +86,16 @@ func (s *catalogService) locateProduct(ctx context.Context, candidates []geodisc
 	if err != nil {
 		return nil, err
 	}
+	out.Availability = "OUT_OF_STOCK"
 	for _, id := range ids {
-		if level := stocks[id].Levels[productID]; level.Available > 0 {
-			out.Availability, out.RemainingQty = stockAvailability(level.Available, threshold)
-			out.StoreID = &id
-			return out, nil
+		level, sold := stocks[id].Levels[productID]
+		if !sold {
+			continue
+		}
+		state, remaining := stockAvailability(level, threshold)
+		if preference(state) > preference(out.Availability) {
+			out.Availability, out.RemainingQty, out.StoreID = state, remaining, &id
 		}
 	}
-	out.Availability, out.RemainingQty = stockAvailability(0, threshold)
 	return out, nil
 }

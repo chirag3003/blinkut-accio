@@ -1,6 +1,7 @@
 // The Redis cache of Flow 03 §§3.7–3.10. Handlers and the projector use only
 // what is here: Products, Categories, Stock and WriteStock. PostgreSQL stays
 // authoritative: a Redis failure is a cache miss, never an error for a reader.
+// Stock marks what health.go cannot vouch for.
 package main
 
 import (
@@ -23,6 +24,7 @@ type cache struct {
 	redis    *goredis.Client
 	pool     *pgxpool.Pool
 	settings cacheSettings
+	health   *stockHealth
 	breaker  *gobreaker.CircuitBreaker[struct{}]
 	// flights collapses concurrent loads of one key; loading tracks them.
 	flights  singleflight.Group
@@ -80,7 +82,11 @@ func (c *cache) Categories(ctx context.Context) (map[string]category, error) {
 	return readSet(ctx, c, c.categories)
 }
 
-type stockLevel struct{ Available, Version int64 }
+type stockLevel struct {
+	Available, Version int64
+	// Unknown means Available must not be shown or read as sold out.
+	Unknown bool
+}
 
 // storeStock is one store's availability. Levels has only the products the
 // store sells: absence is never zero stock.
@@ -90,8 +96,11 @@ type storeStock struct {
 }
 
 // Stock returns the availability of productIDs at each store, refilling what
-// Redis does not hold from the projection.
+// Redis does not hold from the projection. Levels that may be out of date come
+// back Unknown.
 func (c *cache) Stock(ctx context.Context, storeIDs, productIDs []string) (map[string]storeStock, error) {
+	// Read before the entries: what it calls healthy was cached before it did.
+	health := c.health.view()
 	fields := append([]string{storeField}, productIDs...)
 	reads := make([]*goredis.SliceCmd, len(storeIDs))
 	err := c.call(ctx, "read", func(ctx context.Context) error {
@@ -107,7 +116,7 @@ func (c *cache) Stock(ctx context.Context, storeIDs, productIDs []string) (map[s
 		if err == nil {
 			if stock, ok := decodeStock(productIDs, reads[i].Val()); ok {
 				c.count(ctx, "stock", "hit")
-				out[storeID] = stock
+				out[storeID] = c.markUnknown(ctx, health, storeID, productIDs, stock)
 				continue
 			}
 		}
@@ -118,7 +127,7 @@ func (c *cache) Stock(ctx context.Context, storeIDs, productIDs []string) (map[s
 		if err != nil {
 			return nil, err
 		}
-		out[storeID] = stock
+		out[storeID] = c.markUnknown(ctx, health, storeID, productIDs, stock)
 	}
 	return out, nil
 }

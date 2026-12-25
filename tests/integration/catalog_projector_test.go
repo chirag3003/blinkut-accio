@@ -27,7 +27,7 @@ func TestCatalogProjectorFailover(t *testing.T) {
 
 	const store = "projector-store"
 	inventory := s.Start(t, "inventory", InternalAuthEnv()...)
-	active := s.Start(t, "catalog", append(InternalAuthEnv(), "RABBITMQ_URL="+proxy.URL)...)
+	active := s.Start(t, "catalog", append(InternalAuthEnv(), "RABBITMQ_URL="+proxy.URL, noHealthExpiry)...)
 	gatewayEnv := append(InternalAuthEnv(), "EVAL_ENABLED=true", "INVENTORY_URL="+inventory.URL)
 	gateway := s.Start(t, "gateway", append(gatewayEnv, "CATALOG_URL="+active.URL)...)
 	EvalSetup(t, gateway.URL, store, "milk", 5, 1)
@@ -39,7 +39,7 @@ func TestCatalogProjectorFailover(t *testing.T) {
 
 	// The standby has a long buffer timeout so only a full batch can pass the
 	// before-commit gate and become visible within the test deadline.
-	standby := s.Start(t, "catalog", "CATALOG_PROJECTOR_FLUSH_INTERVAL=1m")
+	standby := s.Start(t, "catalog", "CATALOG_PROJECTOR_FLUSH_INTERVAL=1m", noHealthExpiry)
 	reader := s.Start(t, "gateway", "CATALOG_URL="+standby.URL)
 	gate := holdCatalogCheckpoint(t, pool)
 	malformed := []byte{0xff, '{', '\n'}
@@ -77,7 +77,7 @@ func TestCatalogProjectorFailover(t *testing.T) {
 	Eventually(t, 6*time.Second, func() bool {
 		return bytes.Contains(standby.Logs(t), []byte(`"catalog projector active"`))
 	})
-	afterCommit := s.Start(t, "catalog", "CATALOG_PROJECTOR_LEADER_RETRY=200ms")
+	afterCommit := s.Start(t, "catalog", "CATALOG_PROJECTOR_LEADER_RETRY=200ms", noHealthExpiry)
 	afterGateway := s.Start(t, "gateway", "CATALOG_URL="+afterCommit.URL)
 	gate.close(t)
 	adjusted, err := events.NewStockAdjusted(store, "milk", 13, events.StockAdjustedData{

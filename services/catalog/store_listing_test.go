@@ -10,7 +10,7 @@ func TestStockAvailabilityThresholds(t *testing.T) {
 	for qty, want := range map[int64]string{
 		0: "OUT_OF_STOCK", 1: "LOW_STOCK", 5: "LOW_STOCK", 6: "IN_STOCK",
 	} {
-		state, remaining := stockAvailability(qty, 5)
+		state, remaining := stockAvailability(stockLevel{Available: qty}, 5)
 		if state != want {
 			t.Errorf("%d units: %s, want %s", qty, state, want)
 		}

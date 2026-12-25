@@ -84,7 +84,7 @@ func (s *catalogService) listStoreProducts(ctx context.Context, storeID string, 
 		if !active || !options.matchesMetadata(product) {
 			continue
 		}
-		state, remaining := stockAvailability(level.Available, threshold)
+		state, remaining := stockAvailability(level, threshold)
 		product.Description = nil // Listings do not show it.
 		out.Products = append(out.Products, catalogProduct{
 			productMetadata: product, Availability: state, RemainingQty: remaining, StoreID: storeID,
@@ -94,8 +94,11 @@ func (s *catalogService) listStoreProducts(ctx context.Context, storeID string, 
 	return out, nil
 }
 
-func stockAvailability(qty, threshold int64) (string, *int64) {
+func stockAvailability(level stockLevel, threshold int64) (string, *int64) {
+	qty := level.Available
 	switch {
+	case level.Unknown:
+		return "UNKNOWN", nil
 	case qty <= 0:
 		return "OUT_OF_STOCK", nil
 	case qty <= threshold:

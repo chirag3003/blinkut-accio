@@ -266,7 +266,7 @@ func TestCatalogCacheOutages(t *testing.T) {
 	s := NewStack(t)
 	rdb := testRedis(t, s)
 	inventory := s.Start(t, "inventory", InternalAuthEnv()...)
-	catalog := s.Start(t, "catalog", InternalAuthEnv()...)
+	catalog := s.Start(t, "catalog", append(InternalAuthEnv(), noHealthExpiry)...)
 	gateway := s.Start(t, "gateway", append(InternalAuthEnv(), "EVAL_ENABLED=true",
 		"INVENTORY_URL="+inventory.URL, "CATALOG_URL="+catalog.URL)...)
 	EvalSetup(t, gateway.URL, cacheStore, "milk", 6, 1)

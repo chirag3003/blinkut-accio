@@ -29,6 +29,11 @@ func runCatalog(ctx context.Context, r *service.Resources) error {
 	if err != nil {
 		return err
 	}
+	if cache.health, err = newStockHealth(r.Pools["background"]); err != nil {
+		return err
+	}
+	// Serve from a known state; run retries a failed first load.
+	_ = cache.health.load(ctx)
 	projector, err := newStockProjector(r.Config, r.RabbitMQ, cache)
 	if err != nil {
 		return err
@@ -36,6 +41,7 @@ func runCatalog(ctx context.Context, r *service.Resources) error {
 	ctx, cancel := context.WithCancel(ctx)
 	var workers sync.WaitGroup
 	workers.Go(func() { projector.run(ctx) })
+	workers.Go(func() { cache.health.run(ctx) })
 	workers.Go(func() { cache.runInvalidations(ctx, r.Pools["background"]) })
 	defer func() {
 		cancel()

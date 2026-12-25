@@ -103,6 +103,20 @@ type CatalogProduct struct {
 	UpdatedAt    pgtype.Timestamptz
 }
 
+type CatalogStockHeartbeat struct {
+	OnlyRow    bool
+	Version    int64
+	OccurredAt pgtype.Timestamptz
+	Unbounded  bool
+}
+
+type CatalogStockMarker struct {
+	StoreID         string
+	ProductID       string
+	RequiredVersion int64
+	SourceBlocked   bool
+}
+
 type CatalogStore struct {
 	ID             string
 	Name           string
