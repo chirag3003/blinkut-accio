@@ -190,6 +190,111 @@ paths:
                   code: {type: string, enum: [OTP_ATTEMPTS_EXCEEDED]}
         "503":
           description: Redis or PostgreSQL unavailable; if the code was consumed, a new code is required.
+  /api/auth/refresh:
+    post:
+      tags: [Auth]
+      operationId: refreshToken
+      summary: Issue a fresh access token for the current device session
+      description: |
+        Validates the browser Origin header against the permitted frontend
+        origin before accepting the refresh_token cookie. Locks the session row,
+        rechecks revocation, expiry and account status, updates last_used_at,
+        and returns a new RS256 access token for the same sub and sid without
+        rotating the cookie or extending the session's absolute expiry.
+        Concurrent tabs may refresh independently.
+      security:
+        - RefreshCookie: []
+      parameters:
+        - in: header
+          name: Origin
+          required: true
+          description: Browser origin matching the configured ALLOWED_ORIGIN.
+          schema: {type: string, example: "http://localhost:3000"}
+      responses:
+        "200":
+          description: Fresh access token issued for the existing session.
+          headers:
+            Cache-Control:
+              description: Always no-store for token responses.
+              schema: {type: string, example: no-store}
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [access_token, token_type, expires_in]
+                properties:
+                  access_token: {type: string}
+                  token_type: {type: string, enum: [Bearer]}
+                  expires_in: {type: integer, minimum: 0, example: 900}
+        "400":
+          description: Unexpected request body; refresh requires an empty body.
+        "401":
+          description: Missing, unknown, expired or revoked refresh token. Clears refresh_token with Path=/api/auth and Max-Age=0.
+          headers:
+            Cache-Control:
+              description: Always no-store.
+              schema: {type: string, example: no-store}
+            Set-Cookie:
+              description: Clears refresh_token using Path=/api/auth and Max-Age=0.
+              schema: {type: string}
+        "403":
+          description: Missing or disallowed Origin header, or customer account is disabled.
+        "503":
+          description: Authentication store unavailable.
+  /api/auth/logout:
+    post:
+      tags: [Auth]
+      operationId: logout
+      summary: Revoke the current authenticated device session
+      description: |
+        Targets only the authenticated sid and sub from the verified Bearer JWT;
+        ignores any client-supplied target user. Persists revocation in
+        PostgreSQL, blacklists the session in Redis for access TTL plus clock
+        skew, clears the refresh cookie and returns 204 only after both stores
+        succeed.
+      security:
+        - CustomerBearer: []
+      responses:
+        "204":
+          description: Current session revoked and refresh cookie cleared.
+          headers:
+            Cache-Control:
+              description: Always no-store.
+              schema: {type: string, example: no-store}
+            Set-Cookie:
+              description: Clears refresh_token using Path=/api/auth and Max-Age=0.
+              schema: {type: string}
+        "401":
+          description: Missing, invalid or already-revoked customer access token.
+        "503":
+          description: PostgreSQL or Redis unavailable. If Redis fails after commit, the database revocation stands and the write is retried.
+  /api/auth/logout-all:
+    post:
+      tags: [Auth]
+      operationId: logoutAll
+      summary: Revoke every unexpired device session for the authenticated customer
+      description: |
+        Locks the customer row to serialize with concurrent sign-ins, locks and
+        revokes all unexpired sessions for sub in PostgreSQL, pipelines all
+        Redis blacklist writes and verifies every result, then clears the
+        refresh cookie and returns 204.
+      security:
+        - CustomerBearer: []
+      responses:
+        "204":
+          description: All sessions for the authenticated customer revoked and refresh cookie cleared.
+          headers:
+            Cache-Control:
+              description: Always no-store.
+              schema: {type: string, example: no-store}
+            Set-Cookie:
+              description: Clears refresh_token using Path=/api/auth and Max-Age=0.
+              schema: {type: string}
+        "401":
+          description: Missing, invalid or already-revoked customer access token.
+        "503":
+          description: PostgreSQL or Redis unavailable. If Redis fails after commit, the database revocations stand and writes are retried.
   /api/eval/setup:
     post:
       tags: [Auth]
@@ -520,6 +625,10 @@ components:
       type: http
       scheme: bearer
       bearerFormat: JWT
+    RefreshCookie:
+      type: apiKey
+      in: cookie
+      name: refresh_token
     WebhookSignature:
       type: apiKey
       in: header
