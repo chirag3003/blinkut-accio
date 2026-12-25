@@ -1,0 +1,97 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"net/url"
+	"strings"
+	"time"
+
+	"blinkut/internal/geodiscovery"
+	"blinkut/internal/telemetry"
+
+	"github.com/gofiber/fiber/v3"
+)
+
+type productDetails struct {
+	productMetadata
+	// Nil, and so absent, when the request names no location.
+	*productLocation
+}
+
+// productLocation is one product's availability at the selected coordinates.
+type productLocation struct {
+	Serviceable  bool    `json:"serviceable"`
+	Availability string  `json:"availability,omitempty"`
+	RemainingQty *int64  `json:"remaining_qty,omitempty"`
+	StoreID      *string `json:"store_id"`
+}
+
+func (h *catalogHandler) productDetails(index *storeIndex, threshold int64, timeout time.Duration) fiber.Handler {
+	discover := geodiscovery.New(index.client, index.maxRadiusM)
+	return func(c fiber.Ctx) error {
+		id, err := url.PathUnescape(c.Params("id"))
+		query := c.Queries()
+		_, hasLat := query["lat"]
+		_, hasLng := query["lng"]
+		located := hasLat || hasLng
+		at, valid := parseCoordinate(query)
+		if err != nil || id == "" || strings.ContainsRune(id, 0) || (located && !valid) {
+			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"code": "INVALID_REQUEST"})
+		}
+		ctx, cancel := context.WithTimeout(c.Context(), timeout)
+		defer cancel()
+
+		unavailable := func(err error) error {
+			telemetry.Logger(ctx).Error("product details failed", "error", err)
+			return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{"code": "SERVICE_UNAVAILABLE"})
+		}
+		products, err := h.svc.cache.Products(ctx)
+		if err != nil {
+			return unavailable(err)
+		}
+		product, active := products[id]
+		if !active {
+			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"code": "PRODUCT_NOT_FOUND"})
+		}
+		out := productDetails{productMetadata: product}
+		if located {
+			candidates, err := discover.Candidates(ctx, at)
+			if errors.Is(err, geodiscovery.ErrIndex) {
+				index.requestRecovery()
+			}
+			if err != nil {
+				return unavailable(err)
+			}
+			if out.productLocation, err = h.svc.locateProduct(ctx, candidates, id, threshold); err != nil {
+				return unavailable(err)
+			}
+		}
+		return c.JSON(out)
+	}
+}
+
+// locateProduct suggests the nearest candidate with stock, as listings do.
+func (s *catalogService) locateProduct(ctx context.Context, candidates []geodiscovery.Candidate, productID string, threshold int64) (*productLocation, error) {
+	out := &productLocation{Serviceable: len(candidates) > 0}
+	if !out.Serviceable {
+		return out, nil
+	}
+	ids := make([]string, len(candidates))
+	for i, candidate := range candidates {
+		ids[i] = candidate.StoreID
+	}
+	stocks, err := s.cache.Stock(ctx, ids, []string{productID})
+	if err != nil {
+		return nil, err
+	}
+	for _, id := range ids {
+		if level := stocks[id].Levels[productID]; level.Available > 0 {
+			out.Availability, out.RemainingQty = stockAvailability(level.Available, threshold)
+			out.StoreID = &id
+			return out, nil
+		}
+	}
+	out.Availability, out.RemainingQty = stockAvailability(0, threshold)
+	return out, nil
+}

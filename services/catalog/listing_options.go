@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"errors"
 	"math/bits"
+	"slices"
 	"strconv"
 	"strings"
 
@@ -122,6 +123,21 @@ func compareDiscount(a, b catalogProduct) int {
 	aHi, aLo := bits.Mul64(uint64(a.MRP-a.SellingPrice), uint64(max(1, b.MRP)))
 	bHi, bLo := bits.Mul64(uint64(b.MRP-b.SellingPrice), uint64(max(1, a.MRP)))
 	return cmp.Or(cmp.Compare(aHi, bHi), cmp.Compare(aLo, bLo))
+}
+
+// apply runs the steps both listings share once availability is known: the
+// stock filter, the sort, and paging when the request asks for it.
+func (o listingOptions) apply(products []catalogProduct) ([]catalogProduct, *pagination) {
+	if o.inStock != nil {
+		products = slices.DeleteFunc(products, func(p catalogProduct) bool {
+			return *o.inStock != (p.Availability == "IN_STOCK" || p.Availability == "LOW_STOCK")
+		})
+	}
+	slices.SortFunc(products, o.compareProducts)
+	if o.page == 0 {
+		return products, nil
+	}
+	return o.paginate(products)
 }
 
 func (o listingOptions) paginate(products []catalogProduct) ([]catalogProduct, *pagination) {

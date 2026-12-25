@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"slices"
 	"strconv"
 	"time"
 
@@ -27,15 +26,21 @@ type nearbyProductListing struct {
 	Pagination  *pagination     `json:"pagination,omitempty"`
 }
 
+// parseCoordinate reports false unless lat and lng are both present and valid.
+func parseCoordinate(query map[string]string) (geodiscovery.Coordinate, bool) {
+	lat, latErr := strconv.ParseFloat(query["lat"], 64)
+	lng, lngErr := strconv.ParseFloat(query["lng"], 64)
+	at := geodiscovery.Coordinate{Latitude: lat, Longitude: lng}
+	return at, latErr == nil && lngErr == nil && at.Valid()
+}
+
 func (h *catalogHandler) nearbyProducts(index *storeIndex, threshold int64, defaultSize, maxSize int, timeout time.Duration) fiber.Handler {
 	discover := geodiscovery.New(index.client, index.maxRadiusM)
 	return func(c fiber.Ctx) error {
 		query := c.Queries()
-		lat, latErr := strconv.ParseFloat(query["lat"], 64)
-		lng, lngErr := strconv.ParseFloat(query["lng"], 64)
-		at := geodiscovery.Coordinate{Latitude: lat, Longitude: lng}
+		at, valid := parseCoordinate(query)
 		options, err := parseListingOptions(query, defaultSize, maxSize)
-		if latErr != nil || lngErr != nil || !at.Valid() || err != nil {
+		if !valid || err != nil {
 			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"code": "INVALID_REQUEST"})
 		}
 		if options.page == 0 {
@@ -98,13 +103,9 @@ func (s *catalogService) listNearbyProducts(ctx context.Context, candidates []ge
 	}
 	products := make([]catalogProduct, 0, len(selected))
 	for _, product := range selected {
-		inStock := product.Availability == "IN_STOCK" || product.Availability == "LOW_STOCK"
-		if options.inStock == nil || *options.inStock == inStock {
-			products = append(products, product)
-		}
+		products = append(products, product)
 	}
-	slices.SortFunc(products, options.compareProducts)
-	products, out.Pagination = options.paginate(products)
+	products, out.Pagination = options.apply(products)
 	for _, product := range products {
 		nearby := nearbyProduct{catalogProduct: product}
 		if product.StoreID != "" {

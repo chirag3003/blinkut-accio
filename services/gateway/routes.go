@@ -73,6 +73,7 @@ func registerRoutes(app *fiber.App, r *service.Resources) error {
 	app.Get("/healthz/catalog", catalog.forward("/healthz"))
 	app.Get("/api/locations", catalogLimit, catalogReads.Handler, catalog.forward("/api/locations"))
 	app.Get("/api/products", catalogLimit, catalogReads.Handler, catalog.forward("/api/products"))
+	app.Get("/api/products/:id", catalogLimit, catalogReads.Handler, catalog.forwardParam("/api/products/", "id"))
 	app.Get("/api/stores/:storeId/products", catalogLimit, catalogReads.Handler, func(c fiber.Ctx) error {
 		return catalog.do(c, "/api/stores/"+c.Params("storeId")+"/products")
 	})

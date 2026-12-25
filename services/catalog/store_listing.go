@@ -85,18 +85,12 @@ func (s *catalogService) listStoreProducts(ctx context.Context, storeID string, 
 			continue
 		}
 		state, remaining := stockAvailability(level.Available, threshold)
-		if options.inStock != nil && *options.inStock != (state != "OUT_OF_STOCK") {
-			continue
-		}
 		product.Description = nil // Listings do not show it.
 		out.Products = append(out.Products, catalogProduct{
 			productMetadata: product, Availability: state, RemainingQty: remaining, StoreID: storeID,
 		})
 	}
-	slices.SortFunc(out.Products, options.compareProducts)
-	if options.page > 0 {
-		out.Products, out.Pagination = options.paginate(out.Products)
-	}
+	out.Products, out.Pagination = options.apply(out.Products)
 	return out, nil
 }
 

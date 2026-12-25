@@ -59,6 +59,7 @@ func registerRoutes(app *fiber.App, r *service.Resources, cache *cache) error {
 	})
 	app.Get("/api/locations", reads.Handler, h.locations(r.Config.ProxyTimeout))
 	app.Get("/api/products", reads.Handler, h.nearbyProducts(index, int64(threshold), min(pageSize, maxPageSize), maxPageSize, r.Config.ProxyTimeout))
+	app.Get("/api/products/:id", reads.Handler, h.productDetails(index, int64(threshold), r.Config.ProxyTimeout))
 	app.Get("/api/stores/:storeId/products", reads.Handler, h.storeProducts(int64(threshold), min(pageSize, maxPageSize), maxPageSize, r.Config.ProxyTimeout))
 	app.Get("/api/categories", reads.Handler, h.categories(r.Config.ProxyTimeout))
 	return nil

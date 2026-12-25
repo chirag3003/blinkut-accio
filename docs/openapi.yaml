@@ -231,6 +231,64 @@ paths:
           $ref: "#/components/responses/RateLimited"
         "503":
           description: The index is missing or corrupt, Redis is unavailable, or Catalog could not read the listing.
+  /api/products/{id}:
+    get:
+      summary: Product details, with availability when coordinates are given
+      security: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          schema: {type: string, minLength: 1}
+        - name: lat
+          in: query
+          description: Supply both lat and lng, or neither.
+          schema: {type: number, minimum: -85.05112878, maximum: 85.05112878}
+        - name: lng
+          in: query
+          schema: {type: number, minimum: -180, maximum: 180}
+      responses:
+        "200":
+          description: >
+            The active product. With coordinates it also has serviceable and store_id,
+            and, if serviceable, availability at the suggested store.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [id, name, brand, quantity, unit, mrp, selling_price, price_version, category_id, image_url, is_flash_sale]
+                properties:
+                  id: {type: string}
+                  name: {type: string}
+                  brand: {type: string, nullable: true}
+                  description: {type: string}
+                  quantity: {type: number, minimum: 0, exclusiveMinimum: true}
+                  unit: {type: string}
+                  mrp: {type: integer, format: int64, minimum: 0}
+                  selling_price: {type: integer, format: int64, minimum: 0}
+                  price_version: {type: integer, format: int64, minimum: 1}
+                  category_id: {type: string, format: uuid, nullable: true}
+                  image_url: {type: string, nullable: true}
+                  is_flash_sale: {type: boolean}
+                  serviceable: {type: boolean}
+                  availability: {type: string, enum: [IN_STOCK, LOW_STOCK, OUT_OF_STOCK, UNKNOWN]}
+                  remaining_qty:
+                    description: Exact count at the suggested store, present only for LOW_STOCK.
+                    type: integer
+                    format: int64
+                    minimum: 1
+                  store_id:
+                    type: string
+                    nullable: true
+                    description: Null when no eligible store has stock.
+        "400":
+          description: Invalid product ID, or missing or invalid coordinates.
+        "404":
+          description: No active product has this ID (PRODUCT_NOT_FOUND).
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "503":
+          description: Catalog could not read the product or its availability.
   /healthz:
     get:
       summary: Check process liveness

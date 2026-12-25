@@ -113,6 +113,7 @@ func (c rateLimitConfig) policies() []routePolicy {
 				"GET /api/categories",
 				"GET /api/locations",
 				"GET /api/products",
+				"GET /api/products/:id",
 				"GET /api/stores/:storeId/products",
 			},
 			key:      keyClientIP,
