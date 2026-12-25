@@ -33,6 +33,9 @@ func newProxy(target string, cfg config.Config) (*proxy, error) {
 		client: &fasthttp.HostClient{
 			Addr: u.Host, IsTLS: u.Scheme == "https", MaxConns: cfg.ProxyMaxConns,
 			MaxIdemponentCallAttempts: 1, SecureErrorLogMessage: true,
+			// Expired connections can linger for twice this long, which must stay
+			// below the HTTP_READ_TIMEOUT after which services close them.
+			MaxIdleConnDuration: cfg.ReadTimeout / 3,
 		},
 	}, nil
 }

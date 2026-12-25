@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"io"
+	"net"
 	"net/http"
 	"net/http/httptest"
 	"sync/atomic"
@@ -65,5 +66,42 @@ func TestProxy(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != http.StatusServiceUnavailable {
 		t.Fatalf("lost response should surface without retry, got %s", resp.Status)
+	}
+}
+
+// A service closes connections idle for HTTP_READ_TIMEOUT. Reusing one would
+// fail a request that is never retried.
+func TestProxyDropsIdleConnectionsFirst(t *testing.T) {
+	const idle = 300 * time.Millisecond
+	closed := make(chan struct{}, 1)
+	downstream := httptest.NewUnstartedServer(http.HandlerFunc(func(http.ResponseWriter, *http.Request) {}))
+	downstream.Config.IdleTimeout = idle
+	downstream.Config.ConnState = func(_ net.Conn, state http.ConnState) {
+		if state == http.StateClosed {
+			closed <- struct{}{}
+		}
+	}
+	downstream.Start()
+	defer downstream.Close()
+	p, err := newProxy(downstream.URL, config.Config{ProxyTimeout: time.Second, ReadTimeout: idle})
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := fiber.New()
+	app.Post("/", p.forward("/"))
+	for range 2 {
+		resp, err := app.Test(httptest.NewRequest("POST", "/", nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != http.StatusOK {
+			t.Fatalf("want 200, got %s", resp.Status)
+		}
+		select {
+		case <-closed:
+		case <-time.After(5 * time.Second):
+			t.Fatal("idle connection was never closed")
+		}
 	}
 }
