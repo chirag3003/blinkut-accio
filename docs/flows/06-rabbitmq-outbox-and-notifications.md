@@ -1,10 +1,12 @@
 # Flow 06 — RabbitMQ, transactional outbox and notifications
 
-[All flows](README.md) · [Event contracts](../events.md) · [Version 1 schema](../events.schema.json) · **Design finalized** · Implementation pending
+[All flows](README.md) · [Event contracts](../events.md) · [Version 1 schema](../events.schema.json) · **Design finalized** · Implemented
 
 **Commit the business change and its event together. Publish after commit.
 Acknowledge consumption only after a durable local commit.** Delivery is
 at least once. Repeating an event must not repeat its business effect.
+
+![Flow 06 RabbitMQ, transactional outbox and notifications architecture showing one-transaction outbox writes, ordered leading relays with publisher confirms, topic exchanges, streams and the six-binding notification queue, consumer checkpoints, notification job to single mock delivery, lifecycle states, and failure recovery.](../architecture/06-rabbitmq-outbox-and-notifications.svg)
 
 For example, a customer can see `CONFIRMED` while RabbitMQ is unavailable.
 Checkout has already committed the order and `OrderConfirmed` together. When
@@ -12,24 +14,6 @@ the broker recovers, the relay publishes that event, the Notification worker
 persists a delivery job and the mock provider sends one confirmation.
 
 ## 6.1–6.3 Topology and envelope
-
-```mermaid
-flowchart LR
-    I[Inventory outbox] --> IE[inventory.events]
-    IE --> IS[inventory.stream]
-    IS --> CP[Catalog stock projector]
-    IS --> CC[Checkout reservation consumer]
-    C[Catalog outbox] --> CE[catalog.events]
-    CE --> CS[catalog.stream]
-    CS --> IP[Inventory product projector]
-    O[Checkout outbox] --> OE[checkout.events]
-    OE --> OS[checkout.stream]
-    OE -->|Six explicit bindings| NQ[notification.queue]
-    NQ --> N[Notification consumer]
-    N --> DB[(notification.deliveries)]
-    DB --> W[Delivery worker]
-    W --> M[Mock provider]
-```
 
 Use AMQP 0-9-1, one durable topic exchange and one unpartitioned stream per
 producer. Bind each stream to its own exchange with `#`. One publish routes
