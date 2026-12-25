@@ -1,214 +1,151 @@
 # Blinkut — Flash Sale Backend
 
 At 8 PM, Blinkut releases **50,000 units across 20 products and 500 dark stores**.
-The previous sale oversold 9% of stock, checkout failed at 3,000 requests per
-second, and customers saw availability that was minutes out of date.
+This backend prevents overselling under concurrent demand, tolerates retries and
+delayed payment webhooks, updates catalog stock within seconds, and keeps
+browsing available when inventory slows down.
 
-The goal is **zero oversell**, even when every buyer competes for the same
-product at one store. Checkout must tolerate retries and delayed payments.
-Catalog reads should reflect stock changes within seconds and stay available
-when inventory slows down.
+All core backend services are implemented: authentication, nearest-store
+discovery, catalog browsing with cached stock read models, atomic reservations
+with a waiting room, checkout sagas with signed webhooks and refunds, ordered
+outbox relays, projectors with rebuild/recovery, dead-letter replay, rate
+limits, circuit breakers, and notification delivery.
 
-**Current status:** Partially implemented. Core auth (#3, #17, #18),
-explicit-store reservations, cart edits and expiry (#4, #7, #14), and checkout,
-signed webhooks and order confirmation (#5, #6) are merged. All four HTTP
-services expose `GET /healthz`; Gateway also exposes `GET /healthz/catalog`.
-Catalog has only internal eval setup; Notification logs `ready` and waits for
-shutdown. Event relays, store discovery, catalog browsing, refunds, rate limits,
-waiting rooms and circuit breakers are still open.
-
-[Evaluation brief](docs/brief.md) · [Feature flows](docs/flows/README.md) · [OpenAPI](docs/openapi.yaml) · [Event contracts](docs/events.md)
-
-## Quick start
-
-From the repository root with **Go 1.26**, **Make**, **Bash** and a local
-**Docker** daemon on Linux, run:
-
-```sh
-make e2e
-```
-
-This builds and runs the five binaries, migrates a fresh PostgreSQL database
-and proves that a request through the Gateway reaches Catalog. Each run has
-its own containers, random loopback ports and cleanup. No `.env` is needed.
-
-For an interactive stack, use Docker Compose v2. Load the environment in
-each service terminal. Adjust the URLs if you change the local credentials.
-
-```sh
-cp -n .env.example .env
-openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out jwt-signing.pem
-set -a
-. ./.env
-set +a
-make up
-make migrate
-make build
-bin/catalog
-```
-
-In separate terminals with the same environment run `bin/gateway`,
-`bin/inventory`, `bin/checkout` and `bin/notification`. Alternatively use
-`make run SERVICE=<name>`. Stop services with Ctrl+C before `make down`.
-
-```sh
-curl -i -H 'X-Correlation-ID: demo-1' http://localhost:8080/healthz/catalog
-```
-
-Expect `200 ok`, the same ID in the response headers and `correlation_id`
-in both services' JSON logs. `GET /healthz` checks only the receiving process.
-Set `OTEL_EXPORTER_OTLP_ENDPOINT` to an OTLP/HTTP collector base URL to
-export metrics and traces. Leave it unset to run locally without a collector.
+## Architecture
 
 | Service | Port | Responsibility |
 | --- | ---: | --- |
-| `gateway` | 8080 | Implemented: routing, OTP sign-in, JWT/JWKS, sessions, revocation, eval setup, webhook guard. Planned: rate limits |
-| `inventory` | 8081 | Implemented: explicit-store reserve, cart reads/edits/cancel, expiry sweeper, checkout bind/confirm. Planned: nearest-store allocation, waiting room, outbox relay |
-| `checkout` | 8082 | Implemented: idempotent checkout, order reads, mock payment provider, signed webhook inbox, confirmation worker. Planned: retries, timeouts, refunds, expiry close, outbox relay |
-| `catalog` | 8083 | Implemented: internal eval setup. Planned: product listings, search, cached inventory read model, event projector |
-| `notification` | — | Placeholder: logs `ready` and waits for shutdown. Planned: persist and deliver customer notifications |
+| `gateway` | 8080 | Routing, OTP sign-in, RS256 JWT/JWKS, sessions, revocation, route rate limits, circuit breakers, eval setup, webhook guard |
+| `inventory` | 8081 | Source of truth for stock, atomic reservations, nearest-store allocation, waiting room, cart reads/edits/cancel, expiry sweeper, checkout bind/confirm/fail/expire, product projector, outbox relay |
+| `checkout` | 8082 | Idempotent checkout saga, order reads, embedded mock payment provider and webhook dispatcher, signed webhook inbox, retries, timeouts, refunds, reservation event consumer, outbox relay |
+| `catalog` | 8083 | Product and category browsing, location lookup, Redis-cached read model, stock projector, outbox relay, internal eval setup |
+| `notification` | — | Consumes order events from RabbitMQ, persists notification jobs, and delivers them via a mock provider with retry and DLQ support |
 
-## Target architecture
+All four HTTP services expose `GET /healthz`. Gateway also exposes
+`GET /healthz/catalog`.
 
-Some arrows below (RabbitMQ relays/consumers, Catalog cache/browse, waiting
-room and rate limits) are still open tickets.
+Architecture diagrams:
 
-```mermaid
-flowchart LR
-    Client --> Gateway
-    Gateway --> Catalog
-    Gateway --> Inventory
-    Gateway --> Checkout
-    Checkout -->|HTTP| Inventory
-    Gateway -->|Sessions and rate limits| Redis
-    Inventory -->|Discovery and waiting room| Redis
-    Catalog -->|Cache| Redis
-    Inventory -->|Transactional outbox| RabbitMQ
-    Catalog -->|Transactional outbox| RabbitMQ
-    Checkout -->|Transactional outbox| RabbitMQ
-    RabbitMQ -->|Stock events| Catalog
-    RabbitMQ -->|Product events| Inventory
-    RabbitMQ -->|Reservation events| Checkout
-    RabbitMQ -->|Notification queue| Notification
-```
+- [Authentication](docs/architecture/01-authentication.svg)
+- [Location and store discovery](docs/architecture/02-location-and-store-discovery.svg)
+- [Inventory and reservations](docs/architecture/04-inventory-and-reservations.svg)
+- [Checkout and payments](docs/architecture/05-checkout-and-payments.svg)
+- [Gateway and resilience](docs/architecture/07-gateway-and-resilience.svg)
 
-- **Stock:** Inventory checks and reserves available units in one PostgreSQL
-  transaction. It records the event in the same transaction so RabbitMQ can
-  catch up after an outage.
-- **Checkout:** A payment saga confirms or releases the reservation. Retries
-  and duplicate callbacks must not double-charge or double-confirm an order.
-- **Messaging:** [Flow 06](docs/flows/06-rabbitmq-outbox-and-notifications.md)
-  defines ordered outbox publication, projection recovery, dead-letter replay
-  and notification delivery. [Event schema](docs/events.schema.json).
-- **Spike protection:** [Flow 07](docs/flows/07-gateway-and-resilience.md)
-  defines route limits, per-store-product waiting rooms, bounded concurrency,
-  dedicated pools, circuit breakers and Redis failure behaviour.
-- **Verification:** Use k6 to measure throughput, p95 latency, error rate and
-  oversell count. Correlate logs, metrics and traces in SigNoz via OpenTelemetry.
+## Run locally
 
-## Local infrastructure
+Requirements: **Go 1.26**, **Make**, **Bash**, **OpenSSL**, and **Docker**
+with Docker Compose v2.
 
-Docker Compose runs the dependencies only. To customize local credentials,
-copy [`.env.example`](.env.example) to `.env` before first startup.
+1. Copy the example environment file and generate a local RS256 signing key
+   (Git-ignored; never commit it):
 
-```sh
-make up             # PostgreSQL :5432, Redis :6379, RabbitMQ :5672
-docker compose ps   # inspect container status
-make down           # stop the stack; keep named volumes
-```
+   ```sh
+   cp -n .env.example .env
+   openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out jwt-signing.pem
+   ```
 
-The [RabbitMQ management UI](http://localhost:15672) uses
-`RABBITMQ_DEFAULT_USER` and `RABBITMQ_DEFAULT_PASS` from [Compose](compose.yaml).
+2. Load `.env` into your shell (repeat in each terminal that runs a service or
+   command):
 
-## PostgreSQL and sqlc
+   ```sh
+   set -a
+   . ./.env
+   set +a
+   ```
 
-Run `make migrate` with `DATABASE_URL` exported. Gateway (`auth`), Inventory,
-Checkout, Catalog and Notification each have a schema, Goose history and
-generated Go package using native `pgx/v5`. Re-running applies pending changes.
+   To allow demo OTP codes locally, set `MOCK_OTP_ENABLED=true` in `.env`.
 
-Add numbered Goose SQL files in `services/<service>/db/migrations/`, edit
-`services/<service>/db/queries.sql` (`db/queries/` for Inventory), then run `make generate`. Commit the
-`db/generated/` changes. Goose and sqlc are pinned in `go.mod`.
+3. Start PostgreSQL (`:5432`), Redis (`:6379`), and RabbitMQ (`:5672`, UI at
+   `http://localhost:15672`):
 
-### Configuration
+   ```sh
+   make up
+   ```
 
-All services require `DATABASE_URL`. Gateway, Inventory and Catalog require
-`REDIS_URL`; every service except Gateway requires `RABBITMQ_URL`. Gateway also
-requires a shared RSA signing key (`JWT_SIGNING_KEY_FILE` or `JWT_SIGNING_KEY_PEM`;
-generate a Git-ignored local key with `openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out jwt-signing.pem`
-and never commit it) and `OTP_HMAC_SECRET` (at least 32 bytes; set `MOCK_OTP_ENABLED=true`
-to allow demo OTPs locally). Checkout requires `PAYMENT_WEBHOOK_SECRET` (also
-used by its embedded mock webhook dispatcher targeting `GATEWAY_URL`, default
-`http://127.0.0.1:8080`).
+4. Apply database migrations and build all five binaries:
 
-Override `HTTP_ADDR` per process. Service URLs default to loopback:
-`CATALOG_URL=http://127.0.0.1:8083` (Gateway),
-`INVENTORY_URL=http://127.0.0.1:8081` (Gateway, Checkout),
-`CHECKOUT_URL=http://127.0.0.1:8082` (Gateway), and
-`JWKS_URL=http://127.0.0.1:8080/.well-known/jwks.json` (Inventory, Checkout,
-Catalog). Gateway also reads `ALLOWED_ORIGIN` (default `http://localhost:3000`)
-and `EVAL_ENABLED` (default `false`). Internal routes use
-`INTERNAL_SECRET_<SERVICE>`. Timeouts take Go durations:
-`CONNECT_TIMEOUT=5s`, `HTTP_READ_TIMEOUT=5s`, `PROXY_TIMEOUT=3s`,
-`SHUTDOWN_TIMEOUT=10s`. Defaults: `REDIS_POOL_SIZE=10`, `PROXY_MAX_CONNS=512`.
+   ```sh
+   make migrate
+   make build
+   ```
 
-Override pools per process using `PG_<WORKLOAD>_MAX`, e.g. `PG_CUSTOMER_MAX=35`.
-Defaults per replica: Gateway auth 10; Inventory customer/critical/background
-35/10/5; Checkout customer/payments/background 20/10/5; Catalog customer/background
-15/5; Notification ingestion/delivery 5/5. Two replicas each use up to 250
-connections. Compose defaults to `PG_MAX_CONNECTIONS=300`, leaving room for
-12 dedicated relay and projector connections and 38 operational connections.
+5. Seed the flash sale data:
 
-Each replica also bounds its in-flight requests per operation group (Flow 07
-§7.6) and answers the excess `429 SERVICE_OVERLOADED`. Override a group with
-`<GROUP>_CONCURRENCY`, `<GROUP>_QUEUE_SIZE` and `<GROUP>_QUEUE_TIMEOUT`, for
-`RESERVATION` (100, 200, 200ms), `CHECKOUT` (50, 100, 200ms), `CATALOG`
-(500, 500, 100ms), `ORDERS` (200, 200, 100ms) and `WEBHOOK` (100, 100, 200ms).
+   ```sh
+   make seed
+   ```
 
-Inventory admits new flash-product reservations at a rate shared by its replicas
-(Flow 07 §7.3), per store and product: `WAITING_ROOM_ADMISSIONS=200` per
-`WAITING_ROOM_INTERVAL=1s`. A place unused for `WAITING_ROOM_INACTIVITY=10s` is
-dropped; idle queues go after `WAITING_ROOM_IDLE_TTL=60s`, which must be longer.
-`WAITING_ROOM_TIMEOUT=1s` bounds each check.
+6. Start each service in its own terminal (with `.env` loaded), or use
+   `make run SERVICE=<name>`:
 
-## Operator commands
+   ```sh
+   bin/catalog
+   bin/inventory
+   bin/checkout
+   bin/gateway
+   bin/notification
+   ```
 
-Seeding, restocking and product updates are commands, not public endpoints.
-Each runs from the repository root with `DATABASE_URL` exported, writes
-through the owning service's own data access and outbox records in the same
-transaction, and leaves publishing and projection to the running services.
+7. Verify the Gateway reaches Catalog with correlation ID propagation:
+
+   ```sh
+   curl -i -H 'X-Correlation-ID: demo-1' http://localhost:8080/healthz/catalog
+   ```
+
+   Expect `200 ok`, the same `X-Correlation-ID` header, and `correlation_id` in
+   both services' JSON logs.
+
+Stop services with `Ctrl+C`, then stop dependencies with `make down`. Named
+volumes are preserved.
+
+## Commands
+
+### Build, run, and infrastructure
 
 ```sh
-make seed                    # the whole sale: 500 stores, 10 localities, 5 categories,
-                             # 20 products (10 flash) and 50,000 units, in batches
+make up                  # start PostgreSQL, Redis, and RabbitMQ
+make down                # stop dependencies (keep volumes)
+make migrate             # apply Goose migrations for all schemas
+make generate            # regenerate sqlc Go packages
+make build               # compile all five binaries into bin/
+make run SERVICE=gateway # run one service with go run
+```
+
+To build and run one service container with the shared [Dockerfile](Dockerfile):
+
+```sh
+docker build --build-arg SERVICE=inventory -t blinkut-inventory .
+docker run --rm --network host --env-file .env blinkut-inventory
+```
+
+### Operator commands
+
+Run from the repository root with `DATABASE_URL` exported:
+
+```sh
+make seed
 make restock ARGS='-store store-001 -product product-01 -qty 50'
 make update-product ARGS='-product product-01 -price 2800'
 ```
 
-- `seed` creates the stores, localities, categories, products and opening
-  stock of the flash sale, with their `ProductUpdated` and `StockInitialized`
-  records. Re-running it creates only what is missing: it adds no stock and
-  moves no version backwards. `-stores`, `-products`, `-units` and `-radius`
-  change the scale from the brief's, and every store radius must fit the
-  maximum supported delivery radius of 10 km. `SEED_BATCH_SIZE` sets the
-  stock batch size (default 500).
-- `restock` adds units to one existing stock row, raising its total stock and
-  publishing `StockReplenished` at the row's next version.
-- `update-product` changes only the fields given (`-name`, `-brand`, `-image`,
-  `-description`, `-pack-size`, `-unit`, `-price`, `-mrp`, `-flash`,
-  `-active`) and commits the new revision and its `ProductUpdated` record
-  together. The revision increases only when a replicated field changes.
-  Invalid prices and pack sizes are rejected and change nothing.
+- `seed` creates 500 stores, 10 localities, 5 categories, 20 products (10
+  flash), and 50,000 opening units. Re-running it creates only missing rows.
+  Override scale with `-stores`, `-products`, `-units`, and `-radius`.
+- `restock` adds units to an existing stock row and records `StockReplenished`
+  in the outbox.
+- `update-product` updates only the flags provided (`-name`, `-brand`, `-image`,
+  `-description`, `-pack-size`, `-unit`, `-price`, `-mrp`, `-flash`, `-active`)
+  and records `ProductUpdated` when a replicated field changes.
 
 ### Dead letters
 
-Export `DATABASE_URL` and run `make migrate` before operating on dead letters.
-Use the row `id` printed by `dlq-list`:
+Export `DATABASE_URL` and run `make migrate` first:
 
 ```sh
 make dlq-list SERVICE=catalog SOURCE=consumer
-make dlq-inspect SERVICE=catalog SOURCE=consumer ID=318da21a-b387-442d-bb94-6997666a4664
-make dlq-replay SERVICE=catalog SOURCE=consumer ID=318da21a-b387-442d-bb94-6997666a4664
+make dlq-inspect SERVICE=catalog SOURCE=consumer ID=<row-id>
+make dlq-replay SERVICE=catalog SOURCE=consumer ID=<row-id>
 make dlq-replay-all SERVICE=catalog SOURCE=consumer
 ```
 
@@ -218,81 +155,261 @@ make dlq-replay-all SERVICE=catalog SOURCE=consumer
 | `checkout` | `outbox`, `consumer`, `webhook_dispatch`, `webhook_inbox` |
 | `notification` | `consumer`, `delivery` |
 
-List prints one JSON object per failed row. Inspect prints the full row,
-including `replay_history` and, for byte payloads, the original bytes in
-PostgreSQL's `\x` hex format. It also works after replay, while the row is retained.
-Inbox IDs are provider event IDs; dispatch IDs identify individual deliveries.
-
-Replay applies consumer effects locally with the original bytes and leaves the
-live checkpoint alone. Catalog queues a stock cache refresh with the repair;
-its worker applies the refresh when Redis is available. Still-invalid consumer
-records stay quarantined and make the command exit nonzero. Replay-all
-continues past failed attempts and visits a row at most once per run. It
-pages by `DLQ_BATCH_SIZE` (default 100);
-`DLQ_DB_TIMEOUT` bounds each database operation (default `5s`).
-
-Outbox, webhook and notification jobs return to their normal worker queues;
-`rescheduled` is an acknowledgement that the row is ready, not that it was
-published, processed or delivered. Missing, already processed or currently
-claimed rows are skipped. Superseded notification jobs remain ineligible.
-Replay logs the attempts, outcomes and remaining dead-letter count on stderr.
-
 ### Projection rebuild and recovery
 
-Two commands replace a damaged read model as a whole:
+Export `DATABASE_URL` and `RABBITMQ_URL`, and run `make migrate` first.
+Recovery also requires the peer service URL and `INTERNAL_SECRET_<SERVICE>`.
 
 ```sh
-make projection-rebuild SERVICE=catalog     # stock, by replaying inventory.stream from its first event
-make projection-recover SERVICE=catalog     # stock, from a snapshot of Inventory's current stock
-make projection-recover SERVICE=inventory   # products, from a snapshot of Catalog's current products
+make projection-rebuild SERVICE=catalog    # replay inventory.stream from the start
+make projection-recover SERVICE=catalog    # snapshot from Inventory
+make projection-recover SERVICE=inventory  # snapshot from Catalog
 ```
 
-Export `DATABASE_URL` and `RABBITMQ_URL`, and run `make migrate` first. Recovery
-also calls the other service: Catalog's needs `INVENTORY_URL` and
-`INTERNAL_SECRET_CATALOG`, Inventory's `CATALOG_URL` and
-`INTERNAL_SECRET_INVENTORY`. The services keep running throughout.
+Use rebuild while the stream retains its first event. Use recover if history was
+lost or trimmed. While recovering, Catalog serves stock as `UNKNOWN` while
+products, prices, and reservations stay available.
 
-- **Which one:** use rebuild while the stream still holds its first event. It
-  refuses, and names recover instead, if history is missing. Recover always
-  works as long as the other service answers.
-- **When:** a projector that finds that its stream lost events it had not read
-  logs `stream history lost` at error level, counts it in
-  `<name>.projector.history_lost`, sets `<name>.projector.paused` and stops on
-  every replica. It resumes only after a recovery.
-- **Meanwhile:** the projector is paused and all of Catalog's stock is `UNKNOWN`,
-  without a quantity. Products, prices and reservations stay available, and the
-  old rows stay in place until the new ones replace them in one transaction.
-  Inventory goes on reserving at the prices it already has.
-- **Afterwards:** stock is shown again once a new heartbeat proves that Catalog
-  caught up, normally within 5 seconds. Dead letters that the new rows make
-  obsolete become `RESOLVED`.
-- **If it fails or is killed:** the projection stays marked unhealthy and its
-  projector paused. Run either command again; it starts from nothing. Only one
-  can run per projection.
+## Configuration
 
-A recovery restores current state only. It does not repeat reservation
-endings, refunds or notifications that a consumer missed; reconcile those
-against the owning service's records.
+### Required variables
 
-Settings, with `CATALOG` or `INVENTORY_PRODUCT` as the prefix:
-`<PREFIX>_PROJECTOR_HISTORY_TIMEOUT=5s` (silence after which a stream is taken to
-have ended), `_PAUSE_TIMEOUT=1m` (wait for the live projector),
-`_SWAP_TIMEOUT=1m` and `_REBUILD_ATTEMPTS=3`. The service that provides the
-snapshot reads `SNAPSHOT_LIFETIME=5m`, `SNAPSHOT_PAGE_SIZE=1000` and
-`SNAPSHOT_TIMEOUT=10s`; the command reads `SNAPSHOT_FETCH_TIMEOUT=15s` per page.
+Every required variable is listed in [`.env.example`](.env.example) with a safe
+local placeholder:
 
-## Build and test
+| Variable | Required by | Notes |
+| --- | --- | --- |
+| `DATABASE_URL` | All services and operator commands | PostgreSQL connection URL |
+| `REDIS_URL` | `gateway`, `inventory`, `catalog` | Redis connection URL |
+| `RABBITMQ_URL` | `inventory`, `checkout`, `catalog`, `notification`, `projection` | RabbitMQ AMQP URL |
+| `JWT_SIGNING_KEY_FILE` or `JWT_SIGNING_KEY_PEM` | `gateway` | Shared RS256 private key |
+| `OTP_HMAC_SECRET` | `gateway` | At least 32 bytes |
+| `PAYMENT_WEBHOOK_SECRET` | `checkout` | Shared HMAC secret for webhooks |
+
+Internal routes check `INTERNAL_SECRET_GATEWAY`, `INTERNAL_SECRET_INVENTORY`,
+`INTERNAL_SECRET_CHECKOUT`, and `INTERNAL_SECRET_CATALOG`. Set the same values
+in every service (included in `.env.example`); if unset, internal calls return
+`401`.
+
+### Shared optional settings
+
+| Variable | Default | Notes |
+| --- | --- | --- |
+| `HTTP_ADDR` | `:8080`–`:8083` | Per-service listen address |
+| `CONNECT_TIMEOUT` | `5s` | Dependency connect timeout |
+| `HTTP_READ_TIMEOUT` | `5s` | HTTP server read timeout |
+| `PROXY_TIMEOUT` | `3s` | Upstream proxy timeout |
+| `SHUTDOWN_TIMEOUT` | `10s` | Graceful shutdown timeout |
+| `REDIS_POOL_SIZE` | `10` | `gateway`, `inventory`, `catalog` |
+| `RABBITMQ_RECONNECT_MAX` | `5s` | `inventory`, `checkout`, `catalog`, `notification` |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` | unset | OTLP/HTTP collector base URL |
+| `PG_MAX_CONNECTIONS` | `300` | Docker Compose PostgreSQL limit |
+| `GEO_MAX_RADIUS_M` | `10000` | Max delivery radius in meters |
+| `WEBHOOK_MAX_BYTES` | `16384` | Max webhook body size (bytes) |
+| `WEBHOOK_SIGNATURE_WINDOW` | `5m` | Accepted webhook signature age |
+| `DLQ_BATCH_SIZE` | `100` | Rows per `dlq-replay-all` batch |
+| `DLQ_DB_TIMEOUT` | `5s` | Per-operation DLQ DB timeout |
+| `SEED_BATCH_SIZE` | `500` | Stock batch size for `make seed` |
+| `SNAPSHOT_LIFETIME` | `5m` | Snapshot validity window |
+| `SNAPSHOT_PAGE_SIZE` | `1000` | Rows per snapshot page |
+| `SNAPSHOT_TIMEOUT` | `10s` | Server snapshot query timeout |
+| `SNAPSHOT_FETCH_TIMEOUT` | `15s` | Client timeout per snapshot page |
+
+Per-workload PostgreSQL pool caps use `PG_<WORKLOAD>_MAX`. Defaults per replica:
+`gateway` (`auth` 10), `inventory` (`customer` 35, `critical` 10, `background`
+5), `checkout` (`customer` 20, `payments` 10, `background` 5), `catalog`
+(`customer` 15, `background` 5), and `notification` (`ingestion` 5, `delivery`
+5).
+
+Concurrency limiters use `<GROUP>_CONCURRENCY`, `<GROUP>_QUEUE_SIZE`, and
+`<GROUP>_QUEUE_TIMEOUT`: `RESERVATION` (`100`, `200`, `200ms`), `CHECKOUT`
+(`50`, `100`, `200ms`), `CATALOG` (`500`, `500`, `100ms`), `ORDERS` (`200`,
+`200`, `100ms`), and `WEBHOOK` (`100`, `100`, `200ms`).
+
+Circuit breakers use `BREAKER_CONSECUTIVE_FAILURES` (`10`),
+`BREAKER_MIN_OUTCOMES` (`20`), `BREAKER_FAILURE_PERCENT` (`50`),
+`BREAKER_PROBES` (`3`), `BREAKER_WINDOW` (`10s`), `BREAKER_BUCKET` (`1s`), and
+`BREAKER_OPEN_TIMEOUT` (`5s`).
+
+Outbox relays use `OUTBOX_BATCH_SIZE` (`100`), `OUTBOX_MAX_ATTEMPTS` (`10`),
+`OUTBOX_CLEANUP_BATCH` (`1000`), `OUTBOX_LEASE` (`10s`),
+`OUTBOX_CONFIRM_TIMEOUT` (`5s`), `OUTBOX_LEADER_RETRY` (`1s`), `OUTBOX_POLL_MIN`
+(`50ms`), `OUTBOX_POLL_MAX` (`200ms`), `OUTBOX_RETRY_MIN` (`100ms`),
+`OUTBOX_RETRY_MAX` (`30s`), `OUTBOX_CLEANUP_INTERVAL` (`5m`), and
+`OUTBOX_RETENTION` (`24h`).
+
+Projectors use `<PREFIX>_PROJECTOR_*` with prefix `CATALOG`, `INVENTORY_PRODUCT`,
+or `CHECKOUT`: `BATCH_SIZE` (`100`), `PREFETCH` (`500`), `FLUSH_INTERVAL`
+(`50ms`), `LEADER_RETRY` (`2s`), `DB_TIMEOUT` (`5s`), `PING_INTERVAL` (`1s`),
+`RETRY_MIN` (`100ms`), `RETRY_MAX` (`5s`), `HISTORY_TIMEOUT` (`5s`),
+`PAUSE_TIMEOUT` (`1m`), `SWAP_TIMEOUT` (`1m`), and `REBUILD_ATTEMPTS` (`3`).
+
+### Gateway
+
+| Variable | Default |
+| --- | --- |
+| `CATALOG_URL` | `http://127.0.0.1:8083` |
+| `INVENTORY_URL` | `http://127.0.0.1:8081` |
+| `CHECKOUT_URL` | `http://127.0.0.1:8082` |
+| `PROXY_MAX_CONNS` | `512` |
+| `ALLOWED_ORIGIN` | `http://localhost:3000` |
+| `TRUSTED_PROXIES` | unset |
+| `EVAL_ENABLED` | `false` |
+| `EVAL_CLEANUP_INTERVAL` | `1m` |
+| `JWT_SIGNING_KEY_ID` | `blinkut-key-01` |
+| `JWT_EXTRA_PUBLIC_KEYS` | unset (`kid=path,...`) |
+| `JWT_ACCESS_TTL` | `15m` |
+| `JWT_CLOCK_SKEW` | `30s` |
+| `REFRESH_TOKEN_TTL` | `720h` (`30d`) |
+| `OTP_TTL` | `5m` |
+| `OTP_RESEND_COOLDOWN` | `30s` |
+| `OTP_LIMIT_WINDOW` | `15m` |
+| `OTP_MAX_ATTEMPTS` | `3` |
+| `OTP_PHONE_LIMIT` | `5` |
+| `OTP_IP_LIMIT` | `30` |
+| `MOCK_OTP_ENABLED` | `false` |
+| `MOCK_OTP_CODE` | `123456` |
+| `AUTH_STORE_TIMEOUT` | `2s` |
+| `REVOCATION_SYNC_INTERVAL` | `5s` |
+| `REVOCATION_RETRY_INTERVAL` | `200ms` |
+| `RATE_LIMIT_CART_CHECKOUT_RATE` / `_BURST` | `10` / `20` |
+| `RATE_LIMIT_ORDERS_RATE` / `_BURST` | `2` / `5` |
+| `RATE_LIMIT_CATALOG_RATE` / `_BURST` | `2000` / `4000` |
+| `RATE_LIMIT_CATALOG_FALLBACK_RATE` / `_BURST` | `200` / `400` |
+| `RATE_LIMIT_FALLBACK_MAX_ENTRIES` | `10000` |
+| `RATE_LIMIT_STORE_TIMEOUT` | `2s` |
+
+### Inventory
+
+| Variable | Default |
+| --- | --- |
+| `JWKS_URL` | `http://127.0.0.1:8080/.well-known/jwks.json` |
+| `JWKS_REFRESH_INTERVAL` | `5m` |
+| `JWKS_UNKNOWN_KEY_COOLDOWN` | `10s` |
+| `CATALOG_URL` | `http://127.0.0.1:8083` |
+| `RESERVATION_TTL` | `5m` |
+| `PAYMENT_DEADLINE_TTL` | `10m` |
+| `IDEMPOTENCY_KEY_TTL` | `24h` |
+| `IDEMPOTENCY_CLEANUP_INTERVAL` | `1m` |
+| `EXPIRY_SWEEP_INTERVAL` | `1s` |
+| `EXPIRY_BATCH_SIZE` | `500` |
+| `INVENTORY_HEARTBEAT_INTERVAL` | `5s` |
+| `INVENTORY_HEARTBEAT_BLOCKED_AFTER` | `10s` |
+| `WAITING_ROOM_ADMISSIONS` | `200` |
+| `WAITING_ROOM_INTERVAL` | `1s` |
+| `WAITING_ROOM_INACTIVITY` | `10s` |
+| `WAITING_ROOM_IDLE_TTL` | `60s` |
+| `WAITING_ROOM_TIMEOUT` | `1s` |
+| `GEO_NOTIFY_TIMEOUT` | `1s` |
+
+### Checkout
+
+| Variable | Default |
+| --- | --- |
+| `JWKS_URL` | `http://127.0.0.1:8080/.well-known/jwks.json` |
+| `JWKS_REFRESH_INTERVAL` | `5m` |
+| `JWKS_UNKNOWN_KEY_COOLDOWN` | `10s` |
+| `INVENTORY_URL` | `http://127.0.0.1:8081` |
+| `GATEWAY_URL` | `http://127.0.0.1:8080` |
+| `SAGA_LEASE_DURATION` | `30s` |
+| `SAGA_SCAN_INTERVAL` | `5s` |
+| `SAGA_SCAN_BATCH` | `100` |
+| `SAGA_SCAN_CONCURRENCY` | `10` |
+| `SAGA_STUCK_AFTER` | `2m` |
+| `SAGA_STUCK_RETRIES` | `5` |
+| `STUCK_CHECK_INTERVAL` | `30s` |
+| `PAYMENT_WORKER_INTERVAL` | `200ms` |
+| `PAYMENT_WORKER_BATCH` | `25` |
+| `PAYMENT_RETRY_BASE` | `1s` |
+| `PAYMENT_RETRY_CAP` | `1m` |
+| `PAYMENT_RECONCILE_AFTER` | `30s` |
+| `PAYMENT_RECONCILE_INTERVAL` | `15s` |
+| `PAYMENT_LATE_CAPTURE_WINDOW` | `24h` |
+| `WEBHOOK_INBOX_MAX_ATTEMPTS` | `8` |
+| `MOCK_PAYMENT_PROFILE` | `mixed` |
+| `MOCK_PAYMENT_MIN_DELAY` | `1s` |
+| `MOCK_PAYMENT_MAX_DELAY` | `3s` |
+| `MOCK_PAYMENT_FAILURE_RATE` | `0.1` |
+| `MOCK_REFUND_FAILURES` | `0` |
+| `MOCK_DELIVERY_INTERVAL` | `200ms` |
+| `MOCK_DELIVERY_LEASE` | `30s` |
+| `MOCK_DELIVERY_TIMEOUT` | `3s` |
+| `MOCK_DELIVERY_RETRY_BASE` | `1s` |
+| `MOCK_DELIVERY_RETRY_CAP` | `1m` |
+| `MOCK_DELIVERY_BATCH` | `100` |
+| `MOCK_DELIVERY_CONCURRENCY` | `25` |
+| `MOCK_DELIVERY_MAX_ATTEMPTS` | `8` |
+
+### Catalog
+
+| Variable | Default |
+| --- | --- |
+| `JWKS_URL` | `http://127.0.0.1:8080/.well-known/jwks.json` |
+| `JWKS_REFRESH_INTERVAL` | `5m` |
+| `JWKS_UNKNOWN_KEY_COOLDOWN` | `10s` |
+| `INVENTORY_URL` | `http://127.0.0.1:8081` |
+| `LOW_STOCK_THRESHOLD` | `5` |
+| `CATALOG_DEFAULT_PAGE_SIZE` | `20` |
+| `CATALOG_MAX_PAGE_SIZE` | `100` |
+| `CATALOG_UNKNOWN_AFTER` | `10s` |
+| `CATALOG_HEALTH_REFRESH` | `500ms` |
+| `CATALOG_CACHE_PRODUCT_SOFT_TTL` | `5m` |
+| `CATALOG_CACHE_PRODUCT_HARD_TTL` | `6m` |
+| `CATALOG_CACHE_CATEGORY_SOFT_TTL` | `30m` |
+| `CATALOG_CACHE_CATEGORY_HARD_TTL` | `35m` |
+| `CATALOG_CACHE_STOCK_TTL_MIN` | `8s` |
+| `CATALOG_CACHE_STOCK_TTL_MAX` | `10s` |
+| `CATALOG_CACHE_TIMEOUT` | `250ms` |
+| `CATALOG_CACHE_FILL_TIMEOUT` | `3s` |
+| `CATALOG_CACHE_INVALIDATE_INTERVAL` | `100ms` |
+| `GEO_REBUILD_LEASE` | `30s` |
+| `GEO_REBUILD_TIMEOUT` | `5s` |
+| `GEO_REVISION_INTERVAL` | `1s` |
+| `GEO_LOOKUP_TIMEOUT` | `1s` |
+
+### Notification
+
+| Variable | Default |
+| --- | --- |
+| `NOTIFICATION_PREFETCH` | `10` |
+| `NOTIFICATION_WORKER_INTERVAL` | `200ms` |
+| `NOTIFICATION_WORKER_BATCH` | `25` |
+| `NOTIFICATION_WORKER_CONCURRENCY` | `25` |
+| `NOTIFICATION_LEASE` | `30s` |
+| `NOTIFICATION_DELIVERY_TIMEOUT` | `5s` |
+| `NOTIFICATION_MAX_ATTEMPTS` | `8` |
+| `NOTIFICATION_RETRY_BASE` | `1s` |
+| `NOTIFICATION_RETRY_CAP` | `1m` |
+| `MOCK_NOTIFICATION_MODE` | `normal` |
+| `MOCK_NOTIFICATION_MIN_DELAY` | `10ms` |
+| `MOCK_NOTIFICATION_MAX_DELAY` | `50ms` |
+| `MOCK_NOTIFICATION_FAILURE_RATE` | `0` |
+| `MOCK_NOTIFICATION_FAIL_FIRST` | `0` |
+
+## Tests
 
 ```sh
-make build    # compile all five binaries into bin/
-make test     # all tests including Docker end-to-end tests
-make e2e      # just the end-to-end suite
+make test     # all unit and Docker end-to-end tests
+make e2e      # end-to-end suite only (isolated containers and random ports)
 go vet ./...
 ```
 
-The shared [Dockerfile](Dockerfile) builds one service per image:
+`make e2e` does not need a `.env` file or a pre-running Compose stack.
 
-```sh
-docker build --build-arg SERVICE=inventory -t blinkut-inventory .
-docker run --rm --network host --env-file .env blinkut-inventory  # Linux
-```
+## Not yet implemented
+
+Two items from the evaluation brief are out of scope and not in this repo yet:
+
+- **Load tests with reported results (M6):** no k6/Locust/Gatling script or
+  measured throughput, p95 latency, error rate, and oversell report is present.
+- **SigNoz dashboards and AI ops copilot (M7):** services export OpenTelemetry
+  traces and metrics when `OTEL_EXPORTER_OTLP_ENDPOINT` is set, but there are no
+  dashboard definitions or AI ops copilot / MCP server yet.
+
+## Further reading
+
+- [Evaluation brief](docs/brief.md)
+- [Feature flows](docs/flows/README.md)
+- [OpenAPI specification](docs/openapi.yaml)
+- [Event contracts](docs/events.md) and [JSON Schema](docs/events.schema.json)
+- [Domain glossary](GLOSSARY.md)
