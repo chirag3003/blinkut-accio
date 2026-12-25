@@ -44,6 +44,10 @@ func registerRoutes(app *fiber.App, r *service.Resources) error {
 	if err != nil {
 		return err
 	}
+	beat, err := newHeartbeat(r.Pools["background"])
+	if err != nil {
+		return err
+	}
 	products, err := newProductProjector(r.Config, r.RabbitMQ)
 	if err != nil {
 		return err
@@ -65,6 +69,7 @@ func registerRoutes(app *fiber.App, r *service.Resources) error {
 	workers.Go(func() { expiry.run(ctx) })
 	workers.Go(func() { products.run(ctx) })
 	workers.Go(func() { relay.Run(ctx) })
+	workers.Go(func() { beat.run(ctx) })
 	app.Hooks().OnPostShutdown(func(error) error {
 		stop()
 		workers.Wait()

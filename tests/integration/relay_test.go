@@ -84,6 +84,9 @@ func TestRelay(t *testing.T) {
 		got := make(map[string][]int64)
 		complete := 0
 		ReadStream(t, s, inventoryStream, 30*time.Second, func(env events.Envelope) bool {
+			if env.AggregateType == events.HeartbeatAggregate {
+				return false
+			}
 			key := string(env.AggregateID)
 			if got[key] = append(got[key], env.AggregateVersion); slices.Equal(got[key], []int64{1, 2, 3}) {
 				complete++

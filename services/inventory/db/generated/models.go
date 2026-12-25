@@ -31,6 +31,12 @@ type InventoryDeadLetterEvent struct {
 	ReplayHistory []byte
 }
 
+type InventoryHeartbeat struct {
+	OnlyRow   bool
+	Version   int64
+	EmittedAt pgtype.Timestamptz
+}
+
 type InventoryIdempotencyKey struct {
 	UserID      pgtype.UUID
 	Operation   string
