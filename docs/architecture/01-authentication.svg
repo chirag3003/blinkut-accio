@@ -1,0 +1,262 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 1600 1080" width="1600" height="1080" role="img" aria-label="Flow 01 authentication architecture showing OTP sign-in, JWT verification, refresh, logout revocation, Redis and PostgreSQL state">
+  <defs>
+    <marker id="arr-happy" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M0,1 L9,5 L0,9 z" fill="#1D4ED8"/>
+    </marker>
+    <marker id="arr-fail" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M0,1 L9,5 L0,9 z" fill="#B91C1C"/>
+    </marker>
+    <marker id="arr-async" markerWidth="10" markerHeight="10" refX="9" refY="5" orient="auto" markerUnits="userSpaceOnUse">
+      <path d="M0,1 L9,5 L0,9 z" fill="#0F766E"/>
+    </marker>
+  </defs>
+
+  <style>
+    text { font-family: Inter, system-ui, "Segoe UI", Arial, sans-serif; }
+    .title { font-size: 24px; font-weight: 700; fill: #0F172A; }
+    .subtitle { font-size: 15px; font-weight: 400; fill: #475569; }
+    .band-title { font-size: 16px; font-weight: 700; }
+    .box-title { font-size: 17px; font-weight: 700; fill: #0F172A; }
+    .box-sub { font-size: 15px; font-weight: 400; fill: #475569; }
+    .box-body { font-size: 15px; font-weight: 400; fill: #334155; }
+    .box-bold { font-size: 15px; font-weight: 700; fill: #0F172A; }
+    .arrow-lbl { font-size: 15px; font-weight: 600; fill: #0F172A; }
+    .arrow-async-lbl { font-size: 15px; font-weight: 600; fill: #0F766E; }
+    .badge-num { font-size: 15px; font-weight: 700; fill: #FFFFFF; text-anchor: middle; }
+    .key-lbl { font-size: 15px; font-weight: 500; fill: #334155; }
+    .legend-txt { font-size: 15px; font-weight: 400; fill: #0F172A; }
+  </style>
+
+  <!-- Opaque Light Background -->
+  <rect x="0" y="0" width="1600" height="1080" fill="#F8FAFC"/>
+
+  <!-- Header & Line-Style Key -->
+  <text x="20" y="38" class="title">Flow 01 — Authentication and onboarding</text>
+  <text x="20" y="64" class="subtitle">OTP sign-in, RS256 JWT verification, cookie refresh, session revocation, and Redis / PostgreSQL state</text>
+
+  <rect x="960" y="20" width="620" height="40" rx="8" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.5"/>
+  <line x1="980" y1="40" x2="1028" y2="40" stroke="#1D4ED8" stroke-width="2.5" marker-end="url(#arr-happy)"/>
+  <text x="1040" y="45" class="key-lbl">Happy path</text>
+  <line x1="1152" y1="40" x2="1200" y2="40" stroke="#0F766E" stroke-width="2.5" stroke-dasharray="4 5" marker-end="url(#arr-async)"/>
+  <text x="1212" y="45" class="key-lbl">Async / background</text>
+  <line x1="1380" y1="40" x2="1428" y2="40" stroke="#B91C1C" stroke-width="2.5" stroke-dasharray="8 6" marker-end="url(#arr-fail)"/>
+  <text x="1440" y="45" class="key-lbl">Failure &amp; recovery</text>
+
+  <!-- ===================================================================== -->
+  <!-- MAIN FLOW COMPONENTS (20px grid; 220px equal column gaps)             -->
+  <!-- Col 1: x=20..220 | Col 2: x=440..640 | Col 3: x=860..1080 | Col 4: 1300..1580 -->
+  <!-- ===================================================================== -->
+
+  <!-- Column 1: Customer Client (y=300..460, h=160) -->
+  <rect x="20" y="300" width="200" height="160" rx="10" fill="#FFFFFF" stroke="#334155" stroke-width="2"/>
+  <text x="120" y="336" class="box-title" text-anchor="middle">Customer Client</text>
+  <text x="120" y="360" class="box-sub" text-anchor="middle">Web / Mobile app</text>
+  <line x1="40" y1="374" x2="200" y2="374" stroke="#E2E8F0" stroke-width="1.5"/>
+  <text x="120" y="398" class="box-body" text-anchor="middle">Bearer JWT (15m)</text>
+  <text x="120" y="422" class="box-body" text-anchor="middle">refresh_token cookie</text>
+  <text x="120" y="444" class="box-sub" text-anchor="middle">HttpOnly · 30d</text>
+
+  <!-- Column 2: Gateway (y=300..460, h=160) -->
+  <rect x="440" y="300" width="200" height="160" rx="10" fill="#FFFFFF" stroke="#334155" stroke-width="2"/>
+  <text x="540" y="336" class="box-title" text-anchor="middle">Gateway</text>
+  <text x="540" y="360" class="box-sub" text-anchor="middle">Auth owner &amp; signer</text>
+  <line x1="460" y1="374" x2="620" y2="374" stroke="#E2E8F0" stroke-width="1.5"/>
+  <text x="540" y="398" class="box-body" text-anchor="middle">RS256 signing key</text>
+  <text x="540" y="422" class="box-body" text-anchor="middle">/.well-known/jwks.json</text>
+  <text x="540" y="444" class="box-sub" text-anchor="middle">Revocation sync loop</text>
+
+  <!-- Column 3: Inventory / Checkout (y=300..460, h=160) -->
+  <rect x="860" y="300" width="220" height="160" rx="10" fill="#FFFFFF" stroke="#334155" stroke-width="2"/>
+  <text x="970" y="336" class="box-title" text-anchor="middle">Inventory / Checkout</text>
+  <text x="970" y="360" class="box-sub" text-anchor="middle">Downstream services</text>
+  <line x1="880" y1="374" x2="1060" y2="374" stroke="#E2E8F0" stroke-width="1.5"/>
+  <text x="970" y="398" class="box-body" text-anchor="middle">POST /api/cart/reserve</text>
+  <text x="970" y="422" class="box-body" text-anchor="middle">POST /api/checkout</text>
+  <text x="970" y="444" class="box-body" text-anchor="middle">GET /api/orders/:id</text>
+
+  <!-- Column 4 Top: Redis Cylinder (x=1300..1580, y=100..340, w=280, h=240) -->
+  <path d="M1300,116 L1300,324 A140,16 0 0,0 1580,324 L1580,116 Z" fill="#F1F5F9" stroke="#334155" stroke-width="2"/>
+  <ellipse cx="1440" cy="116" rx="140" ry="16" fill="#E2E8F0" stroke="#334155" stroke-width="2"/>
+  <text x="1440" y="156" class="box-title" text-anchor="middle">Redis</text>
+  <text x="1316" y="184" class="box-body">auth:otp:{challenge_id} (5m)</text>
+  <text x="1316" y="208" class="box-body">auth:active:{phone_digest}</text>
+  <text x="1316" y="232" class="box-body">auth:cooldown:{phone_digest}</text>
+  <text x="1316" y="256" class="box-body">auth:limit:ip | phone (15m)</text>
+  <text x="1316" y="280" class="box-body">auth:revoked:{sid} (15m+30s)</text>
+  <text x="1316" y="304" class="box-body">auth:revoked:complete</text>
+
+  <!-- Column 4 Bottom: PostgreSQL Cylinder (x=1300..1580, y=380..620, w=280, h=240) -->
+  <path d="M1300,396 L1300,604 A140,16 0 0,0 1580,604 L1580,396 Z" fill="#F1F5F9" stroke="#334155" stroke-width="2"/>
+  <ellipse cx="1440" cy="396" rx="140" ry="16" fill="#E2E8F0" stroke="#334155" stroke-width="2"/>
+  <text x="1440" y="434" class="box-title" text-anchor="middle">PostgreSQL (auth)</text>
+  <text x="1316" y="462" class="box-bold">auth.users</text>
+  <text x="1316" y="484" class="box-body">id, phone, name, status,</text>
+  <text x="1316" y="504" class="box-body">is_evaluation, last_login_at</text>
+  <text x="1316" y="534" class="box-bold">auth.sessions</text>
+  <text x="1316" y="556" class="box-body">id (sid), user_id, expires_at,</text>
+  <text x="1316" y="576" class="box-body">refresh_token_hash, revoked_at</text>
+
+  <!-- ===================================================================== -->
+  <!-- ARROWS: ZERO CROSSINGS, ZERO SHARED SEGMENTS, 20px GRID               -->
+  <!-- ===================================================================== -->
+
+  <!-- Step 1: Client -> Gateway (OTP request, top arch) -->
+  <polyline points="120,300 120,180 460,180 460,300" fill="none" stroke="#1D4ED8" stroke-width="2.5" marker-end="url(#arr-happy)"/>
+  <circle cx="176" cy="160" r="12" fill="#1D4ED8"/>
+  <text x="176" y="165" class="badge-num">1</text>
+  <text x="194" y="165" class="arrow-lbl">POST /api/auth/otp/request</text>
+
+  <!-- Step 2: Gateway -> Redis (otp_request.lua) -->
+  <polyline points="500,300 500,140 1300,140" fill="none" stroke="#1D4ED8" stroke-width="2.5" marker-end="url(#arr-happy)"/>
+  <circle cx="700" cy="120" r="12" fill="#1D4ED8"/>
+  <text x="700" y="125" class="badge-num">2</text>
+  <text x="718" y="125" class="arrow-lbl">otp_request.lua — check limits &amp; store OTP</text>
+
+  <!-- Step 3: Client -> Gateway (OTP verify) -->
+  <line x1="220" y1="320" x2="440" y2="320" stroke="#1D4ED8" stroke-width="2.5" marker-end="url(#arr-happy)"/>
+  <circle cx="248" cy="300" r="12" fill="#1D4ED8"/>
+  <text x="248" y="305" class="badge-num">3</text>
+  <text x="266" y="305" class="arrow-lbl">/api/auth/otp/verify</text>
+
+  <!-- Step 4: Gateway -> Redis (otp_verify.lua) -->
+  <polyline points="540,300 540,180 1300,180" fill="none" stroke="#1D4ED8" stroke-width="2.5" marker-end="url(#arr-happy)"/>
+  <circle cx="800" cy="160" r="12" fill="#1D4ED8"/>
+  <text x="800" y="165" class="badge-num">4</text>
+  <text x="818" y="165" class="arrow-lbl">otp_verify.lua — verify &amp; consume once</text>
+
+  <!-- Step 5: Gateway -> PostgreSQL (Tx upsert user + session) -->
+  <polyline points="600,460 600,500 1300,500" fill="none" stroke="#1D4ED8" stroke-width="2.5" marker-end="url(#arr-happy)"/>
+  <circle cx="700" cy="480" r="12" fill="#1D4ED8"/>
+  <text x="700" y="485" class="badge-num">5</text>
+  <text x="718" y="485" class="arrow-lbl">Tx: insert/lock auth.users &amp; auth.sessions</text>
+
+  <!-- Step 6: Client -> Gateway (Protected request, main center line y=380) -->
+  <line x1="220" y1="380" x2="440" y2="380" stroke="#1D4ED8" stroke-width="2.5" marker-end="url(#arr-happy)"/>
+  <circle cx="242" cy="360" r="12" fill="#1D4ED8"/>
+  <text x="242" y="365" class="badge-num">6</text>
+  <text x="260" y="365" class="arrow-lbl">Protected · Bearer JWT</text>
+
+  <!-- Step 7: Gateway -> Redis (revocation_check.lua) -->
+  <polyline points="580,300 580,220 1300,220" fill="none" stroke="#1D4ED8" stroke-width="2.5" marker-end="url(#arr-happy)"/>
+  <circle cx="700" cy="200" r="12" fill="#1D4ED8"/>
+  <text x="700" y="205" class="badge-num">7</text>
+  <text x="718" y="205" class="arrow-lbl">revocation_check.lua — revoked &amp; complete</text>
+
+  <!-- Step 8: Gateway -> Inventory/Checkout (Forward Bearer JWT, main center line y=380) -->
+  <line x1="640" y1="380" x2="860" y2="380" stroke="#1D4ED8" stroke-width="2.5" marker-end="url(#arr-happy)"/>
+  <circle cx="668" cy="360" r="12" fill="#1D4ED8"/>
+  <text x="668" y="365" class="badge-num">8</text>
+  <text x="686" y="365" class="arrow-lbl">Forward Bearer JWT</text>
+
+  <!-- Step 9: Inventory/Checkout -> Gateway (Async JWKS refresh) -->
+  <line x1="860" y1="440" x2="640" y2="440" stroke="#0F766E" stroke-width="2.5" stroke-dasharray="4 5" marker-end="url(#arr-async)"/>
+  <circle cx="660" cy="420" r="12" fill="#0F766E"/>
+  <text x="660" y="425" class="badge-num">9</text>
+  <text x="678" y="425" class="arrow-async-lbl">/.well-known/jwks.json</text>
+
+  <!-- Step 10: Client -> Gateway & Gateway -> PostgreSQL (Refresh) -->
+  <line x1="220" y1="440" x2="440" y2="440" stroke="#1D4ED8" stroke-width="2.5" marker-end="url(#arr-happy)"/>
+  <circle cx="248" cy="420" r="12" fill="#1D4ED8"/>
+  <text x="248" y="425" class="badge-num">10</text>
+  <text x="266" y="425" class="arrow-lbl">/api/auth/refresh</text>
+
+  <polyline points="560,460 560,540 1300,540" fill="none" stroke="#1D4ED8" stroke-width="2.5" marker-end="url(#arr-happy)"/>
+  <circle cx="800" cy="520" r="12" fill="#1D4ED8"/>
+  <text x="800" y="525" class="badge-num">10</text>
+  <text x="818" y="525" class="arrow-lbl">Lock &amp; touch auth.sessions by hash</text>
+
+  <!-- Step 11: Client -> Gateway & Gateway -> PostgreSQL (Logout / Logout-all) -->
+  <polyline points="120,460 120,540 480,540 480,460" fill="none" stroke="#1D4ED8" stroke-width="2.5" marker-end="url(#arr-happy)"/>
+  <circle cx="152" cy="520" r="12" fill="#1D4ED8"/>
+  <text x="152" y="525" class="badge-num">11</text>
+  <text x="170" y="525" class="arrow-lbl">POST /api/auth/logout (-all)</text>
+
+  <polyline points="520,460 520,580 1300,580" fill="none" stroke="#1D4ED8" stroke-width="2.5" marker-end="url(#arr-happy)"/>
+  <circle cx="700" cy="560" r="12" fill="#1D4ED8"/>
+  <text x="700" y="565" class="badge-num">11</text>
+  <text x="718" y="565" class="arrow-lbl">Commit revoked_at in auth.sessions</text>
+
+  <!-- Step 12: Gateway -> Redis (Blacklist revoked sid) -->
+  <polyline points="620,300 620,260 1300,260" fill="none" stroke="#1D4ED8" stroke-width="2.5" marker-end="url(#arr-happy)"/>
+  <circle cx="800" cy="240" r="12" fill="#1D4ED8"/>
+  <text x="800" y="245" class="badge-num">12</text>
+  <text x="818" y="245" class="arrow-lbl">SET auth:revoked:{sid} (15m + 30s)</text>
+
+  <!-- ===================================================================== -->
+  <!-- FAILURE & RECOVERY BAND (y=640..840, h=200)                           -->
+  <!-- ===================================================================== -->
+  <rect x="20" y="640" width="1560" height="200" rx="12" fill="#FEF2F2" stroke="#FCA5A5" stroke-width="1.5"/>
+  <text x="40" y="668" class="band-title" fill="#991B1B">Failure and recovery paths</text>
+
+  <!-- Card 1: Auth & Rate-Limit Rejections (x=40..520, w=480, h=140) -->
+  <rect x="40" y="680" width="480" height="140" rx="10" fill="#FFFFFF" stroke="#B91C1C" stroke-width="2" stroke-dasharray="8 6"/>
+  <text x="60" y="708" class="box-title">OTP, token &amp; origin rejections</text>
+  <text x="60" y="736" class="box-body">• 429: IP (30/15m), phone (5/15m), 30s wait, 3rd miss</text>
+  <text x="60" y="762" class="box-body">• 401: invalid/superseded OTP, revoked JWT, bad cookie</text>
+  <text x="60" y="788" class="box-body">• 403: forbidden Origin on refresh or DISABLED account</text>
+  <text x="60" y="810" class="box-sub">Invalid refresh cookie cleared (Max-Age=0, /api/auth)</text>
+
+  <!-- Card 2: Fail-Closed Protection (x=560..1040, w=480, h=140) -->
+  <rect x="560" y="680" width="480" height="140" rx="10" fill="#FFFFFF" stroke="#B91C1C" stroke-width="2" stroke-dasharray="8 6"/>
+  <text x="580" y="708" class="box-title">Fail-closed on store or key outage</text>
+  <text x="580" y="736" class="box-body">• Redis down or auth:revoked:complete missing → 503</text>
+  <text x="580" y="762" class="box-body">• Service without cached JWKS keys → 503</text>
+  <text x="580" y="788" class="box-body">• Post-commit Redis failure on logout → 503</text>
+  <text x="580" y="810" class="box-sub">PostgreSQL revocation stays authoritative (never undone)</text>
+
+  <!-- Card 3: Async Revocation Rebuild (x=1080..1560, w=480, h=140) -->
+  <rect x="1080" y="680" width="480" height="140" rx="10" fill="#FFFFFF" stroke="#0F766E" stroke-width="2" stroke-dasharray="4 5"/>
+  <text x="1100" y="708" class="box-title">Background revocation sync &amp; rebuild</text>
+  <rect x="1100" y="726" width="140" height="40" rx="6" fill="#F1F5F9" stroke="#334155" stroke-width="1.5"/>
+  <text x="1170" y="751" class="box-bold" text-anchor="middle">auth.sessions</text>
+  <line x1="1240" y1="746" x2="1380" y2="746" stroke="#0F766E" stroke-width="2.5" stroke-dasharray="4 5" marker-end="url(#arr-async)"/>
+  <text x="1310" y="734" class="arrow-async-lbl" text-anchor="middle">sync / rebuild</text>
+  <rect x="1380" y="726" width="160" height="40" rx="6" fill="#F1F5F9" stroke="#334155" stroke-width="1.5"/>
+  <text x="1460" y="751" class="box-bold" text-anchor="middle">Redis blacklist</text>
+  <text x="1100" y="790" class="box-body">Retries failed writes (200ms); syncs every 5s</text>
+  <text x="1100" y="810" class="box-sub">revocation_finalize.lua sets auth:revoked:complete</text>
+
+  <!-- ===================================================================== -->
+  <!-- NUMBERED STEP LEGEND BAND (y=860..1060, h=200)                        -->
+  <!-- ===================================================================== -->
+  <rect x="20" y="860" width="1560" height="200" rx="12" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="1.5"/>
+
+  <!-- Column 1: Steps 1-4 (x=40..520) -->
+  <circle cx="52" cy="900" r="12" fill="#1D4ED8"/><text x="52" y="905" class="badge-num">1</text>
+  <text x="72" y="905" class="legend-txt">Request OTP for E.164 phone; return challenge_id</text>
+
+  <circle cx="52" cy="940" r="12" fill="#1D4ED8"/><text x="52" y="945" class="badge-num">2</text>
+  <text x="72" y="945" class="legend-txt">Check IP/phone limits and cooldown; store OTP hash</text>
+
+  <circle cx="52" cy="980" r="12" fill="#1D4ED8"/><text x="52" y="985" class="badge-num">3</text>
+  <text x="72" y="985" class="legend-txt">Submit challenge_id and OTP; issue JWT and cookie</text>
+
+  <circle cx="52" cy="1020" r="12" fill="#1D4ED8"/><text x="52" y="1025" class="badge-num">4</text>
+  <text x="72" y="1025" class="legend-txt">Verify HMAC digest and consume challenge once</text>
+
+  <!-- Column 2: Steps 5-8 (x=560..1040) -->
+  <circle cx="572" cy="900" r="12" fill="#1D4ED8"/><text x="572" y="905" class="badge-num">5</text>
+  <text x="592" y="905" class="legend-txt">Insert/lock auth.users and auth.sessions in one Tx</text>
+
+  <circle cx="572" cy="940" r="12" fill="#1D4ED8"/><text x="572" y="945" class="badge-num">6</text>
+  <text x="592" y="945" class="legend-txt">Send protected request with Bearer RS256 access JWT</text>
+
+  <circle cx="572" cy="980" r="12" fill="#1D4ED8"/><text x="572" y="985" class="badge-num">7</text>
+  <text x="592" y="985" class="legend-txt">Verify JWT; check auth:revoked:{sid} and complete key</text>
+
+  <circle cx="572" cy="1020" r="12" fill="#1D4ED8"/><text x="572" y="1025" class="badge-num">8</text>
+  <text x="592" y="1025" class="legend-txt">Forward Bearer JWT; service verifies and scopes sub</text>
+
+  <!-- Column 3: Steps 9-12 (x=1080..1560) -->
+  <circle cx="1092" cy="900" r="12" fill="#0F766E"/><text x="1092" y="905" class="badge-num">9</text>
+  <text x="1112" y="905" class="legend-txt">Refresh /.well-known/jwks.json every 5m / new kid</text>
+
+  <circle cx="1092" cy="940" r="12" fill="#1D4ED8"/><text x="1092" y="945" class="badge-num">10</text>
+  <text x="1112" y="945" class="legend-txt">Validate Origin and cookie; lock session, issue JWT</text>
+
+  <circle cx="1092" cy="980" r="12" fill="#1D4ED8"/><text x="1092" y="985" class="badge-num">11</text>
+  <text x="1112" y="985" class="legend-txt">Logout / logout-all: commit revoked_at in PostgreSQL</text>
+
+  <circle cx="1092" cy="1020" r="12" fill="#1D4ED8"/><text x="1092" y="1025" class="badge-num">12</text>
+  <text x="1112" y="1025" class="legend-txt">Blacklist auth:revoked:{sid} in Redis; clear cookie</text>
+</svg>

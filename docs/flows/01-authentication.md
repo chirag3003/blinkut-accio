@@ -6,6 +6,8 @@ Guests can browse stores and products. **Reserving stock requires a verified
 user.** The Gateway owns authentication, the `auth` PostgreSQL schema and the
 JWT signing key. Each login creates an independent device session.
 
+![Flow 01 authentication architecture showing OTP sign-in, RS256 JWT verification, cookie refresh, session revocation, failure recovery, and Redis and PostgreSQL state.](../architecture/01-authentication.svg)
+
 ## HTTP contract
 
 All paths below are relative to the Gateway. JSON examples use placeholder IDs.
@@ -69,27 +71,6 @@ Content-Type: application/json
   "expires_in": 900,
   "user": {"id": "<uuid>", "name": null, "is_new_user": true}
 }
-```
-
-```mermaid
-sequenceDiagram
-    participant C as Client
-    participant G as Gateway
-    participant R as Redis
-    participant P as PostgreSQL
-    C->>G: Request OTP for phone
-    G->>R: Check limits and replace active challenge
-    G-->>C: Challenge ID and expiry
-    C->>G: Submit challenge ID and OTP
-    G->>R: Verify and consume in one Lua script
-    alt Invalid, expired, superseded or used
-        G-->>C: 401 or 429 on attempt limit
-    else Valid
-        R-->>G: Verified phone
-        G->>P: Find or create user and insert session in one transaction
-        P-->>G: Commit user and session IDs
-        G-->>C: Access JWT, user and refresh cookie
-    end
 ```
 
 - The Gateway computes `HMAC-SHA256(otp_secret, challenge_id + ":" + otp)`.
@@ -161,25 +142,6 @@ locally and Docker Secrets in Swarm. Only public keys appear in the JWKS:
   token has expired, including clock skew. Sessions remain valid.
 
 ## 1.6 Authenticate and authorize requests
-
-```mermaid
-sequenceDiagram
-    participant C as Client
-    participant G as Gateway
-    participant R as Redis
-    participant S as Inventory or Checkout
-    C->>G: Protected request with Bearer JWT
-    G->>G: Verify signature and claims
-    G->>R: EXISTS auth:revoked:{sid}
-    alt Revoked or revocation state unavailable
-        G-->>C: 401 revoked or 503 unavailable
-    else Active
-        G->>S: Forward original Bearer JWT
-        S->>S: Verify locally and check resource ownership
-        S-->>G: Result
-        G-->>C: Response
-    end
-```
 
 **Gateway order:** correlation ID and tracing → route-specific checks below →
 bounded capacity and dependency breaker for proxied calls → one downstream
