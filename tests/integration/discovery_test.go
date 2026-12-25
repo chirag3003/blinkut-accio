@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"reflect"
 	"slices"
 	"testing"
 	"time"
@@ -199,6 +200,36 @@ func TestNearbyProductsUseNearestInStockStore(t *testing.T) {
 		page.Products[0].ID != "product-02" || page.Pagination == nil || page.Pagination.Total != 2 || page.Pagination.TotalPages != 2 {
 		t.Fatalf("filter and sort before pagination: HTTP %d: %s", status, body)
 	}
+
+	// Choosing a locality lists the same catalog as a GPS fix some metres away.
+	var localities struct {
+		Locations []struct {
+			Name                string
+			Latitude, Longitude float64
+		}
+	}
+	if status, body = getDiscovery(t, gateway.URL, "/api/locations"); json.Unmarshal(body, &localities) != nil {
+		t.Fatalf("localities: HTTP %d: %s", status, body)
+	}
+	for _, at := range localities.Locations {
+		if at.Name != "Koramangala" { // Only the further store serves it.
+			continue
+		}
+		near := func(offset float64) (listing storeProducts) {
+			path := fmt.Sprintf("/api/products?lat=%f&lng=%f", at.Latitude+offset, at.Longitude+offset)
+			status, body := getDiscovery(t, gateway.URL, path)
+			if err := json.Unmarshal(body, &listing); status != http.StatusOK || err != nil {
+				t.Fatalf("%s: HTTP %d: %s", path, status, body)
+			}
+			return listing
+		}
+		chosen, gps := near(0), near(0.0001)
+		if len(chosen.Products) != 2 || chosen.Products[0].StoreID != "s4" || !reflect.DeepEqual(chosen, gps) {
+			t.Fatalf("the locality lists %+v, GPS lists %+v", chosen, gps)
+		}
+		return
+	}
+	t.Fatalf("Koramangala is missing: %+v", localities)
 }
 
 func TestLocationIndexRecovers(t *testing.T) {

@@ -221,6 +221,17 @@ func TestRevalidate(t *testing.T) {
 		unchanged(t, eggs, "next", 1, 1)
 		unchanged(t, paid, "near", 5, 2)
 		unchanged(t, paid, "next", 5, 1)
+
+		// Cancelling a moved Reservation returns its units to the new store only.
+		expectCartResponse(t, gw, token, http.MethodDelete, ids[bread], "", 204, "")
+		atNext := StockEvents(t, sale.Pool, "next", bread)
+		if last := atNext[len(atNext)-1]; len(atNext) != 3 || last.EventType != "ReservationReleased" {
+			t.Fatalf("want one ReservationReleased at next, got %+v", atNext)
+		}
+		if stock := CheckStock(t, sale.Pool, "next", bread, 5); stock.Available != 5 {
+			t.Fatalf("cancelled units are not back at next: %+v", stock)
+		}
+		unchanged(t, bread, "near", 5, 3)
 	})
 
 	t.Run("moves in opposite directions at once", func(t *testing.T) {

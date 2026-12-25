@@ -125,7 +125,7 @@ func TestRelayBrokerOutage(t *testing.T) {
 
 	t.Run("Reservations succeed without the broker and are published after it recovers", func(t *testing.T) {
 		const n = 20
-		users := EvalSetup(t, gw, "s1", "milk", 100, n)
+		users := EvalSetup(t, gw, "s1", "milk", n+5, n)
 		ReadStream(t, s, inventoryStream, 10*time.Second, StockVersion("s1", "milk", 1))
 		// Not a kill: RabbitMQ 4.4 cannot recover its first stream if it crashes
 		// within half a second of creating it.
@@ -146,7 +146,8 @@ func TestRelayBrokerOutage(t *testing.T) {
 		if v := slices.Compact(versions(got)); len(v) != n+1 || !slices.IsSorted(v) {
 			t.Fatalf("unexpected versions %v", v)
 		}
-		CheckStock(t, sale.Pool, "s1", "milk", 100)
+		CheckStock(t, sale.Pool, "s1", "milk", n+5)
+		WaitForAvailability(t, gw, "s1", "milk", "LOW_STOCK", 5)
 	})
 
 	t.Run("a broker crash loses and reorders nothing", func(t *testing.T) {

@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -95,10 +96,25 @@ func TestReservationEvents(t *testing.T) {
 
 	t.Run("a cancelled reservation cancels a retryable order", func(t *testing.T) {
 		u, reservation, order := rs.failed(t, "cancelled")
+		// A smaller quantity returns a unit but does not end the reservation.
+		expectCartResponse(t, rs.GW, u.Token, http.MethodPatch, reservation, `{"qty":1}`, 200, "")
+		ReadStream(t, s, inventoryStream, 10*time.Second, StockVersion("s1", "cancelled", 3))
+		rs.sentinel(t, s)
+		waitForOrder(t, rs.GW, u, order, "PAYMENT_FAILED", "FAILED", "NONE")
 		rs.cancel(t, u, reservation)
 		waitForOrder(t, rs.GW, u, order, "CANCELLED", "FAILED", "NONE")
 		expectOrderEvents(t, rs.CheckoutStack, order, "OrderCreated PaymentFailed OrderCancelled")
 		Checkout(t, rs.GW, u.Token, "again", checkoutBody(reservation), 409, "RESERVATION_RELEASED")
+		var kinds []string
+		for _, e := range StockEvents(t, rs.Pool, "s1", "cancelled") {
+			kinds = append(kinds, e.EventType)
+		}
+		if got := strings.Join(kinds, " "); got != "StockInitialized StockReserved StockAdjusted ReservationReleased" {
+			t.Fatalf("stock events %q", got)
+		}
+		if stock := CheckStock(t, rs.Pool, "s1", "cancelled", 5); stock.Available != 5 {
+			t.Fatalf("stock: %+v", stock)
+		}
 	})
 
 	t.Run("an expired reservation expires a retryable order", func(t *testing.T) {
