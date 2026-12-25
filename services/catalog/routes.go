@@ -1,8 +1,13 @@
 package main
 
 import (
+	"context"
+	"sync"
+
 	"blinkut/internal/auth"
 	"blinkut/internal/config"
+	"blinkut/internal/outbox"
+	"blinkut/internal/rabbitmq"
 	"blinkut/internal/service"
 
 	"github.com/gofiber/fiber/v3"
@@ -21,6 +26,19 @@ func registerRoutes(app *fiber.App, r *service.Resources) error {
 	if err != nil {
 		return err
 	}
+	relay, err := outbox.New(r.Config.DatabaseURL, r.RabbitMQ, "catalog.outbox_events", rabbitmq.CatalogExchange)
+	if err != nil {
+		return err
+	}
+	ctx, stop := context.WithCancel(context.Background())
+	var workers sync.WaitGroup
+	workers.Go(func() { relay.Run(ctx) })
+	app.Hooks().OnPostShutdown(func(error) error {
+		stop()
+		workers.Wait()
+		return nil
+	})
+
 	internalAuth := auth.NewInternalAuth(r.Config.InternalSecrets)
 	h := &catalogHandler{svc: &catalogService{pool: r.Pools["customer"]}}
 	app.Post("/internal/eval/setup", internalAuth.Allow("gateway"), h.evalSetup)
