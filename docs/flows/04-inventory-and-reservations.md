@@ -7,6 +7,8 @@ stock immediately. Expired, released and confirmed holds disappear from the
 cart. Keep the reservation records for retries and reconciliation. There is
 no `cart_items` table, abandoned-cart cleanup job or automatic re-reservation.
 
+![Flow 04 inventory and reservations architecture showing atomic reservation with idempotency and outbox, quantity changes and cancellation, Checkout bind and confirm handoff, background expiry sweeper, and reservation states.](../architecture/04-inventory-and-reservations.svg)
+
 ## HTTP contract
 
 All routes require a [verified customer](01-authentication.md#16-authenticate-and-authorize-requests).
@@ -208,17 +210,6 @@ or confirmation. The sweeper and request path share one guarded expiry operation
    release. Never reuse the old reservation ID for a new hold.
 
 ## 4.8 Payment handoff
-
-```mermaid
-stateDiagram-v2
-    [*] --> ACTIVE: Reserve
-    ACTIVE --> RELEASED: Cancel or unfulfillable move
-    ACTIVE --> EXPIRED: Original deadline
-    ACTIVE --> PAYMENT_PENDING: Start checkout
-    PAYMENT_PENDING --> ACTIVE: Failed before original expiry
-    PAYMENT_PENDING --> EXPIRED: Failed after expiry or hard timeout
-    PAYMENT_PENDING --> CONFIRMED: Paid before payment deadline
-```
 
 `CONFIRMED`, `RELEASED` and `EXPIRED` are terminal. Inventory owns the
 transition and stock counters. [Checkout](05-checkout-and-payments.md) owns
