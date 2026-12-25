@@ -7,6 +7,8 @@ import (
 
 	"blinkut/internal/auth"
 	"blinkut/internal/config"
+	"blinkut/internal/outbox"
+	"blinkut/internal/rabbitmq"
 	"blinkut/internal/service"
 
 	"github.com/gofiber/fiber/v3"
@@ -33,6 +35,10 @@ func registerRoutes(app *fiber.App, r *service.Resources) error {
 	if err != nil {
 		return err
 	}
+	relay, err := outbox.New(r.Config.DatabaseURL, r.RabbitMQ, "inventory.outbox_events", rabbitmq.InventoryExchange)
+	if err != nil {
+		return err
+	}
 	ctx, stop := context.WithCancel(context.Background())
 	verifier := auth.NewJWKSVerifier(ctx, auth.VerifierConfig{
 		JWKSURL:            r.Config.JWKSURL,
@@ -44,6 +50,7 @@ func registerRoutes(app *fiber.App, r *service.Resources) error {
 	var workers sync.WaitGroup
 	workers.Go(func() { deleteExpiredKeys(ctx, r.Pools["background"], keyCleanupInterval) })
 	workers.Go(func() { expiry.run(ctx) })
+	workers.Go(func() { relay.Run(ctx) })
 	app.Hooks().OnPostShutdown(func(error) error {
 		stop()
 		workers.Wait()
