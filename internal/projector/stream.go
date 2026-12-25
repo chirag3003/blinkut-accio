@@ -1,0 +1,168 @@
+package projector
+
+import (
+	"context"
+	"errors"
+	"log/slog"
+	"math/rand/v2"
+	"time"
+
+	"github.com/jackc/pgx/v5"
+	amqp "github.com/rabbitmq/amqp091-go"
+)
+
+// deadLetter is one delivery the consumer cannot apply. The loop stores its
+// raw bytes with the reason in the same transaction as the batch.
+type deadLetter struct {
+	offset int64
+	body   []byte
+	reason string
+}
+
+// consume runs one stream subscription on the lock-owning connection. It
+// returns when the delivery channel closes, the session fails or ctx ends.
+func (r *Runner) consume(ctx context.Context, broker *amqp.Connection, db *pgx.Conn, stepDown context.CancelCauseFunc) error {
+	queryCtx, cancel := context.WithTimeout(ctx, r.settings.DBTimeout)
+	checkpoint, err := r.loadCheckpoint(queryCtx, db)
+	cancel()
+	if err != nil {
+		stepDown(err)
+		return err
+	}
+	var offset any = "first"
+	if checkpoint >= 0 {
+		offset = checkpoint + 1
+	}
+	ch, err := broker.Channel()
+	if err != nil {
+		return err
+	}
+	if err := ch.Qos(r.settings.Prefetch, 0, false); err != nil {
+		return err
+	}
+	deliveries, err := ch.Consume(r.stream, r.consumerName, false, false, false, false,
+		amqp.Table{"x-stream-offset": offset})
+	if err != nil {
+		return err
+	}
+	ping := time.NewTicker(r.settings.PingInterval)
+	defer ping.Stop()
+	for ctx.Err() == nil {
+		select {
+		case <-ctx.Done():
+			return nil
+		case <-ping.C:
+			queryCtx, cancel := context.WithTimeout(ctx, r.settings.DBTimeout)
+			err := db.Ping(queryCtx)
+			cancel()
+			if err != nil {
+				stepDown(err)
+				return err
+			}
+		case first, ok := <-deliveries:
+			if !ok {
+				return errors.New(r.stream + " subscription closed")
+			}
+			batch := r.collect(ctx, first, deliveries)
+			next, err := r.flush(ctx, db, checkpoint, batch)
+			if err != nil {
+				if db.IsClosed() {
+					stepDown(err)
+				}
+				return err
+			}
+			checkpoint = next
+		}
+	}
+	return nil
+}
+
+// collect fills one batch: batchSize deliveries or flushAfter from its first
+// buffered delivery, whichever comes first. The timer never restarts.
+func (r *Runner) collect(ctx context.Context, first amqp.Delivery, deliveries <-chan amqp.Delivery) []amqp.Delivery {
+	batch := make([]amqp.Delivery, 0, r.settings.BatchSize)
+	batch = append(batch, first)
+	timer := time.NewTimer(r.settings.FlushAfter)
+	defer timer.Stop()
+	for len(batch) < r.settings.BatchSize && ctx.Err() == nil {
+		select {
+		case <-timer.C:
+			return batch
+		default:
+		}
+		select {
+		case <-ctx.Done():
+			return batch
+		case <-timer.C:
+			return batch
+		case d, ok := <-deliveries:
+			if !ok {
+				return batch
+			}
+			batch = append(batch, d)
+		}
+	}
+	return batch
+}
+
+// flush folds one collected batch, commits it and acknowledges it. It
+// returns the new checkpoint: the last fully handled offset, duplicates and
+// quarantined events included.
+func (r *Runner) flush(ctx context.Context, db *pgx.Conn, checkpoint int64, deliveries []amqp.Delivery) (int64, error) {
+	b := r.newBatch()
+	end := checkpoint
+	var letters []deadLetter
+	for _, d := range deliveries {
+		offset, ok := d.Headers["x-stream-offset"].(int64)
+		if !ok || offset < 0 {
+			return checkpoint, errors.New("missing or invalid " + r.stream + " offset")
+		}
+		if offset <= checkpoint {
+			continue // The broker can resume from an earlier chunk.
+		}
+		if offset <= end {
+			return checkpoint, errors.New(r.stream + " offsets are out of order")
+		}
+		end = offset
+		if reason := b.Add(d.Body); reason != "" {
+			letters = append(letters, deadLetter{offset: offset, body: d.Body, reason: reason})
+		}
+	}
+	r.batchSizes.Record(ctx, int64(len(deliveries)))
+	if end > checkpoint {
+		if err := r.persist(ctx, db, b, letters, end); err != nil {
+			return checkpoint, err
+		}
+	}
+	// The channel belongs to this subscription, so a cumulative ACK covers
+	// exactly the deliveries already committed on it.
+	return end, deliveries[len(deliveries)-1].Ack(true)
+}
+
+// persist commits the batch, retrying a failure for as long as the session
+// lasts. Nothing later is processed before this batch is committed.
+func (r *Runner) persist(ctx context.Context, db *pgx.Conn, b Batch, letters []deadLetter, end int64) error {
+	delay := r.settings.RetryMin
+	for {
+		// A shutdown lets this attempt finish, but starts no further one.
+		attempt, cancel := context.WithTimeout(context.WithoutCancel(ctx), r.settings.DBTimeout)
+		err := r.commit(attempt, db, b, letters, end)
+		cancel()
+		if err == nil {
+			r.quarantined.Add(ctx, int64(len(letters)))
+			b.Observe(ctx)
+			return nil
+		}
+		slog.Error(r.label+" projection paused after database failure", "error", err)
+		r.dbRetries.Add(ctx, 1)
+		if db.IsClosed() {
+			return err
+		}
+		select {
+		case <-ctx.Done():
+			return err
+		case <-time.After(delay/2 + rand.N(delay/2+1)):
+		}
+		delay = min(delay*2, r.settings.RetryMax)
+	}
+}

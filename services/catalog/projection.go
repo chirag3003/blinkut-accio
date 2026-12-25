@@ -7,12 +7,9 @@ import (
 	"time"
 
 	"blinkut/internal/events"
-	"blinkut/internal/rabbitmq"
 	catalogdb "blinkut/services/catalog/db/generated"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
 )
 
 type stockSnapshot struct {
@@ -22,21 +19,26 @@ type stockSnapshot struct {
 	occurredAt time.Time
 }
 
+// stockBatch is one flush of inventory stream deliveries: the highest valid
+// snapshot per stock row. The shared loop commits it with the quarantined
+// deliveries and the checkpoint.
 type stockBatch struct {
-	offset  int64
-	latest  map[events.StockKey]stockSnapshot
-	letters []catalogdb.QuarantineStockDeliveryParams
+	projector *stockProjector
+	latest    map[events.StockKey]stockSnapshot
+	changed   []stockSnapshot
 }
 
-func (b *stockBatch) add(offset int64, body []byte) {
-	b.offset = offset
+// Add keeps the highest valid version per stock row. A valid heartbeat
+// folds to nothing and still advances progress.
+func (b *stockBatch) Add(body []byte) (reason string) {
 	snapshot, reason := decodeStockSnapshot(body)
-	switch {
-	case reason != "":
-		b.letters = append(b.letters, stockDeadLetter(offset, body, reason))
-	case snapshot.version > b.latest[snapshot.key].version:
+	if reason != "" {
+		return reason
+	}
+	if snapshot.version > b.latest[snapshot.key].version {
 		b.latest[snapshot.key] = snapshot
 	}
+	return ""
 }
 
 // decodeStockSnapshot returns a zero snapshot for a valid heartbeat, which
@@ -76,36 +78,8 @@ func decodeStockSnapshot(body []byte) (stockSnapshot, string) {
 	return snapshot, ""
 }
 
-func stockDeadLetter(offset int64, body []byte, reason string) catalogdb.QuarantineStockDeliveryParams {
-	var metadata struct {
-		EventID   string `json:"event_id"`
-		EventType string `json:"event_type"`
-	}
-	// Fields that can still be decoded are useful to the operator; the raw
-	// bytes are authoritative even when no metadata can be recovered.
-	_ = json.Unmarshal(body, &metadata)
-	id, err := uuid.Parse(metadata.EventID)
-	return catalogdb.QuarantineStockDeliveryParams{
-		ID:           pgtype.UUID{Bytes: uuid.New(), Valid: true},
-		ConsumerName: stockConsumerName,
-		StreamName:   rabbitmq.InventoryStream,
-		StreamOffset: offset,
-		EventID:      pgtype.UUID{Bytes: id, Valid: err == nil},
-		EventType:    pgtype.Text{String: metadata.EventType, Valid: metadata.EventType != "" && !strings.ContainsRune(metadata.EventType, 0)},
-		RawPayload:   append([]byte{}, body...),
-		ErrorReason:  reason,
-	}
-}
-
-// commitStockBatch uses the session that owns the leadership lock. A caller
-// may acknowledge the batch only after this transaction commits.
-func commitStockBatch(ctx context.Context, conn *pgx.Conn, b stockBatch) ([]stockSnapshot, error) {
-	tx, err := conn.Begin(ctx)
-	if err != nil {
-		return nil, err
-	}
-	defer tx.Rollback(ctx)
-
+// Apply upserts the batch's snapshots, strictly newer versions only.
+func (b *stockBatch) Apply(ctx context.Context, tx pgx.Tx) error {
 	q := catalogdb.New(tx)
 	changed := make([]stockSnapshot, 0, len(b.latest))
 	for _, snapshot := range b.latest {
@@ -116,22 +90,16 @@ func commitStockBatch(ctx context.Context, conn *pgx.Conn, b stockBatch) ([]stoc
 			Version:      snapshot.version,
 		})
 		if err != nil {
-			return nil, err
+			return err
 		}
 		if rows != 0 {
 			changed = append(changed, snapshot)
 		}
 	}
-	for _, letter := range b.letters {
-		if err := q.QuarantineStockDelivery(ctx, letter); err != nil {
-			return nil, err
-		}
-	}
-	if err := advanceStockCheckpoint(ctx, q, b.offset); err != nil {
-		return nil, err
-	}
-	if err := tx.Commit(ctx); err != nil {
-		return nil, err
-	}
-	return changed, nil
+	b.changed = changed
+	return nil
+}
+
+func (b *stockBatch) Observe(ctx context.Context) {
+	b.projector.observe(ctx, b)
 }
