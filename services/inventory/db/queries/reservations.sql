@@ -97,4 +97,26 @@ WHERE id = @id
   AND user_id = @user_id
   AND status = 'ACTIVE'
   AND (order_id IS NULL OR order_id = @order_id)
+  AND (payment_attempt_id IS NULL OR payment_attempt_id <> @payment_attempt_id)
 RETURNING payment_deadline;
+
+-- name: ReopenReservation :one
+-- Restores a payment-pending reservation to ACTIVE with its remaining original
+-- TTL and no stock movement. Evaluates expires_at after acquiring the lock.
+WITH pending AS MATERIALIZED (
+    SELECT h.id AS pending_id, h.expires_at
+    FROM inventory.reservations h
+    WHERE h.id = @id
+      AND h.status = 'PAYMENT_PENDING'
+      AND h.order_id = @order_id
+      AND h.payment_attempt_id = @payment_attempt_id
+    FOR NO KEY UPDATE
+)
+UPDATE inventory.reservations r
+SET status = 'ACTIVE',
+    payment_deadline = NULL,
+    updated_at = clock_timestamp()
+FROM pending
+WHERE r.id = pending.pending_id
+  AND pending.expires_at > clock_timestamp()
+RETURNING r.expires_at;

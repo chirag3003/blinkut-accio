@@ -22,6 +22,7 @@ WHERE id = $4
   AND user_id = $5
   AND status = 'ACTIVE'
   AND (order_id IS NULL OR order_id = $1)
+  AND (payment_attempt_id IS NULL OR payment_attempt_id <> $2)
 RETURNING payment_deadline
 `
 
@@ -323,6 +324,41 @@ func (q *Queries) LockReservationByID(ctx context.Context, id pgtype.UUID) (Lock
 		&i.PaymentOverdue,
 	)
 	return i, err
+}
+
+const reopenReservation = `-- name: ReopenReservation :one
+WITH pending AS MATERIALIZED (
+    SELECT h.id AS pending_id, h.expires_at
+    FROM inventory.reservations h
+    WHERE h.id = $1
+      AND h.status = 'PAYMENT_PENDING'
+      AND h.order_id = $2
+      AND h.payment_attempt_id = $3
+    FOR NO KEY UPDATE
+)
+UPDATE inventory.reservations r
+SET status = 'ACTIVE',
+    payment_deadline = NULL,
+    updated_at = clock_timestamp()
+FROM pending
+WHERE r.id = pending.pending_id
+  AND pending.expires_at > clock_timestamp()
+RETURNING r.expires_at
+`
+
+type ReopenReservationParams struct {
+	ID               pgtype.UUID
+	OrderID          pgtype.UUID
+	PaymentAttemptID pgtype.UUID
+}
+
+// Restores a payment-pending reservation to ACTIVE with its remaining original
+// TTL and no stock movement. Evaluates expires_at after acquiring the lock.
+func (q *Queries) ReopenReservation(ctx context.Context, arg ReopenReservationParams) (pgtype.Timestamptz, error) {
+	row := q.db.QueryRow(ctx, reopenReservation, arg.ID, arg.OrderID, arg.PaymentAttemptID)
+	var expires_at pgtype.Timestamptz
+	err := row.Scan(&expires_at)
+	return expires_at, err
 }
 
 const repriceReservation = `-- name: RepriceReservation :exec

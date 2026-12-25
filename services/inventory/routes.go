@@ -57,6 +57,8 @@ func registerRoutes(app *fiber.App, r *service.Resources) error {
 	handoff := &handoffHandler{pool: r.Pools["critical"], paymentDeadline: paymentDeadline}
 	app.Post("/internal/reservations/:id/bind", internalAuth.Allow("checkout"), handoff.bind)
 	app.Post("/internal/reservations/:id/confirm", internalAuth.Allow("checkout"), handoff.confirm)
+	app.Post("/internal/reservations/:id/fail", internalAuth.Allow("checkout"), handoff.fail)
+	app.Post("/internal/reservations/:id/expire", internalAuth.Allow("checkout"), handoff.expire)
 
 	reserve := &reserver{pool: r.Pools["customer"], ttl: reservationTTL, keyTTL: keyTTL}
 	app.Post("/api/cart/reserve", auth.RequireCustomer(verifier), reserve.handle)

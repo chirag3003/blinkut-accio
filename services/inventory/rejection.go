@@ -25,6 +25,7 @@ var (
 	errReservationConflict   = &rejection{status: 409, code: "RESERVATION_CONFLICT"}
 	errReservationExpired    = &rejection{status: 409, code: "RESERVATION_EXPIRED"}
 	errReservationReleased   = &rejection{status: 409, code: "RESERVATION_RELEASED"}
+	errReservationNotDue     = &rejection{status: 409, code: "RESERVATION_NOT_DUE"}
 	errIdempotencyConflict   = &rejection{status: 409, code: "IDEMPOTENCY_CONFLICT"}
 	errPriceChanged          = &rejection{status: 409, code: "PRICE_CHANGED"}
 	errProductInactive       = &rejection{status: 409, code: "PRODUCT_INACTIVE"}

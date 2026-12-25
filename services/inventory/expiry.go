@@ -19,15 +19,20 @@ import (
 // writes ReservationExpired, or does nothing. With onlyIfDue false it also ends
 // a hold before its deadline, as evaluation setup does.
 func expireReservation(ctx context.Context, q *inventorydb.Queries, id uuid.UUID, onlyIfDue bool) error {
+	_, err := expireReservationResult(ctx, q, id, onlyIfDue)
+	return err
+}
+
+func expireReservationResult(ctx context.Context, q *inventorydb.Queries, id uuid.UUID, onlyIfDue bool) (bool, error) {
 	ended, ok, err := endReservation(ctx, q, id, "EXPIRED", onlyIfDue)
 	if err != nil || !ok {
-		return err
+		return false, err
 	}
 	stock, err := returnStock(ctx, q, ended.StoreID, ended.ProductID, ended.Qty)
 	if err != nil {
-		return err
+		return false, err
 	}
-	return insertReservationExpiredOutbox(ctx, q, ended.StoreID, ended.ProductID, stock, id, ended.Qty, telemetry.CorrelationID(ctx), time.Now())
+	return true, insertReservationExpiredOutbox(ctx, q, ended.StoreID, ended.ProductID, stock, id, ended.Qty, telemetry.CorrelationID(ctx), time.Now())
 }
 
 // sweeper expires overdue reservations. Every replica runs one.
