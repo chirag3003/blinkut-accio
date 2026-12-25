@@ -17,21 +17,43 @@ event consumers are still planned.
 
 ## Quick start
 
-Run from the repository root with **Go 1.26** and **Make**. Health checks
-work without PostgreSQL, Redis or RabbitMQ.
+From the repository root with **Go 1.26**, **Make**, **Bash** and a local
+**Docker** daemon on Linux, run:
 
 ```sh
-make run SERVICE=gateway
+make e2e
 ```
 
-From another terminal:
+This builds and runs the five binaries, migrates a fresh PostgreSQL database
+and proves that a request through the Gateway reaches Catalog. Each run has
+its own containers, random loopback ports and cleanup. No `.env` is needed.
+
+For an interactive stack, use Docker Compose v2. Load the environment in
+each service terminal. Adjust the URLs if you change the local credentials.
 
 ```sh
-curl -fsS http://localhost:8080/healthz  # 200 ok
+cp -n .env.example .env
+set -a
+. ./.env
+set +a
+make up
+make migrate
+make build
+bin/catalog
 ```
 
-Use `make run SERVICE=<name>` in a separate terminal for each service.
-Override the bind address with `HTTP_ADDR`, e.g. `HTTP_ADDR=:9000 make run SERVICE=gateway`.
+In separate terminals with the same environment run `bin/gateway`,
+`bin/inventory`, `bin/checkout` and `bin/notification`. Alternatively use
+`make run SERVICE=<name>`. Stop services with Ctrl+C before `make down`.
+
+```sh
+curl -i -H 'X-Correlation-ID: demo-1' http://localhost:8080/healthz/catalog
+```
+
+Expect `200 ok`, the same ID in the response headers and `correlation_id`
+in both services' JSON logs. `GET /healthz` checks only the receiving process.
+Set `OTEL_EXPORTER_OTLP_ENDPOINT` to an OTLP/HTTP collector base URL to
+export metrics and traces. Leave it unset to run locally without a collector.
 
 | Service | Port | Planned responsibility |
 | --- | ---: | --- |
@@ -92,34 +114,41 @@ The [RabbitMQ management UI](http://localhost:15672) uses
 
 ## PostgreSQL and sqlc
 
-Inventory, checkout and catalog share one database. Each owns a schema,
-Goose migration history and generated Go package using native `pgx/v5`.
+Run `make migrate` with `DATABASE_URL` exported. Gateway (`auth`), Inventory,
+Checkout, Catalog and Notification each have a schema, Goose history and
+generated Go package using native `pgx/v5`. Re-running applies pending changes.
 
-Once PostgreSQL is ready, run the following with the **Goose v3 CLI**.
-Adjust the URL if you changed the Compose defaults.
+Add numbered Goose SQL files in `services/<service>/db/migrations/`, edit
+`services/<service>/db/queries.sql`, then run `make generate`. Commit the
+`db/generated/` changes. Goose and sqlc are pinned in `go.mod`.
 
-```sh
-export DATABASE_URL='postgres://blinkut:blinkut_dev@localhost:5432/blinkut?sslmode=disable'
-for service in inventory checkout catalog; do
-  goose -dir "services/$service/db/migrations" -table "${service}_versions" \
-    postgres "$DATABASE_URL" up
-done
-```
+### Configuration
 
-Edit `services/<service>/db/queries.sql` and the service's migrations, then
-run `make generate` with **sqlc** (tested with v1.31.1). The root
-[`sqlc.yaml`](sqlc.yaml) writes each package to its own `db/generated/`.
+All services require `DATABASE_URL`. Gateway, Inventory and Catalog require
+`REDIS_URL`; every service except Gateway requires `RABBITMQ_URL`. Override
+`HTTP_ADDR` per process or `CATALOG_URL` on Gateway. Timeouts take Go durations:
+`CONNECT_TIMEOUT=5s`, `HTTP_READ_TIMEOUT=5s`, `PROXY_TIMEOUT=3s`,
+`SHUTDOWN_TIMEOUT=10s`. Defaults: `REDIS_POOL_SIZE=10`, `PROXY_MAX_CONNS=256`.
+
+Override pools per process using `PG_<WORKLOAD>_MAX`, e.g. `PG_CUSTOMER_MAX=35`.
+Defaults per replica: Gateway auth 10; Inventory customer/critical/background
+35/10/5; Checkout customer/payments/background 20/10/5; Catalog customer/background
+15/5; Notification ingestion/delivery 5/5. Two replicas each use up to 250
+connections. Compose defaults to `PG_MAX_CONNECTIONS=300`, leaving room for
+six dedicated relay connections and 44 operational connections.
 
 ## Build and test
 
 ```sh
 make build    # compile all five binaries into bin/
-make test     # run go test ./...
+make test     # all tests including Docker end-to-end tests
+make e2e      # just the end-to-end suite
+go vet ./...
 ```
 
 The shared [Dockerfile](Dockerfile) builds one service per image:
 
 ```sh
 docker build --build-arg SERVICE=inventory -t blinkut-inventory .
-docker run --rm -p 8081:8081 blinkut-inventory
+docker run --rm --network host --env-file .env blinkut-inventory  # Linux
 ```

@@ -1,7 +1,5 @@
 SERVICE ?= gateway
-export PATH := $(PATH):$(shell go env GOPATH)/bin
-
-.PHONY: build run test generate up down
+.PHONY: build run test e2e migrate generate up down
 
 build:
 	go build -o bin/ ./services/...
@@ -10,13 +8,19 @@ run:
 	go run ./services/$(SERVICE)
 
 test:
-	go test ./...
+	go test -count=1 ./...
+
+e2e:
+	go test -count=1 -v ./tests/integration
+
+migrate:
+	go run ./cmd/migrate
 
 generate:
-	sqlc generate
+	go tool sqlc generate
 
 up:
-	docker compose up -d
+	docker compose up -d --wait
 
 down:
 	docker compose down
