@@ -1,0 +1,93 @@
+package main
+
+import (
+	"cmp"
+	"errors"
+	"os"
+	"time"
+
+	"blinkut/internal/auth"
+	"blinkut/internal/config"
+
+	"github.com/gofiber/fiber/v3"
+	"github.com/jackc/pgx/v5/pgxpool"
+	goredis "github.com/redis/go-redis/v9"
+)
+
+// signInConfig holds Flow 01 sign-in policy. Defaults follow the flow.
+type signInConfig struct {
+	OTPTTL         time.Duration // OTP_TTL
+	ResendCooldown time.Duration // OTP_RESEND_COOLDOWN
+	LimitWindow    time.Duration // OTP_LIMIT_WINDOW
+	MaxFailures    int           // OTP_MAX_ATTEMPTS
+	PhoneLimit     int           // OTP_PHONE_LIMIT
+	IPLimit        int           // OTP_IP_LIMIT
+	RefreshTTL     time.Duration // REFRESH_TOKEN_TTL, absolute session lifetime
+	AccessTTL      time.Duration // JWT_ACCESS_TTL
+	StoreTimeout   time.Duration // AUTH_STORE_TIMEOUT, per Redis or PostgreSQL step
+	MockEnabled    bool          // MOCK_OTP_ENABLED
+	MockCode       string        // MOCK_OTP_CODE
+	// secret keys OTP and phone digests (OTP_HMAC_SECRET). Replicas share it.
+	secret []byte
+}
+
+func loadSignInConfig(base config.Config) (signInConfig, error) {
+	c := signInConfig{AccessTTL: base.JWTAccessTTL, MockCode: cmp.Or(os.Getenv("MOCK_OTP_CODE"), "123456")}
+	var err error
+	for key, d := range map[string]struct {
+		dst *time.Duration
+		def time.Duration
+	}{
+		"OTP_TTL":             {&c.OTPTTL, 5 * time.Minute},
+		"OTP_RESEND_COOLDOWN": {&c.ResendCooldown, 30 * time.Second},
+		"OTP_LIMIT_WINDOW":    {&c.LimitWindow, 15 * time.Minute},
+		"REFRESH_TOKEN_TTL":   {&c.RefreshTTL, 30 * 24 * time.Hour},
+		"AUTH_STORE_TIMEOUT":  {&c.StoreTimeout, 2 * time.Second},
+	} {
+		if *d.dst, err = config.Duration(key, d.def); err != nil {
+			return signInConfig{}, err
+		}
+	}
+	for key, n := range map[string]struct {
+		dst *int
+		def int
+	}{
+		"OTP_MAX_ATTEMPTS": {&c.MaxFailures, 3},
+		"OTP_PHONE_LIMIT":  {&c.PhoneLimit, 5},
+		"OTP_IP_LIMIT":     {&c.IPLimit, 30},
+	} {
+		if *n.dst, err = config.PositiveInt(key, n.def); err != nil {
+			return signInConfig{}, err
+		}
+	}
+	if c.MockEnabled, err = config.Bool("MOCK_OTP_ENABLED", false); err != nil {
+		return signInConfig{}, err
+	}
+	if !isOTP(c.MockCode) {
+		return signInConfig{}, errors.New("MOCK_OTP_CODE must be six digits")
+	}
+	c.secret = []byte(os.Getenv("OTP_HMAC_SECRET"))
+	if len(c.secret) < 32 {
+		return signInConfig{}, errors.New("OTP_HMAC_SECRET must be set to at least 32 bytes")
+	}
+	return c, nil
+}
+
+// signIn serves the one-time code routes. Codes live in otp.go, accounts and
+// sessions in session.go, and access and refresh tokens in tokens.go.
+type signIn struct {
+	cfg    signInConfig
+	redis  *goredis.Client
+	pool   *pgxpool.Pool
+	signer *auth.Signer
+}
+
+func (s *signIn) register(app *fiber.App) {
+	app.Post("/api/auth/otp/request", s.requestOTP)
+	app.Post("/api/auth/otp/verify", s.verifyOTP)
+}
+
+func errorResponse(c fiber.Ctx, status int, code string) error {
+	c.Set("Cache-Control", "no-store")
+	return c.Status(status).JSON(fiber.Map{"code": code})
+}

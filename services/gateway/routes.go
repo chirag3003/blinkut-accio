@@ -22,6 +22,10 @@ func registerRoutes(app *fiber.App, r *service.Resources) error {
 	if err != nil {
 		return err
 	}
+	signInCfg, err := loadSignInConfig(r.Config)
+	if err != nil {
+		return err
+	}
 	internalClient := &http.Client{Timeout: r.Config.ProxyTimeout}
 	stopCleanup := startEvalCleanup(r.Pools["auth"], r.Config.EvalCleanupInterval)
 
@@ -35,6 +39,7 @@ func registerRoutes(app *fiber.App, r *service.Resources) error {
 
 	app.Get("/healthz/catalog", catalog.forward("/healthz"))
 	app.Get("/.well-known/jwks.json", jwksHandler(signer))
+	(&signIn{cfg: signInCfg, redis: r.Redis, pool: r.Pools["auth"], signer: signer}).register(app)
 	app.Post("/api/cart/reserve", inventory.forward("/api/cart/reserve"))
 
 	if r.Config.EvalEnabled {

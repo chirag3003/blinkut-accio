@@ -7,6 +7,7 @@ package authdb
 
 import (
 	"context"
+	"net/netip"
 
 	"github.com/jackc/pgx/v5/pgtype"
 )
@@ -83,6 +84,94 @@ func (q *Queries) DeleteOrphanEvaluationUsers(ctx context.Context) (int64, error
 		return 0, err
 	}
 	return result.RowsAffected(), nil
+}
+
+const insertCustomer = `-- name: InsertCustomer :one
+INSERT INTO auth.users (id, phone, status, created_at, updated_at, last_login_at)
+VALUES ($1, $2, 'ACTIVE', $3, $3, $3)
+ON CONFLICT (phone) DO NOTHING
+RETURNING id, name, status
+`
+
+type InsertCustomerParams struct {
+	ID    pgtype.UUID
+	Phone pgtype.Text
+	Now   pgtype.Timestamptz
+}
+
+type InsertCustomerRow struct {
+	ID     pgtype.UUID
+	Name   pgtype.Text
+	Status string
+}
+
+func (q *Queries) InsertCustomer(ctx context.Context, arg InsertCustomerParams) (InsertCustomerRow, error) {
+	row := q.db.QueryRow(ctx, insertCustomer, arg.ID, arg.Phone, arg.Now)
+	var i InsertCustomerRow
+	err := row.Scan(&i.ID, &i.Name, &i.Status)
+	return i, err
+}
+
+const insertSession = `-- name: InsertSession :exec
+INSERT INTO auth.sessions (id, user_id, refresh_token_hash, user_agent, ip_address, created_at, last_used_at, expires_at)
+VALUES (
+    $1, $2, $3, $4,
+    $5, $6, $6, $7
+)
+`
+
+type InsertSessionParams struct {
+	ID               pgtype.UUID
+	UserID           pgtype.UUID
+	RefreshTokenHash []byte
+	UserAgent        pgtype.Text
+	IpAddress        *netip.Addr
+	CreatedAt        pgtype.Timestamptz
+	ExpiresAt        pgtype.Timestamptz
+}
+
+func (q *Queries) InsertSession(ctx context.Context, arg InsertSessionParams) error {
+	_, err := q.db.Exec(ctx, insertSession,
+		arg.ID,
+		arg.UserID,
+		arg.RefreshTokenHash,
+		arg.UserAgent,
+		arg.IpAddress,
+		arg.CreatedAt,
+		arg.ExpiresAt,
+	)
+	return err
+}
+
+const lockCustomerByPhone = `-- name: LockCustomerByPhone :one
+SELECT id, name, status FROM auth.users WHERE phone = $1 FOR UPDATE
+`
+
+type LockCustomerByPhoneRow struct {
+	ID     pgtype.UUID
+	Name   pgtype.Text
+	Status string
+}
+
+func (q *Queries) LockCustomerByPhone(ctx context.Context, phone pgtype.Text) (LockCustomerByPhoneRow, error) {
+	row := q.db.QueryRow(ctx, lockCustomerByPhone, phone)
+	var i LockCustomerByPhoneRow
+	err := row.Scan(&i.ID, &i.Name, &i.Status)
+	return i, err
+}
+
+const recordCustomerLogin = `-- name: RecordCustomerLogin :exec
+UPDATE auth.users SET last_login_at = $1 WHERE id = $2
+`
+
+type RecordCustomerLoginParams struct {
+	Now pgtype.Timestamptz
+	ID  pgtype.UUID
+}
+
+func (q *Queries) RecordCustomerLogin(ctx context.Context, arg RecordCustomerLoginParams) error {
+	_, err := q.db.Exec(ctx, recordCustomerLogin, arg.Now, arg.ID)
+	return err
 }
 
 const schemaExists = `-- name: SchemaExists :one

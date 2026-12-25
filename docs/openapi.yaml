@@ -47,6 +47,149 @@ paths:
                         alg: {type: string, enum: [RS256]}
                         n: {type: string}
                         e: {type: string}
+  /api/auth/otp/request:
+    post:
+      tags: [Auth]
+      operationId: requestOTP
+      summary: Request a one-time sign-in code for a phone number
+      description: |
+        Normalizes the phone number to E.164 and replaces any active challenge
+        for that phone atomically. Returns the same response shape for new and
+        existing customers without querying PostgreSQL. Requires a configured
+        delivery provider or MOCK_OTP_ENABLED=true.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [phone]
+              properties:
+                phone:
+                  type: string
+                  minLength: 1
+                  example: "+919876543210"
+      responses:
+        "200":
+          description: Challenge issued. The code is never returned in the response.
+          headers:
+            Cache-Control:
+              description: Always no-store.
+              schema: {type: string, example: no-store}
+            X-RateLimit-Limit:
+              $ref: "#/components/headers/Limit"
+            X-RateLimit-Remaining:
+              $ref: "#/components/headers/Remaining"
+            X-RateLimit-Reset:
+              $ref: "#/components/headers/Reset"
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [challenge_id, expires_in, resend_after]
+                properties:
+                  challenge_id: {type: string, format: uuid}
+                  expires_in: {type: integer, minimum: 1, example: 300}
+                  resend_after: {type: integer, minimum: 1, example: 30}
+        "400":
+          description: Malformed request body or invalid phone number.
+        "429":
+          description: Resend cooldown, phone request limit (5/15m) or IP request limit (30/15m) exceeded.
+          headers:
+            Retry-After:
+              $ref: "#/components/headers/RetryAfter"
+            X-RateLimit-Limit:
+              $ref: "#/components/headers/Limit"
+            X-RateLimit-Remaining:
+              $ref: "#/components/headers/Remaining"
+            X-RateLimit-Reset:
+              $ref: "#/components/headers/Reset"
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code]
+                properties:
+                  code: {type: string, enum: [RATE_LIMIT_EXCEEDED]}
+        "503":
+          description: OTP delivery provider not configured or Redis unavailable.
+  /api/auth/otp/verify:
+    post:
+      tags: [Auth]
+      operationId: verifyOTP
+      summary: Verify a one-time code and establish a customer session
+      description: |
+        Consumes the challenge once in Redis, finds or creates the customer
+        without overwriting returning customer profiles, persists a device
+        session, returns an RS256 access token and sets an HttpOnly, Secure,
+        SameSite=Strict refresh_token cookie scoped to /api/auth.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [challenge_id, otp]
+              properties:
+                challenge_id: {type: string, format: uuid}
+                otp: {type: string, pattern: "^[0-9]{6}$", example: "123456"}
+      responses:
+        "200":
+          description: Customer authenticated and device session established.
+          headers:
+            Cache-Control:
+              description: Always no-store for token responses.
+              schema: {type: string, example: no-store}
+            Set-Cookie:
+              description: HttpOnly, Secure, SameSite=Strict refresh_token cookie with Path=/api/auth.
+              schema: {type: string}
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [access_token, token_type, expires_in, user]
+                properties:
+                  access_token: {type: string}
+                  token_type: {type: string, enum: [Bearer]}
+                  expires_in: {type: integer, minimum: 0, example: 900}
+                  user:
+                    type: object
+                    additionalProperties: false
+                    required: [id, name, is_new_user]
+                    properties:
+                      id: {type: string, format: uuid}
+                      name: {type: string, nullable: true}
+                      is_new_user: {type: boolean}
+        "400":
+          description: Malformed request body, invalid challenge ID or invalid code format.
+        "401":
+          description: Invalid, expired, superseded or already-used code.
+        "403":
+          description: Account is disabled.
+        "429":
+          description: Challenge invalidated after reaching the maximum failed attempts.
+          headers:
+            Retry-After:
+              $ref: "#/components/headers/RetryAfter"
+            X-RateLimit-Limit:
+              $ref: "#/components/headers/Limit"
+            X-RateLimit-Remaining:
+              $ref: "#/components/headers/Remaining"
+            X-RateLimit-Reset:
+              $ref: "#/components/headers/Reset"
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code]
+                properties:
+                  code: {type: string, enum: [OTP_ATTEMPTS_EXCEEDED]}
+        "503":
+          description: Redis or PostgreSQL unavailable; if the code was consumed, a new code is required.
   /api/eval/setup:
     post:
       tags: [Auth]
