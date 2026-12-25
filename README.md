@@ -1,47 +1,117 @@
-# Blinkut backend
+# Blinkut — Flash Sale Backend
 
-One Go module, four Fiber v3 HTTP services and a notification worker.
-The HTTP entry points currently expose `GET /healthz` only. The notification
-worker is a placeholder that logs and exits.
+At 8 PM, Blinkut releases **50,000 units across 20 products and 500 dark stores**.
+The previous sale oversold 9% of stock, checkout failed at 3,000 requests per
+second, and customers saw availability that was minutes out of date.
 
-| Service | Default port |
-| --- | --- |
-| gateway | 8080 |
-| inventory | 8081 |
-| checkout | 8082 |
-| catalog | 8083 |
+The goal is **zero oversell**, even when every buyer competes for the same
+product at one store. Checkout must tolerate retries and delayed payments.
+Catalog reads should reflect stock changes within seconds and stay available
+when inventory slows down.
 
-## Local development
+**Current status:** Backend scaffold. All four Go Fiber services expose
+`GET /healthz`. The notification worker logs and exits. The sale APIs and
+event consumers are still planned.
 
-Use Go 1.26 and Make. The health endpoints run without external dependencies.
+[Feature flows](docs/flows/README.md) · [OpenAPI](docs/openapi.yaml) · [Event contracts](docs/events.md)
 
-```sh
-make build                    # build all five binaries in bin/
-make run SERVICE=gateway      # defaults to gateway
-curl localhost:8080/healthz   # from another terminal
-```
+## Quick start
 
-Set `HTTP_ADDR` to override a service's bind address. `make up` and `make down`
-manage PostgreSQL, Redis and RabbitMQ via Docker Compose. Copy `.env.example`
-to `.env` to override the local defaults.
-
-## Database
-
-Inventory, checkout and catalog each own a PostgreSQL schema. Each service's
-`db/` contains Goose migrations, `queries.sql` and generated pgx/v5 code.
-Run `make generate` with sqlc installed (tested with v1.31.1).
-
-Use a separate Goose version table for each schema. For example, from the
-repository root with `DATABASE_URL` set:
+Run from the repository root with **Go 1.26** and **Make**. Health checks
+work without PostgreSQL, Redis or RabbitMQ.
 
 ```sh
-goose -dir services/inventory/db/migrations -table inventory_versions postgres "$DATABASE_URL" up
+make run SERVICE=gateway
 ```
 
-## Container image
+From another terminal:
 
-The root Dockerfile builds one service at a time:
+```sh
+curl -fsS http://localhost:8080/healthz  # 200 ok
+```
+
+Use `make run SERVICE=<name>` in a separate terminal for each service.
+Override the bind address with `HTTP_ADDR`, e.g. `HTTP_ADDR=:9000 make run SERVICE=gateway`.
+
+| Service | Port | Planned responsibility |
+| --- | ---: | --- |
+| `gateway` | 8080 | Routing, JWT/JWKS, rate limits and flash sale waiting room |
+| `inventory` | 8081 | Authoritative stock per store and product, reservations, expiry, confirmation and release |
+| `checkout` | 8082 | Idempotent orders, mock payments, signed webhooks and compensation |
+| `catalog` | 8083 | Product listings and a cached inventory read model |
+| `notification` | — | Consume order events and deliver notifications |
+
+## Planned architecture
+
+```mermaid
+flowchart LR
+    Client --> Gateway
+    Gateway --> Catalog
+    Gateway --> Inventory
+    Gateway --> Checkout
+    Checkout -->|HTTP| Inventory
+    Gateway -->|Admission| Redis
+    Catalog -->|Cache| Redis
+    Inventory -->|Transactional outbox| RabbitMQ
+    Checkout -->|Transactional outbox| RabbitMQ
+    RabbitMQ -->|Stock events| Catalog
+    RabbitMQ -->|Order events| Notification
+```
+
+- **Stock:** Inventory checks and reserves available units in one PostgreSQL
+  transaction. It records the event in the same transaction so RabbitMQ can
+  catch up after an outage.
+- **Checkout:** A payment saga confirms or releases the reservation. Retries
+  and duplicate callbacks must not double-charge or double-confirm an order.
+- **Spike protection:** Redis Lua token buckets limit admission. Bounded
+  concurrency and GoBreaker protect downstream services.
+- **Verification:** Use k6 to measure throughput, p95 latency, error rate and
+  oversell count. Correlate logs, metrics and traces in SigNoz via OpenTelemetry.
+
+## Local infrastructure
+
+Docker Compose runs the dependencies only. To customize local credentials,
+copy [`.env.example`](.env.example) to `.env` before first startup.
+
+```sh
+make up             # PostgreSQL :5432, Redis :6379, RabbitMQ :5672
+docker compose ps   # inspect container status
+make down           # stop the stack; keep named volumes
+```
+
+The [RabbitMQ management UI](http://localhost:15672) uses
+`RABBITMQ_DEFAULT_USER` and `RABBITMQ_DEFAULT_PASS` from [Compose](compose.yaml).
+
+## PostgreSQL and sqlc
+
+Inventory, checkout and catalog share one database. Each owns a schema,
+Goose migration history and generated Go package using native `pgx/v5`.
+
+Once PostgreSQL is ready, run the following with the **Goose v3 CLI**.
+Adjust the URL if you changed the Compose defaults.
+
+```sh
+export DATABASE_URL='postgres://blinkut:blinkut_dev@localhost:5432/blinkut?sslmode=disable'
+for service in inventory checkout catalog; do
+  goose -dir "services/$service/db/migrations" -table "${service}_versions" \
+    postgres "$DATABASE_URL" up
+done
+```
+
+Edit `services/<service>/db/queries.sql` and the service's migrations, then
+run `make generate` with **sqlc** (tested with v1.31.1). The root
+[`sqlc.yaml`](sqlc.yaml) writes each package to its own `db/generated/`.
+
+## Build and test
+
+```sh
+make build    # compile all five binaries into bin/
+make test     # run go test ./...
+```
+
+The shared [Dockerfile](Dockerfile) builds one service per image:
 
 ```sh
 docker build --build-arg SERVICE=inventory -t blinkut-inventory .
+docker run --rm -p 8081:8081 blinkut-inventory
 ```
