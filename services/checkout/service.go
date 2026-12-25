@@ -40,8 +40,14 @@ func (s *checkoutService) checkout(ctx context.Context, userID, resID uuid.UUID,
 		snap, err := s.inventory.bindReservation(ctx, resID, userID, lease.OrderID, lease.AttemptID)
 		if err != nil {
 			var rej *bindRejection
-			if errors.As(err, &rej) && lease.IsFirstBind {
-				if abortErr := s.saga.abortProvisional(ctx, userID, resID, key, lease); abortErr != nil {
+			if errors.As(err, &rej) {
+				var abortErr error
+				if lease.IsFirstBind {
+					abortErr = s.saga.abortProvisional(ctx, userID, resID, key, lease)
+				} else {
+					abortErr = s.saga.abortRetryBind(ctx, userID, resID, key, lease, rej.err)
+				}
+				if abortErr != nil {
 					if errors.Is(abortErr, errLeaseLost) {
 						return s.saga.resolveAfterLostLease(ctx, userID, key)
 					}

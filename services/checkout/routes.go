@@ -52,6 +52,8 @@ func registerRoutes(app *fiber.App, r *service.Resources) error {
 	workers.Go(func() { scan(vCtx, dispatcher.interval, dispatcher.dispatch) })
 	workers.Go(func() { scan(vCtx, worker.interval, worker.processReceipts) })
 	workers.Go(func() { scan(vCtx, worker.interval, worker.confirmPayments) })
+	workers.Go(func() { scan(vCtx, worker.interval, worker.compensateFailures) })
+	workers.Go(func() { scan(vCtx, worker.interval, worker.expireTimedOutPayments) })
 
 	app.Hooks().OnPostShutdown(func(error) error {
 		stopVerifier()

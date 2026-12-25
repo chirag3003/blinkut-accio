@@ -1,0 +1,418 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"sync"
+	"time"
+
+	"blinkut/internal/events"
+	"blinkut/internal/telemetry"
+	checkoutdb "blinkut/services/checkout/db/generated"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
+)
+
+type failInventoryResult struct {
+	Outcome   string    `json:"outcome"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+func (c *inventoryClient) failPayment(ctx context.Context, resID, orderID, attemptID uuid.UUID) (failInventoryResult, error) {
+	resp, err := c.command(ctx, resID, "fail", map[string]uuid.UUID{
+		"order_id":           orderID,
+		"payment_attempt_id": attemptID,
+	})
+	if err != nil {
+		return failInventoryResult{}, err
+	}
+	defer resp.Body.Close()
+
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return failInventoryResult{}, err
+	}
+	switch resp.StatusCode {
+	case http.StatusOK:
+		var out failInventoryResult
+		if err := json.Unmarshal(raw, &out); err != nil {
+			return failInventoryResult{}, fmt.Errorf("decode inventory fail response: %w", err)
+		}
+		if out.Outcome != "RESTORED" && out.Outcome != "EXPIRED" {
+			return failInventoryResult{}, fmt.Errorf("unexpected inventory fail outcome %q", out.Outcome)
+		}
+		return out, nil
+	case http.StatusConflict:
+		var body struct {
+			Code string `json:"code"`
+		}
+		_ = json.Unmarshal(raw, &body)
+		switch body.Code {
+		case "RESERVATION_RELEASED":
+			return failInventoryResult{}, errReservationReleased
+		case "RESERVATION_CONFLICT":
+			return failInventoryResult{}, errReservationConflict
+		}
+	case http.StatusNotFound:
+		return failInventoryResult{}, errReservationNotFound
+	}
+	return failInventoryResult{}, fmt.Errorf("inventory fail returned %d", resp.StatusCode)
+}
+
+func applyPaymentFailed(ctx context.Context, q *checkoutdb.Queries, o checkoutdb.CheckoutOrder, a checkoutdb.CheckoutPaymentAttempt) error {
+	// Duplicate or stale failures change nothing, and a failure never undoes a capture.
+	if a.PaymentStatus == paymentStatusSucceeded ||
+		a.PaymentStatus == paymentStatusFailed ||
+		a.PaymentStatus == paymentStatusTimedOut {
+		return nil
+	}
+	if o.CurrentAttemptID != a.ID || o.Status != orderStatusPending || a.PaymentStatus != paymentStatusPending {
+		return nil
+	}
+	if err := requireOne(q.RecordPaymentFailure(ctx, a.ID)); err != nil {
+		return err
+	}
+	return requireOne(q.RecordFailedSaga(ctx, checkoutdb.RecordFailedSagaParams{
+		AttemptID:     a.ID,
+		CorrelationID: pgText(telemetry.CorrelationID(ctx)),
+	}))
+}
+
+func (w *outcomeWorker) compensateFailures(ctx context.Context) error {
+	rows, err := checkoutdb.New(w.pool).ClaimFailureCompensations(ctx, checkoutdb.ClaimFailureCompensationsParams{
+		Owner: pgUUID(uuid.New()), Ttl: w.lease.Seconds(), BatchSize: w.batch,
+	})
+	if err != nil {
+		return err
+	}
+	var jobs sync.WaitGroup
+	for _, row := range rows {
+		jobs.Go(func() { w.compensateFailure(telemetry.WithCorrelationID(ctx, row.CorrelationID.String), row) })
+	}
+	jobs.Wait()
+	return nil
+}
+
+func (w *outcomeWorker) compensateFailure(ctx context.Context, s checkoutdb.ClaimFailureCompensationsRow) {
+	res, err := w.inventory.failPayment(ctx, s.ReservationID.Bytes, s.OrderID.Bytes, s.PaymentAttemptID.Bytes)
+	if err == nil {
+		now := time.Now().UTC()
+		err = withTx(ctx, w.pool, func(q *checkoutdb.Queries) error {
+			var order checkoutdb.CheckoutOrder
+			var err error
+			if res.Outcome == "RESTORED" {
+				order, err = q.FailOrderRetryable(ctx, checkoutdb.FailOrderRetryableParams{
+					ID: s.OrderID, AttemptID: s.PaymentAttemptID,
+				})
+			} else {
+				order, err = q.ExpireOrderOnFailure(ctx, checkoutdb.ExpireOrderOnFailureParams{
+					ID: s.OrderID, AttemptID: s.PaymentAttemptID,
+				})
+			}
+			if errors.Is(err, pgx.ErrNoRows) {
+				return errLeaseLost
+			}
+			if err != nil {
+				return err
+			}
+			attempt, err := q.GetPaymentAttempt(ctx, s.PaymentAttemptID)
+			if err != nil {
+				return err
+			}
+			if err := requireOne(q.CompleteFailureCompensation(ctx, checkoutdb.CompleteFailureCompensationParams{
+				ID: s.ID, Owner: s.LeaseOwner,
+			})); err != nil {
+				return err
+			}
+			expiresAt := res.ExpiresAt.UTC()
+			if order.ReservationExpiresAt.Valid {
+				expiresAt = order.ReservationExpiresAt.Time.UTC()
+			}
+			if res.Outcome == "RESTORED" {
+				return insertPaymentFailedOutbox(ctx, q, order, attempt, true, order.EventVersion, expiresAt, now)
+			}
+			if err := insertPaymentFailedOutbox(ctx, q, order, attempt, false, order.EventVersion-1, expiresAt, now); err != nil {
+				return err
+			}
+			return insertOrderExpiredOutbox(ctx, q, order, order.EventVersion, now)
+		})
+	}
+	if err == nil || ctx.Err() != nil || errors.Is(err, errLeaseLost) {
+		return
+	}
+	reason := "failure compensation deferred"
+	var conflict *rejection
+	if errors.As(err, &conflict) {
+		reason = conflict.code
+	}
+	_, retryErr := checkoutdb.New(w.pool).RetryFailureCompensation(ctx, checkoutdb.RetryFailureCompensationParams{
+		ID: s.ID, Owner: s.LeaseOwner, LastError: pgText(reason),
+		Delay: backoff(w.retryBase, w.retryCap, s.RetryCount).Seconds(),
+	})
+	telemetry.Logger(ctx).Warn("failure compensation deferred", "reason", reason, "retry_saved", retryErr == nil)
+}
+
+func insertPaymentFailedOutbox(ctx context.Context, q *checkoutdb.Queries, o checkoutdb.CheckoutOrder, a checkoutdb.CheckoutPaymentAttempt, retryEligible bool, version int64, expiresAt, now time.Time) error {
+	attemptID := uuid.UUID(a.ID.Bytes)
+	exp := expiresAt.UTC().Format(time.RFC3339Nano)
+	env, err := events.NewPaymentFailed(version, events.OrderEventData{
+		OrderID:          o.ID.Bytes,
+		UserID:           o.UserID.Bytes,
+		ReservationID:    a.ReservationID.Bytes,
+		StoreID:          a.StoreID.String,
+		ProductID:        a.ProductID.String,
+		ProductName:      a.ProductName.String,
+		Qty:              a.Qty.Int64,
+		UnitPrice:        a.UnitPrice.Int64,
+		Amount:           a.Amount.Int64,
+		Currency:         a.Currency,
+		PaymentAttemptID: &attemptID,
+		RetryEligible:    &retryEligible,
+		ExpiresAt:        &exp,
+	}, telemetry.CorrelationID(ctx), now)
+	if err != nil {
+		return err
+	}
+	return insertCheckoutOutbox(ctx, q, env, events.RoutingPaymentFailed)
+}
+
+func insertOrderExpiredOutbox(ctx context.Context, q *checkoutdb.Queries, o checkoutdb.CheckoutOrder, version int64, now time.Time) error {
+	env, err := events.NewOrderExpired(version, events.OrderEventData{
+		OrderID:       o.ID.Bytes,
+		UserID:        o.UserID.Bytes,
+		ReservationID: o.ReservationID.Bytes,
+		StoreID:       o.StoreID.String,
+		ProductID:     o.ProductID.String,
+		ProductName:   o.ProductName.String,
+		Qty:           o.Qty.Int64,
+		UnitPrice:     o.UnitPrice.Int64,
+		Amount:        o.Amount.Int64,
+		Currency:      o.Currency,
+	}, telemetry.CorrelationID(ctx), now)
+	if err != nil {
+		return err
+	}
+	return insertCheckoutOutbox(ctx, q, env, events.RoutingOrderExpired)
+}
+
+func claimRetryCheckout(ctx context.Context, q *checkoutdb.Queries, order checkoutdb.CheckoutOrder, userID, resID uuid.UUID, key string, reqHash []byte, leaseTTL time.Duration) (*sagaLease, error) {
+	nextNum, err := q.NextAttemptNumber(ctx, order.ID)
+	if err != nil {
+		return nil, err
+	}
+	attemptID := uuid.New()
+	sagaID := uuid.New()
+	owner := uuid.New()
+	if err := createPaymentAttempt(ctx, q, attemptID, order.ID.Bytes, nextNum, resID); err != nil {
+		return nil, err
+	}
+	if err := requireOne(q.StartOrderRetry(ctx, checkoutdb.StartOrderRetryParams{
+		ID:        order.ID,
+		AttemptID: pgUUID(attemptID),
+	})); err != nil {
+		return nil, err
+	}
+	if err := q.InsertSaga(ctx, checkoutdb.InsertSagaParams{
+		ID:               pgUUID(sagaID),
+		OrderID:          order.ID,
+		PaymentAttemptID: pgUUID(attemptID),
+		LeaseOwner:       pgUUID(owner),
+		LeaseSeconds:     leaseTTL.Seconds(),
+	}); err != nil {
+		return nil, err
+	}
+	if err := q.InsertIdempotencyKey(ctx, checkoutdb.InsertIdempotencyKeyParams{
+		UserID:           pgUUID(userID),
+		IdempotencyKey:   key,
+		RequestHash:      reqHash,
+		OrderID:          order.ID,
+		PaymentAttemptID: pgUUID(attemptID),
+		Status:           keyStatusProcessing,
+	}); err != nil {
+		return nil, err
+	}
+	return &sagaLease{
+		OrderID:     order.ID.Bytes,
+		AttemptID:   attemptID,
+		SagaID:      sagaID,
+		LeaseOwner:  owner,
+		Step:        stepOrderCreated,
+		IsFirstBind: false,
+	}, nil
+}
+
+// abortRetryBind removes an uninitiated retry attempt when Inventory
+// definitively rejects its bind, restoring the previous attempt on the order
+// and expiring the order if the reservation has expired.
+func (s *checkoutSaga) abortRetryBind(ctx context.Context, userID, resID uuid.UUID, key string, lease *sagaLease, cause *rejection) error {
+	now := time.Now().UTC()
+	return withTx(ctx, s.pool, func(q *checkoutdb.Queries) error {
+		if err := q.LockIdempotencyKey(ctx, checkoutdb.LockIdempotencyKeyParams{
+			UserID:         pgUUID(userID),
+			IdempotencyKey: key,
+		}); err != nil {
+			return err
+		}
+		if err := q.LockReservationCheckout(ctx, pgUUID(resID)); err != nil {
+			return err
+		}
+		order, err := q.LockOrderByID(ctx, pgUUID(lease.OrderID))
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errLeaseLost
+		}
+		if err != nil {
+			return err
+		}
+		if order.Status != orderStatusProcessing || order.CurrentAttemptID.Bytes != lease.AttemptID {
+			return errLeaseLost
+		}
+		saga, err := q.LockSagaByAttempt(ctx, pgUUID(lease.AttemptID))
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errLeaseLost
+		}
+		if err != nil {
+			return err
+		}
+		if saga.CurrentStep != stepOrderCreated || !saga.LeaseOwner.Valid || saga.LeaseOwner.Bytes != lease.LeaseOwner {
+			return errLeaseLost
+		}
+		prevAttemptID, err := q.PreviousPaymentAttemptID(ctx, checkoutdb.PreviousPaymentAttemptIDParams{
+			OrderID:   order.ID,
+			AttemptID: pgUUID(lease.AttemptID),
+		})
+		if err != nil {
+			return err
+		}
+		if err := q.DeleteIdempotencyKeysByAttempt(ctx, pgUUID(lease.AttemptID)); err != nil {
+			return err
+		}
+		if err := q.DeleteSagaByAttempt(ctx, pgUUID(lease.AttemptID)); err != nil {
+			return err
+		}
+		if err := requireOne(q.DeletePaymentAttempt(ctx, pgUUID(lease.AttemptID))); err != nil {
+			return err
+		}
+		if errors.Is(cause, errReservationExpired) {
+			updated, err := q.ExpireOrderAfterRetryAbort(ctx, checkoutdb.ExpireOrderAfterRetryAbortParams{
+				ID:                order.ID,
+				AttemptID:         pgUUID(lease.AttemptID),
+				PreviousAttemptID: prevAttemptID,
+			})
+			if errors.Is(err, pgx.ErrNoRows) {
+				return errLeaseLost
+			}
+			if err != nil {
+				return err
+			}
+			return insertOrderExpiredOutbox(ctx, q, updated, updated.EventVersion, now)
+		}
+		return requireOne(q.RestoreOrderAfterRetryAbort(ctx, checkoutdb.RestoreOrderAfterRetryAbortParams{
+			ID:                order.ID,
+			AttemptID:         pgUUID(lease.AttemptID),
+			PreviousAttemptID: prevAttemptID,
+		}))
+	})
+}
+
+var errReservationNotDue = errors.New("reservation payment deadline not yet due")
+
+func (c *inventoryClient) expirePayment(ctx context.Context, resID, orderID, attemptID uuid.UUID) error {
+	resp, err := c.command(ctx, resID, "expire", map[string]uuid.UUID{
+		"order_id":           orderID,
+		"payment_attempt_id": attemptID,
+	})
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+
+	raw, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	if err != nil {
+		return err
+	}
+	switch resp.StatusCode {
+	case http.StatusOK:
+		return nil
+	case http.StatusConflict:
+		var body struct {
+			Code string `json:"code"`
+		}
+		_ = json.Unmarshal(raw, &body)
+		switch body.Code {
+		case "RESERVATION_NOT_DUE":
+			return errReservationNotDue
+		case "RESERVATION_RELEASED":
+			return errReservationReleased
+		case "RESERVATION_CONFLICT":
+			return errReservationConflict
+		}
+	case http.StatusNotFound:
+		return errReservationNotFound
+	}
+	return fmt.Errorf("inventory expire returned %d", resp.StatusCode)
+}
+
+func (w *outcomeWorker) expireTimedOutPayments(ctx context.Context) error {
+	rows, err := checkoutdb.New(w.pool).ClaimTimedOutPayments(ctx, checkoutdb.ClaimTimedOutPaymentsParams{
+		Owner: pgUUID(uuid.New()), Ttl: w.lease.Seconds(), BatchSize: w.batch,
+	})
+	if err != nil {
+		return err
+	}
+	var jobs sync.WaitGroup
+	for _, row := range rows {
+		jobs.Go(func() { w.expireTimedOutPayment(telemetry.WithCorrelationID(ctx, row.CorrelationID.String), row) })
+	}
+	jobs.Wait()
+	return nil
+}
+
+func (w *outcomeWorker) expireTimedOutPayment(ctx context.Context, s checkoutdb.ClaimTimedOutPaymentsRow) {
+	err := w.inventory.expirePayment(ctx, s.ReservationID.Bytes, s.OrderID.Bytes, s.PaymentAttemptID.Bytes)
+	if err == nil {
+		now := time.Now().UTC()
+		err = withTx(ctx, w.pool, func(q *checkoutdb.Queries) error {
+			order, err := q.ExpireOrderOnTimeout(ctx, checkoutdb.ExpireOrderOnTimeoutParams{
+				ID: s.OrderID, AttemptID: s.PaymentAttemptID,
+			})
+			if errors.Is(err, pgx.ErrNoRows) {
+				return errLeaseLost
+			}
+			if err != nil {
+				return err
+			}
+			if err := requireOne(q.RecordPaymentTimeout(ctx, s.PaymentAttemptID)); err != nil {
+				return err
+			}
+			if err := requireOne(q.CompleteTimeoutSaga(ctx, checkoutdb.CompleteTimeoutSagaParams{
+				ID: s.ID, Owner: s.LeaseOwner,
+			})); err != nil {
+				return err
+			}
+			return insertOrderExpiredOutbox(ctx, q, order, order.EventVersion, now)
+		})
+	}
+	if err == nil || ctx.Err() != nil || errors.Is(err, errLeaseLost) {
+		return
+	}
+	delay := backoff(w.retryBase, w.retryCap, s.RetryCount)
+	reason := "timeout expiry deferred"
+	var conflict *rejection
+	switch {
+	case errors.Is(err, errReservationNotDue):
+		delay = min(w.interval, 500*time.Millisecond)
+		reason = "RESERVATION_NOT_DUE"
+	case errors.As(err, &conflict):
+		reason = conflict.code
+	}
+	_, retryErr := checkoutdb.New(w.pool).RetryTimeout(ctx, checkoutdb.RetryTimeoutParams{
+		ID: s.ID, Owner: s.LeaseOwner, LastError: pgText(reason),
+		Delay: delay.Seconds(),
+	})
+	telemetry.Logger(ctx).Warn("payment timeout deferred", "reason", reason, "retry_saved", retryErr == nil)
+}

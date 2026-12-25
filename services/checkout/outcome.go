@@ -106,9 +106,7 @@ func applyOutcome(ctx context.Context, q *checkoutdb.Queries, e paymentEvent) er
 			AttemptID: a.ID, CorrelationID: pgText(telemetry.CorrelationID(ctx)),
 		}))
 	case "payment.failed":
-		if a.PaymentStatus == paymentStatusSucceeded || a.PaymentStatus == paymentStatusFailed {
-			return nil
-		}
+		return applyPaymentFailed(ctx, q, o, a)
 	}
 	return errUnsupportedOutcome
 }

@@ -186,6 +186,15 @@ func (s *checkoutSaga) claimCheckout(ctx context.Context, userID, resID uuid.UUI
 		case orderStatusProcessing:
 			return errCheckoutInProgress
 		case orderStatusPending, orderStatusConfirmed:
+			if order.Status == orderStatusPending {
+				attempt, err := q.GetPaymentAttempt(ctx, order.CurrentAttemptID)
+				if err != nil {
+					return err
+				}
+				if attempt.PaymentStatus == paymentStatusFailed {
+					return errCheckoutInProgress
+				}
+			}
 			attemptID := order.CurrentAttemptID
 			if order.FulfillingAttemptID.Valid {
 				attemptID = order.FulfillingAttemptID
@@ -202,6 +211,9 @@ func (s *checkoutSaga) claimCheckout(ctx context.Context, userID, resID uuid.UUI
 			}
 			done = &checkoutResponse{ID: order.ID.Bytes, Status: order.Status}
 			return nil
+		case orderStatusPaymentFailed:
+			lease, err = claimRetryCheckout(ctx, q, order, userID, resID, key, reqHash, s.leaseTTL)
+			return err
 		case orderStatusExpired:
 			return errReservationExpired
 		case orderStatusCancelled:
