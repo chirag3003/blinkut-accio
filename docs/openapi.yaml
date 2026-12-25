@@ -6,9 +6,9 @@ tags:
   - name: Auth
     description: Flow 01 authentication, JWKS publication and evaluation setup.
   - name: Inventory
-    description: Flows 02, 04 and 07 design contract. Implementation pending.
+    description: Flows 02, 04 and 07 routes. Cart and explicit-store reservation implemented; nearest-store allocation and waiting room pending.
   - name: Checkout
-    description: Flow 05 design contract. Implementation pending.
+    description: Flow 05 routes. Checkout, order reads and webhook ingestion implemented.
 paths:
   /healthz:
     get:
@@ -21,6 +21,19 @@ paths:
               schema:
                 type: string
                 example: ok
+  /healthz/catalog:
+    get:
+      summary: Check Catalog liveness through the Gateway
+      responses:
+        "200":
+          description: Catalog is running.
+          content:
+            text/plain:
+              schema:
+                type: string
+                example: ok
+        "503":
+          description: Catalog is unreachable.
   /.well-known/jwks.json:
     get:
       tags: [Auth]
@@ -470,7 +483,6 @@ paths:
   /api/cart/reserve:
     post:
       tags: [Inventory]
-      x-implementation-status: planned
       operationId: reserve
       summary: Reserve a product at one store or retry waiting room admission
       description: |
@@ -564,7 +576,6 @@ paths:
   /api/checkout:
     post:
       tags: [Checkout]
-      x-implementation-status: planned
       operationId: checkout
       summary: Initiate payment for one reservation
       description: |
@@ -638,7 +649,6 @@ paths:
   /api/orders/{id}:
     get:
       tags: [Checkout]
-      x-implementation-status: planned
       operationId: getOrder
       summary: Read the authenticated customer's current order status
       description: Poll about every two seconds while pending. A capture alone does not confirm an order.
@@ -683,7 +693,6 @@ paths:
   /api/payments/webhook:
     post:
       tags: [Checkout]
-      x-implementation-status: planned
       operationId: receivePaymentWebhook
       summary: Accept a signed payment or refund outcome for asynchronous processing
       description: |

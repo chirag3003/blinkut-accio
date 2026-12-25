@@ -9,9 +9,13 @@ product at one store. Checkout must tolerate retries and delayed payments.
 Catalog reads should reflect stock changes within seconds and stay available
 when inventory slows down.
 
-**Current status:** Backend scaffold. All four Go Fiber services expose
-`GET /healthz`. The notification worker logs and exits. The sale APIs and
-event consumers are still planned.
+**Current status:** Partially implemented. Core auth (#3, #17, #18),
+explicit-store reservations, cart edits and expiry (#4, #7, #14), and checkout,
+signed webhooks and order confirmation (#5, #6) are merged. All four HTTP
+services expose `GET /healthz`; Gateway also exposes `GET /healthz/catalog`.
+Catalog has only internal eval setup; Notification logs `ready` and waits for
+shutdown. Event relays, store discovery, catalog browsing, refunds, rate limits,
+waiting rooms and circuit breakers are still open.
 
 [Evaluation brief](docs/brief.md) · [Feature flows](docs/flows/README.md) · [OpenAPI](docs/openapi.yaml) · [Event contracts](docs/events.md)
 
@@ -56,15 +60,18 @@ in both services' JSON logs. `GET /healthz` checks only the receiving process.
 Set `OTEL_EXPORTER_OTLP_ENDPOINT` to an OTLP/HTTP collector base URL to
 export metrics and traces. Leave it unset to run locally without a collector.
 
-| Service | Port | Planned responsibility |
+| Service | Port | Responsibility |
 | --- | ---: | --- |
-| `gateway` | 8080 | Routing, JWT/JWKS and rate limits |
-| `inventory` | 8081 | Authoritative stock per store and product, flash sale waiting room, reservations, expiry, confirmation and release |
-| `checkout` | 8082 | Idempotent orders, mock payments, signed webhooks and compensation |
-| `catalog` | 8083 | Product listings and a cached inventory read model |
-| `notification` | — | Persist notification jobs, suppress obsolete messages and deliver through a mock provider |
+| `gateway` | 8080 | Implemented: routing, OTP sign-in, JWT/JWKS, sessions, revocation, eval setup, webhook guard. Planned: rate limits |
+| `inventory` | 8081 | Implemented: explicit-store reserve, cart reads/edits/cancel, expiry sweeper, checkout bind/confirm. Planned: nearest-store allocation, waiting room, outbox relay |
+| `checkout` | 8082 | Implemented: idempotent checkout, order reads, mock payment provider, signed webhook inbox, confirmation worker. Planned: retries, timeouts, refunds, expiry close, outbox relay |
+| `catalog` | 8083 | Implemented: internal eval setup. Planned: product listings, search, cached inventory read model, event projector |
+| `notification` | — | Placeholder: logs `ready` and waits for shutdown. Planned: persist and deliver customer notifications |
 
-## Planned architecture
+## Target architecture
+
+Some arrows below (RabbitMQ relays/consumers, Catalog cache/browse, waiting
+room and rate limits) are still open tickets.
 
 ```mermaid
 flowchart LR
@@ -130,7 +137,18 @@ All services require `DATABASE_URL`. Gateway, Inventory and Catalog require
 requires a shared RSA signing key (`JWT_SIGNING_KEY_FILE` or `JWT_SIGNING_KEY_PEM`;
 generate a Git-ignored local key with `openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out jwt-signing.pem`
 and never commit it) and `OTP_HMAC_SECRET` (at least 32 bytes; set `MOCK_OTP_ENABLED=true`
-to allow demo OTPs locally). Override `HTTP_ADDR` per process or `CATALOG_URL` on Gateway. Timeouts take Go durations:
+to allow demo OTPs locally). Checkout requires `PAYMENT_WEBHOOK_SECRET` (also
+used by its embedded mock webhook dispatcher targeting `GATEWAY_URL`, default
+`http://127.0.0.1:8080`).
+
+Override `HTTP_ADDR` per process. Service URLs default to loopback:
+`CATALOG_URL=http://127.0.0.1:8083` (Gateway),
+`INVENTORY_URL=http://127.0.0.1:8081` (Gateway, Checkout),
+`CHECKOUT_URL=http://127.0.0.1:8082` (Gateway), and
+`JWKS_URL=http://127.0.0.1:8080/.well-known/jwks.json` (Inventory, Checkout,
+Catalog). Gateway also reads `ALLOWED_ORIGIN` (default `http://localhost:3000`)
+and `EVAL_ENABLED` (default `false`). Internal routes use
+`INTERNAL_SECRET_<SERVICE>`. Timeouts take Go durations:
 `CONNECT_TIMEOUT=5s`, `HTTP_READ_TIMEOUT=5s`, `PROXY_TIMEOUT=3s`,
 `SHUTDOWN_TIMEOUT=10s`. Defaults: `REDIS_POOL_SIZE=10`, `PROXY_MAX_CONNS=256`.
 

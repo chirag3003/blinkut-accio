@@ -1,6 +1,6 @@
 # Flow 05 — Checkout saga, orders and payments
 
-[All flows](README.md) · [Inventory and reservations](04-inventory-and-reservations.md) · [OpenAPI](../openapi.yaml) · **Design finalized** · Implementation pending
+[All flows](README.md) · [Inventory and reservations](04-inventory-and-reservations.md) · [OpenAPI](../openapi.yaml) · **Design finalized** · Partly implemented (checkout, webhook, confirmation)
 
 **One reservation creates at most one order. Only one payment attempt can
 fulfil it.** Checkout returns `PENDING` after initiating payment. It returns

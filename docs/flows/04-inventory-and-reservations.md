@@ -1,6 +1,6 @@
 # Flow 04 — Inventory, reservations and the cart
 
-[All flows](README.md) · **Design finalized** · Implementation pending
+[All flows](README.md) · **Design finalized** · Implemented except nearest-store reservation (#21), location changes (#22) and the waiting room (#29)
 
 **The cart is a view of the customer's live reservations.** A hold reserves
 stock immediately. Expired, released and confirmed holds disappear from the

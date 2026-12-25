@@ -1,6 +1,6 @@
 # Flow 01 — Authentication and onboarding
 
-[All flows](README.md) · **Design finalized** · Implementation pending
+[All flows](README.md) · **Design finalized** · Implemented except per-customer rate limits (#28)
 
 Guests can browse stores and products. **Reserving stock requires a verified
 user.** The Gateway owns authentication, the `auth` PostgreSQL schema and the
