@@ -59,6 +59,10 @@ func registerRoutes(app *fiber.App, r *service.Resources) error {
 	if err != nil {
 		return err
 	}
+	monitor, err := newMonitor(r.Pools["background"])
+	if err != nil {
+		return err
+	}
 
 	vCtx, stopVerifier := context.WithCancel(context.Background())
 	verifier := auth.NewJWKSVerifier(vCtx, auth.VerifierConfig{
@@ -71,6 +75,7 @@ func registerRoutes(app *fiber.App, r *service.Resources) error {
 
 	var workers sync.WaitGroup
 	workers.Go(func() { scan(vCtx, recovery.interval, recovery.recoverSagas) })
+	workers.Go(func() { scan(vCtx, monitor.interval, monitor.check) })
 	workers.Go(func() { scan(vCtx, dispatcher.interval, dispatcher.dispatch) })
 	workers.Go(func() { scan(vCtx, worker.interval, worker.processReceipts) })
 	workers.Go(func() { scan(vCtx, worker.interval, worker.confirmPayments) })
