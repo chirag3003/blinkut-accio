@@ -8,7 +8,6 @@ import (
 	"encoding/hex"
 	"errors"
 	"math"
-	"net/netip"
 	"strconv"
 	"time"
 
@@ -79,7 +78,7 @@ func (s *signIn) requestOTP(c fiber.Ctx) error {
 	rctx, cancel := context.WithTimeout(ctx, s.cfg.StoreTimeout)
 	defer cancel()
 	reply, err := otpRequestScript.Run(rctx, s.redis, []string{
-		"auth:limit:ip:" + clientIP(c),
+		"auth:limit:ip:" + s.proxies.clientIP(c),
 		"auth:limit:phone:" + phoneDigest,
 		"auth:cooldown:" + phoneDigest,
 		"auth:active:" + phoneDigest,
@@ -157,7 +156,7 @@ func (s *signIn) verifyOTP(c fiber.Ctx) error {
 	}
 
 	// The challenge is consumed: any failure from here requires a new code.
-	sess, err := s.createSession(ctx, phone, c.Get(fiber.HeaderUserAgent), clientIP(c))
+	sess, err := s.createSession(ctx, phone, c.Get(fiber.HeaderUserAgent), s.proxies.clientIP(c))
 	if errors.Is(err, errAccountDisabled) {
 		log.Info("sign-in refused for disabled account")
 		return errorResponse(c, fiber.StatusForbidden, "ACCOUNT_DISABLED")
@@ -240,15 +239,6 @@ func setRateLimitHeaders(c fiber.Ctx, limit, remaining int, resetMS int64) {
 	c.Set("X-RateLimit-Limit", strconv.Itoa(limit))
 	c.Set("X-RateLimit-Remaining", strconv.Itoa(remaining))
 	c.Set("X-RateLimit-Reset", strconv.FormatInt(resetAt, 10))
-}
-
-// clientIP is the connection's address. Trusted proxy handling belongs to
-// Flow 07; forwarding headers are never trusted here.
-func clientIP(c fiber.Ctx) string {
-	if addr, err := netip.ParseAddr(c.IP()); err == nil {
-		return addr.Unmap().String()
-	}
-	return c.IP()
 }
 
 func (s *signIn) phoneDigest(phone string) string {

@@ -111,6 +111,7 @@ type signIn struct {
 	signer          *auth.Signer
 	revocations     *revocationStore
 	requireCustomer fiber.Handler
+	proxies         trustedProxies
 }
 
 func (s *signIn) register(app *fiber.App) {

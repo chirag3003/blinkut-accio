@@ -31,6 +31,11 @@ func registerRoutes(app *fiber.App, r *service.Resources) error {
 	if err != nil {
 		return err
 	}
+	rateLimitCfg, err := loadRateLimitConfig()
+	if err != nil {
+		return err
+	}
+	limits := newRateLimiter(rateLimitCfg, r.Redis)
 	internalClient := &http.Client{Timeout: r.Config.ProxyTimeout}
 	revocations := newRevocationStore(
 		r.Redis, r.Pools["auth"], signInCfg.StoreTimeout,
@@ -51,18 +56,30 @@ func registerRoutes(app *fiber.App, r *service.Resources) error {
 		return nil
 	})
 
+	cartCheckoutLimit := limits.middleware("cart_checkout")
+	ordersLimit := limits.middleware("orders")
+	catalogLimit := limits.middleware("catalog")
+
 	app.Get("/healthz/catalog", catalog.forward("/healthz"))
-	app.Get("/api/stores/:storeId/products", func(c fiber.Ctx) error {
+	app.Get("/api/stores/:storeId/products", catalogLimit, func(c fiber.Ctx) error {
 		return catalog.do(c, "/api/stores/"+c.Params("storeId")+"/products")
 	})
 	app.Get("/.well-known/jwks.json", jwksHandler(signer))
-	(&signIn{cfg: signInCfg, redis: r.Redis, pool: r.Pools["auth"], signer: signer, revocations: revocations, requireCustomer: requireCustomer}).register(app)
-	app.Post("/api/cart/reserve", requireCustomer, inventory.forward("/api/cart/reserve"))
-	app.Get("/api/cart", requireCustomer, inventory.forward("/api/cart"))
-	app.Patch("/api/cart/reservations/:id", requireCustomer, inventory.forwardParam("/api/cart/reservations/", "id"))
-	app.Delete("/api/cart/reservations/:id", requireCustomer, inventory.forwardParam("/api/cart/reservations/", "id"))
-	app.Post("/api/checkout", requireCustomer, checkout.forward("/api/checkout"))
-	app.Get("/api/orders/:id", requireCustomer, checkout.forwardParam("/api/orders/", "id"))
+	(&signIn{
+		cfg:             signInCfg,
+		redis:           r.Redis,
+		pool:            r.Pools["auth"],
+		signer:          signer,
+		revocations:     revocations,
+		requireCustomer: requireCustomer,
+		proxies:         rateLimitCfg.TrustedProxies,
+	}).register(app)
+	app.Post("/api/cart/reserve", requireCustomer, cartCheckoutLimit, inventory.forward("/api/cart/reserve"))
+	app.Get("/api/cart", requireCustomer, cartCheckoutLimit, inventory.forward("/api/cart"))
+	app.Patch("/api/cart/reservations/:id", requireCustomer, cartCheckoutLimit, inventory.forwardParam("/api/cart/reservations/", "id"))
+	app.Delete("/api/cart/reservations/:id", requireCustomer, cartCheckoutLimit, inventory.forwardParam("/api/cart/reservations/", "id"))
+	app.Post("/api/checkout", requireCustomer, cartCheckoutLimit, checkout.forward("/api/checkout"))
+	app.Get("/api/orders/:id", requireCustomer, ordersLimit, checkout.forwardParam("/api/orders/", "id"))
 
 	if r.Config.EvalEnabled {
 		eval := &evalHandler{
