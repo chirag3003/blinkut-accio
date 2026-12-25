@@ -13,7 +13,7 @@ when inventory slows down.
 `GET /healthz`. The notification worker logs and exits. The sale APIs and
 event consumers are still planned.
 
-[Feature flows](docs/flows/README.md) · [OpenAPI](docs/openapi.yaml) · [Event contracts](docs/events.md)
+[Evaluation brief](docs/brief.md) · [Feature flows](docs/flows/README.md) · [OpenAPI](docs/openapi.yaml) · [Event contracts](docs/events.md)
 
 ## Quick start
 
@@ -35,8 +35,8 @@ Override the bind address with `HTTP_ADDR`, e.g. `HTTP_ADDR=:9000 make run SERVI
 
 | Service | Port | Planned responsibility |
 | --- | ---: | --- |
-| `gateway` | 8080 | Routing, JWT/JWKS, rate limits and flash sale waiting room |
-| `inventory` | 8081 | Authoritative stock per store and product, reservations, expiry, confirmation and release |
+| `gateway` | 8080 | Routing, JWT/JWKS and rate limits |
+| `inventory` | 8081 | Authoritative stock per store and product, flash sale waiting room, reservations, expiry, confirmation and release |
 | `checkout` | 8082 | Idempotent orders, mock payments, signed webhooks and compensation |
 | `catalog` | 8083 | Product listings and a cached inventory read model |
 | `notification` | — | Persist notification jobs, suppress obsolete messages and deliver through a mock provider |
@@ -50,7 +50,8 @@ flowchart LR
     Gateway --> Inventory
     Gateway --> Checkout
     Checkout -->|HTTP| Inventory
-    Gateway -->|Admission| Redis
+    Gateway -->|Sessions and rate limits| Redis
+    Inventory -->|Discovery and waiting room| Redis
     Catalog -->|Cache| Redis
     Inventory -->|Transactional outbox| RabbitMQ
     Catalog -->|Transactional outbox| RabbitMQ

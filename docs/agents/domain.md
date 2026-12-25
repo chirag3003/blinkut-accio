@@ -4,6 +4,7 @@ How the engineering skills should consume this repo's domain documentation when 
 
 ## Before exploring, read these
 
+- **`docs/brief.md`**: the evaluation brief. It wins over every other document.
 - **`GLOSSARY.md`** at the repo root.
 - **`docs/adr/`**: read ADRs that touch the area you're about to work in.
 - **`docs/flows/`**: read the flow for the area you're about to work in; `docs/flows/README.md` is the index.
