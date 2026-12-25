@@ -48,3 +48,22 @@ SET available = available - @qty,
 WHERE store_id = @store_id AND product_id = @product_id
   AND @qty > 0 AND available >= @qty
 RETURNING available, version;
+
+-- name: Restock :one
+-- Adds units to an existing stock row. The restock command is the only
+-- additive path besides seeding.
+UPDATE inventory.stocks
+SET total_stocked = total_stocked + @qty,
+    available = available + @qty,
+    version = version + 1,
+    updated_at = clock_timestamp()
+WHERE store_id = @store_id AND product_id = @product_id AND @qty > 0
+RETURNING available, version;
+
+-- name: ExistingStocks :many
+SELECT store_id, product_id FROM inventory.stocks
+WHERE store_id = ANY(@store_ids::text[]);
+
+-- name: InsertSeedStocks :copyfrom
+INSERT INTO inventory.stocks (store_id, product_id, total_stocked, available, reserved, sold, version)
+VALUES ($1, $2, $3, $4, $5, $6, $7);

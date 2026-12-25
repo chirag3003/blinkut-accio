@@ -1,5 +1,5 @@
 SERVICE ?= gateway
-.PHONY: build run test e2e migrate generate up down
+.PHONY: build run test e2e migrate generate seed restock update-product up down
 
 build:
 	go build -o bin/ ./services/...
@@ -18,6 +18,15 @@ migrate:
 
 generate:
 	go tool sqlc generate
+
+seed:
+	go run ./cmd/seed $(ARGS)
+
+restock:
+	go run ./cmd/restock $(ARGS)
+
+update-product:
+	go run ./cmd/update-product $(ARGS)
 
 up:
 	docker compose up -d --wait

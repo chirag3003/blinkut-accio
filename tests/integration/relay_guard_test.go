@@ -368,7 +368,7 @@ func endRelaySession(t *testing.T, pool *pgxpool.Pool) {
 	t.Helper()
 	if _, err := pool.Exec(t.Context(), `SELECT pg_terminate_backend(l.pid) FROM pg_locks l
 		JOIN pg_stat_activity a USING (pid)
-		WHERE l.locktype = 'advisory' AND l.granted AND a.application_name = 'outbox-relay'`); err != nil {
+		WHERE l.locktype = 'advisory' AND l.granted AND a.application_name LIKE 'outbox-relay%'`); err != nil {
 		t.Fatal(err)
 	}
 }

@@ -41,3 +41,13 @@ func (q *Queries) InsertOutboxEvent(ctx context.Context, arg InsertOutboxEventPa
 	)
 	return err
 }
+
+type InsertOutboxEventsParams struct {
+	EventID          pgtype.UUID
+	AggregateType    string
+	AggregateID      []byte
+	AggregateVersion int64
+	EventType        string
+	RoutingKey       string
+	Payload          []byte
+}

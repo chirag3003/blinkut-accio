@@ -46,7 +46,7 @@ func ensureBinaries(t *testing.T) string {
 			binBuildErr = fmt.Errorf("create binary dir: %w", err)
 			return
 		}
-		build := exec.Command("go", "build", "-p", "2", "-o", dir+"/", "./services/...", "./cmd/migrate")
+		build := exec.Command("go", "build", "-p", "2", "-o", dir+"/", "./services/...", "./cmd/...")
 		build.Env = append(os.Environ(), "GOMAXPROCS=2")
 		build.Dir = "../.."
 		if out, err := build.CombinedOutput(); err != nil {

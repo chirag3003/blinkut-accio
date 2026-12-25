@@ -93,7 +93,9 @@ func TestRelay(t *testing.T) {
 	})
 
 	t.Run("a relay that loses its database session competes again", func(t *testing.T) {
-		tag, err := sale.Pool.Exec(t.Context(), `SELECT pg_terminate_backend(pid) FROM pg_stat_activity WHERE application_name = 'outbox-relay'`)
+		// One relay leads each outbox table; this kills the inventory one.
+		tag, err := sale.Pool.Exec(t.Context(), `SELECT pg_terminate_backend(pid) FROM pg_stat_activity
+			WHERE application_name = 'outbox-relay:inventory.outbox_events'`)
 		if err != nil || tag.RowsAffected() != 1 {
 			t.Fatalf("want one relay session, got %d %v", tag.RowsAffected(), err)
 		}

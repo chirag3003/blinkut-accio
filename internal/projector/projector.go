@@ -42,8 +42,8 @@ type Batch interface {
 // Settings are one consumer's batching and retry budgets. LoadSettings
 // reads them from the environment; the flows' values are the defaults.
 type Settings struct {
-	BatchSize                                                           int
-	Prefetch                                                            int
+	BatchSize                                                            int
+	Prefetch                                                             int
 	FlushAfter, LeaderRetry, DBTimeout, PingInterval, RetryMin, RetryMax time.Duration
 }
 
@@ -129,7 +129,7 @@ func New(o Options) (*Runner, error) {
 		name: o.Name, label: o.Label, stream: o.Stream, consumerName: o.ConsumerName,
 		checkpoints: pgx.Identifier(strings.Split(o.Checkpoints, ".")).Sanitize(),
 		deadLetters: pgx.Identifier(strings.Split(o.DeadLetters, ".")).Sanitize(),
-		newBatch: o.NewBatch, broker: o.Broker, leader: o.Leader, settings: o.Settings,
+		newBatch:    o.NewBatch, broker: o.Broker, leader: o.Leader, settings: o.Settings,
 		batchSizes: batchSizes, dbRetries: dbRetries, quarantined: quarantined, activeProjectors: active,
 	}, nil
 }

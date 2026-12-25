@@ -8,6 +8,28 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type InventoryConsumerCheckpoint struct {
+	ConsumerName        string
+	StreamName          string
+	LastProcessedOffset int64
+	UpdatedAt           pgtype.Timestamptz
+}
+
+type InventoryDeadLetterEvent struct {
+	ID           pgtype.UUID
+	ConsumerName string
+	StreamName   string
+	StreamOffset int64
+	EventID      pgtype.UUID
+	EventType    pgtype.Text
+	RawPayload   []byte
+	ErrorReason  string
+	RetryCount   int32
+	Status       string
+	CreatedAt    pgtype.Timestamptz
+	ReplayedAt   pgtype.Timestamptz
+}
+
 type InventoryIdempotencyKey struct {
 	UserID      pgtype.UUID
 	Operation   string

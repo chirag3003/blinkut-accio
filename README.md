@@ -159,6 +159,35 @@ Defaults per replica: Gateway auth 10; Inventory customer/critical/background
 connections. Compose defaults to `PG_MAX_CONNECTIONS=300`, leaving room for
 six dedicated relay connections and 44 operational connections.
 
+## Operator commands
+
+Seeding, restocking and product updates are commands, not public endpoints.
+Each runs from the repository root with `DATABASE_URL` exported, writes
+through the owning service's own data access and outbox records in the same
+transaction, and leaves publishing and projection to the running services.
+
+```sh
+make seed                    # the whole sale: 500 stores, 10 localities, 5 categories,
+                             # 20 products (10 flash) and 50,000 units, in batches
+make restock ARGS='-store store-001 -product product-01 -qty 50'
+make update-product ARGS='-product product-01 -price 2800'
+```
+
+- `seed` creates the stores, localities, categories, products and opening
+  stock of the flash sale, with their `ProductUpdated` and `StockInitialized`
+  records. Re-running it creates only what is missing: it adds no stock and
+  moves no version backwards. `-stores`, `-products`, `-units` and `-radius`
+  change the scale from the brief's, and every store radius must fit the
+  maximum supported delivery radius of 10 km. `SEED_BATCH_SIZE` sets the
+  stock batch size (default 500).
+- `restock` adds units to one existing stock row, raising its total stock and
+  publishing `StockReplenished` at the row's next version.
+- `update-product` changes only the fields given (`-name`, `-brand`, `-image`,
+  `-description`, `-pack-size`, `-unit`, `-price`, `-mrp`, `-flash`,
+  `-active`) and commits the new revision and its `ProductUpdated` record
+  together. The revision increases only when a replicated field changes.
+  Invalid prices and pack sizes are rejected and change nothing.
+
 ## Build and test
 
 ```sh

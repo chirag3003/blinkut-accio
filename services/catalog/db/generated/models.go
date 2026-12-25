@@ -47,6 +47,16 @@ type CatalogInventoryProjection struct {
 	UpdatedAt    pgtype.Timestamptz
 }
 
+type CatalogLocality struct {
+	ID        string
+	Name      string
+	City      string
+	Latitude  float64
+	Longitude float64
+	CreatedAt pgtype.Timestamptz
+	UpdatedAt pgtype.Timestamptz
+}
+
 type CatalogOutboxEvent struct {
 	EventID          pgtype.UUID
 	AggregateType    string

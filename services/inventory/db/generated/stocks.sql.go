@@ -9,6 +9,36 @@ import (
 	"context"
 )
 
+const existingStocks = `-- name: ExistingStocks :many
+SELECT store_id, product_id FROM inventory.stocks
+WHERE store_id = ANY($1::text[])
+`
+
+type ExistingStocksRow struct {
+	StoreID   string
+	ProductID string
+}
+
+func (q *Queries) ExistingStocks(ctx context.Context, storeIds []string) ([]ExistingStocksRow, error) {
+	rows, err := q.db.Query(ctx, existingStocks, storeIds)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ExistingStocksRow
+	for rows.Next() {
+		var i ExistingStocksRow
+		if err := rows.Scan(&i.StoreID, &i.ProductID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const getStockForUpdate = `-- name: GetStockForUpdate :one
 SELECT store_id, product_id, total_stocked, available, reserved, sold, version
 FROM inventory.stocks
@@ -86,6 +116,16 @@ func (q *Queries) InsertInitialStock(ctx context.Context, arg InsertInitialStock
 	return i, err
 }
 
+type InsertSeedStocksParams struct {
+	StoreID      string
+	ProductID    string
+	TotalStocked int64
+	Available    int64
+	Reserved     int64
+	Sold         int64
+	Version      int64
+}
+
 const reserveStock = `-- name: ReserveStock :one
 UPDATE inventory.stocks
 SET available = available - $1,
@@ -112,6 +152,36 @@ type ReserveStockRow struct {
 func (q *Queries) ReserveStock(ctx context.Context, arg ReserveStockParams) (ReserveStockRow, error) {
 	row := q.db.QueryRow(ctx, reserveStock, arg.Qty, arg.StoreID, arg.ProductID)
 	var i ReserveStockRow
+	err := row.Scan(&i.Available, &i.Version)
+	return i, err
+}
+
+const restock = `-- name: Restock :one
+UPDATE inventory.stocks
+SET total_stocked = total_stocked + $1,
+    available = available + $1,
+    version = version + 1,
+    updated_at = clock_timestamp()
+WHERE store_id = $2 AND product_id = $3 AND $1 > 0
+RETURNING available, version
+`
+
+type RestockParams struct {
+	Qty       int64
+	StoreID   string
+	ProductID string
+}
+
+type RestockRow struct {
+	Available int64
+	Version   int64
+}
+
+// Adds units to an existing stock row. The restock command is the only
+// additive path besides seeding.
+func (q *Queries) Restock(ctx context.Context, arg RestockParams) (RestockRow, error) {
+	row := q.db.QueryRow(ctx, restock, arg.Qty, arg.StoreID, arg.ProductID)
+	var i RestockRow
 	err := row.Scan(&i.Available, &i.Version)
 	return i, err
 }

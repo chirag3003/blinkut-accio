@@ -11,6 +11,7 @@ const (
 	SchemaVersion = 1
 
 	RoutingStockInitialized   = "stock.initialized"
+	RoutingStockReplenished   = "stock.replenished"
 	RoutingStockReserved      = "stock.reserved"
 	RoutingStockConfirmed     = "stock.confirmed"
 	RoutingReservationExpired = "reservation.expired"
@@ -89,6 +90,10 @@ type OrderEventData struct {
 
 func NewStockInitialized(storeID, productID string, version, availableQty int64, correlationID string, occurredAt time.Time) (Envelope, error) {
 	return newStockEvent("StockInitialized", storeID, productID, version, correlationID, occurredAt, StockInitializedData{AvailableQty: availableQty})
+}
+
+func NewStockReplenished(storeID, productID string, version, availableQty int64, correlationID string, occurredAt time.Time) (Envelope, error) {
+	return newStockEvent("StockReplenished", storeID, productID, version, correlationID, occurredAt, StockInitializedData{AvailableQty: availableQty})
 }
 
 func NewStockReserved(storeID, productID string, version int64, reservationID uuid.UUID, qty, availableQty int64, correlationID string, occurredAt time.Time) (Envelope, error) {

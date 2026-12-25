@@ -92,6 +92,27 @@ func StockVersion(storeID, productID string, version int64) func(events.Envelope
 	}
 }
 
+// ProductVersion matches one revision of one product, for ReadStream.
+func ProductVersion(productID string, version int64) func(events.Envelope) bool {
+	return func(env events.Envelope) bool {
+		var id string
+		return env.AggregateVersion == version && env.AggregateType == "product" &&
+			json.Unmarshal(env.AggregateID, &id) == nil && id == productID
+	}
+}
+
+// OfProduct keeps the events of one product.
+func OfProduct(all []events.Envelope, productID string) []events.Envelope {
+	var out []events.Envelope
+	for _, env := range all {
+		var id string
+		if env.AggregateType == "product" && json.Unmarshal(env.AggregateID, &id) == nil && id == productID {
+			out = append(out, env)
+		}
+	}
+	return out
+}
+
 // OfStock keeps the events of one stock row.
 func OfStock(all []events.Envelope, storeID, productID string) []events.Envelope {
 	var out []events.Envelope

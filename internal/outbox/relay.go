@@ -36,7 +36,9 @@ func New(databaseURL string, broker *rabbitmq.Client, table, exchange string) (*
 	if err != nil {
 		return nil, err
 	}
-	leader, err := postgres.NewLeader(databaseURL, "outbox-relay", "outbox-relay:"+table, cfg.lease, cfg.leaderRetry)
+	// Every relay names its own session and lock key after its table, so
+	// operators and tests can tell one table's relay from another's.
+	leader, err := postgres.NewLeader(databaseURL, "outbox-relay:"+table, "outbox-relay:"+table, cfg.lease, cfg.leaderRetry)
 	if err != nil {
 		return nil, err
 	}
