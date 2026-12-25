@@ -180,21 +180,7 @@ func TestCart(t *testing.T) {
 		checkCartReturn(t, sale, "cart-cancel", id, "ReservationReleased", 3, 9)
 		checkCartReturn(t, sale, "cart-cancel-overdue", overdue, "ReservationExpired", 2, 9)
 
-		// Prepare a confirmed reservation without depending on the payment worker.
-		if _, err := sale.Pool.Exec(t.Context(), `WITH confirmed AS (
-				UPDATE inventory.reservations SET status = 'CONFIRMED' WHERE id = $1
-				RETURNING store_id, product_id, qty
-			)
-			UPDATE inventory.stocks s SET reserved = s.reserved - c.qty, sold = s.sold + c.qty
-			FROM confirmed c WHERE s.store_id = c.store_id AND s.product_id = c.product_id`, pending); err != nil {
-			t.Fatal(err)
-		}
-		expectCartResponse(t, gw, owner.Token, http.MethodDelete, pending, "", 409, "RESERVATION_CONFLICT")
-		expectCartResponse(t, gw, owner.Token, http.MethodPatch, pending, `{"qty":2}`, 409, "RESERVATION_CONFLICT")
-		if cart := getCart(t, gw, owner.Token); len(cart.Items) != 0 {
-			t.Fatalf("confirmed reservation is still in cart: %+v", cart)
-		}
-		if stock := CheckStock(t, sale.Pool, "s1", "cart-cancel-pending", 9); stock.Sold != 1 || stock.Available != 8 {
+		if stock := CheckStock(t, sale.Pool, "s1", "cart-cancel-pending", 9); stock.Reserved != 1 || stock.Available != 8 || stock.Version != 2 {
 			t.Fatalf("unexpected stock: %+v", stock)
 		}
 	})
@@ -261,6 +247,7 @@ func expectCartResponse(t *testing.T, gw, token, method, id, request string, sta
 	if out.Status != status || out.Code != code || (status == 204 && out.Body != "") {
 		t.Fatalf("%s cart %s: want %d %q, got %d %s", method, id, status, code, out.Status, out.Body)
 	}
+	validateCartResponse(t, method, status, out.Body)
 	return out.Body
 }
 

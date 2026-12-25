@@ -353,6 +353,120 @@ paths:
           description: Evaluation mode is disabled.
         "503":
           description: Downstream seeding or authentication persistence failed.
+  /api/cart:
+    get:
+      tags: [Inventory]
+      operationId: getCart
+      summary: Read the customer's live reservations
+      description: |
+        Reads never create or extend reservations. Overdue and terminal reservations are omitted.
+        Use server_time with expires_at for ACTIVE lines. PAYMENT_PENDING lines are read-only;
+        use payment_deadline rather than expires_at for their countdown.
+      security:
+        - CustomerBearer: []
+      responses:
+        "200":
+          description: Live cart with locked prices in INR minor units.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [items, total_items, total_quantity, total_amount, currency, server_time]
+                properties:
+                  items:
+                    type: array
+                    items:
+                      type: object
+                      additionalProperties: false
+                      required: [reservation_id, product_id, store_id, name, qty, unit_price, subtotal, status, expires_at]
+                      properties:
+                        reservation_id: {type: string, format: uuid}
+                        product_id: {type: string}
+                        store_id: {type: string}
+                        name: {type: string}
+                        image_url: {type: string}
+                        qty: {type: integer, format: int64, minimum: 1}
+                        unit_price: {type: integer, format: int64, minimum: 0}
+                        subtotal: {type: integer, minimum: 0}
+                        status: {type: string, enum: [ACTIVE, PAYMENT_PENDING]}
+                        expires_at: {type: string, format: date-time, description: Original reservation deadline.}
+                        payment_deadline: {type: string, format: date-time, description: Present only for PAYMENT_PENDING.}
+                  total_items: {type: integer, minimum: 0}
+                  total_quantity: {type: integer, minimum: 0}
+                  total_amount: {type: integer, minimum: 0}
+                  currency: {type: string, enum: [INR]}
+                  server_time: {type: string, format: date-time}
+        "401":
+          description: Missing or invalid customer credentials.
+        "503":
+          description: Required dependency unavailable.
+  /api/cart/reservations/{id}:
+    parameters:
+      - in: path
+        name: id
+        required: true
+        schema: {type: string, format: uuid}
+    patch:
+      tags: [Inventory]
+      operationId: changeReservationQuantity
+      summary: Set the absolute quantity of an active reservation
+      description: The locked unit price and original deadline stay unchanged.
+      security:
+        - CustomerBearer: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [qty]
+              properties:
+                qty: {type: integer, format: int64, minimum: 1}
+      responses:
+        "200":
+          description: Updated reservation, or the current reservation when the quantity was already set.
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [reservation_id, qty, unit_price, expires_at]
+                properties:
+                  reservation_id: {type: string, format: uuid}
+                  qty: {type: integer, format: int64, minimum: 1}
+                  unit_price: {type: integer, format: int64, minimum: 0}
+                  expires_at: {type: string, format: date-time}
+        "400":
+          description: Invalid reservation ID, quantity or body. Use DELETE to cancel.
+        "401":
+          description: Missing or invalid customer credentials.
+        "404":
+          description: No reservation with this ID belongs to the customer.
+        "409":
+          description: Insufficient stock or the reservation is no longer editable.
+        "503":
+          description: Required dependency unavailable.
+    delete:
+      tags: [Inventory]
+      operationId: cancelReservation
+      summary: Cancel an active reservation
+      security:
+        - CustomerBearer: []
+      responses:
+        "204":
+          description: Reservation released or expired, including repeat cancellation.
+        "400":
+          description: Invalid reservation ID.
+        "401":
+          description: Missing or invalid customer credentials.
+        "404":
+          description: No reservation with this ID belongs to the customer.
+        "409":
+          description: Payment-pending and confirmed reservations cannot be cancelled.
+        "503":
+          description: Required dependency unavailable.
   /api/cart/reserve:
     post:
       tags: [Inventory]

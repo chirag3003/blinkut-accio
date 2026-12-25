@@ -21,7 +21,7 @@ type cartItem struct {
 	ProductID       string     `json:"product_id"`
 	StoreID         string     `json:"store_id"`
 	Name            string     `json:"name"`
-	ImageURL        *string    `json:"image_url"`
+	ImageURL        *string    `json:"image_url,omitempty"`
 	Qty             int64      `json:"qty"`
 	UnitPrice       int64      `json:"unit_price"`
 	Subtotal        *big.Int   `json:"subtotal"`
@@ -61,6 +61,7 @@ func (h *cartHandler) read(c fiber.Ctx) error {
 		ServerTime:    time.Now().UTC(),
 	}
 	for _, row := range rows {
+		// Per-line prices and quantities are int64; products and sums need not be.
 		qty := big.NewInt(row.Qty)
 		item := cartItem{
 			ReservationID: row.ID.Bytes,
