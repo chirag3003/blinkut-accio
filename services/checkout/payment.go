@@ -37,6 +37,7 @@ type initiatePaymentRequest struct {
 	PaymentAttemptID uuid.UUID
 	Amount           int64
 	Currency         string
+	Deadline         time.Time
 }
 
 // mockProvider is the embedded mock payment provider backed by Checkout's
@@ -46,6 +47,7 @@ type mockProvider struct {
 	profile            string
 	minDelay, maxDelay time.Duration
 	failureRate        float64
+	refundFailures     int32
 }
 
 func loadMockProfile() (string, error) {
@@ -74,6 +76,9 @@ func newMockProvider(pool *pgxpool.Pool) (*mockProvider, error) {
 	if p.maxDelay < p.minDelay {
 		return nil, errors.New("MOCK_PAYMENT_MAX_DELAY must be at least MOCK_PAYMENT_MIN_DELAY")
 	}
+	if p.refundFailures, err = loadRefundFailures(); err != nil {
+		return nil, err
+	}
 	if rate := os.Getenv("MOCK_PAYMENT_FAILURE_RATE"); rate != "" {
 		p.failureRate, err = strconv.ParseFloat(rate, 64)
 		if err != nil || !(p.failureRate >= 0 && p.failureRate <= 1) {
@@ -81,6 +86,10 @@ func newMockProvider(pool *pgxpool.Pool) (*mockProvider, error) {
 		}
 	}
 	return p, nil
+}
+
+func (p *mockProvider) delay() time.Duration {
+	return p.minDelay + time.Duration(rand.Int64N(int64(p.maxDelay-p.minDelay)+1))
 }
 
 // initiatePayment creates one durable payment per payment_attempt_id and
@@ -102,8 +111,9 @@ func (p *mockProvider) initiatePayment(ctx context.Context, req initiatePaymentR
 	}
 	switch arg.Scenario {
 	case "success", "failure", "duplicate", "missing":
-		delay := p.minDelay + time.Duration(rand.Int64N(int64(p.maxDelay-p.minDelay)+1))
-		arg.ResolvesAt = pgTimestamptz(time.Now().Add(delay))
+		arg.ResolvesAt = pgTimestamptz(time.Now().Add(p.delay()))
+	case "late_success":
+		arg.ResolvesAt = pgTimestamptz(req.Deadline.Add(p.delay()))
 	}
 	var payment checkoutdb.CheckoutMockPayment
 	err := withTx(ctx, p.pool, func(q *checkoutdb.Queries) error {

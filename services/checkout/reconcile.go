@@ -12,14 +12,7 @@ import (
 // reconcilePayment asks the provider for an outcome that no callback has
 // brought, and applies it exactly as a callback would be.
 func (w *recoveryWorker) reconcilePayment(ctx context.Context, s checkoutdb.ClaimDueSagasRow) error {
-	outcome, settled, err := w.svc.provider.paymentOutcome(ctx, s.PaymentAttemptID.Bytes)
-	if err == nil && settled {
-		// The outcome is a fact, not this worker's progress, so it needs no
-		// lease: applyOutcome is guarded by the attempt's own status.
-		err = withTx(ctx, w.svc.pool, func(q *checkoutdb.Queries) error {
-			return applyOutcome(ctx, q, outcome)
-		})
-	}
+	err := w.applyProviderOutcome(ctx, s.PaymentAttemptID.Bytes)
 	next := checkoutdb.ScheduleNextQueryParams{
 		ID: s.ID, Owner: s.LeaseOwner, Every: w.reconcileEvery.Seconds(), Failed: err != nil,
 	}
@@ -28,6 +21,19 @@ func (w *recoveryWorker) reconcilePayment(ctx context.Context, s checkoutdb.Clai
 	}
 	_, saveErr := checkoutdb.New(w.svc.pool).ScheduleNextQuery(ctx, next)
 	return errors.Join(err, saveErr)
+}
+
+// applyProviderOutcome changes nothing while the payment is unresolved.
+func (w *recoveryWorker) applyProviderOutcome(ctx context.Context, attemptID uuid.UUID) error {
+	outcome, settled, err := w.svc.provider.paymentOutcome(ctx, attemptID)
+	if err != nil || !settled {
+		return err
+	}
+	// The outcome is a fact, not this worker's progress, so it needs no
+	// lease: applyOutcome is guarded by the attempt's own status.
+	return withTx(ctx, w.svc.pool, func(q *checkoutdb.Queries) error {
+		return applyOutcome(ctx, q, outcome, retryPolicy{w.svc.saga.retryBase, w.svc.saga.retryCap})
+	})
 }
 
 // paymentOutcome is the provider's status query. settled is false while the

@@ -13,9 +13,9 @@ import (
 )
 
 var (
-	errMismatch           = errors.New("payment does not match attempt")
-	errUnassociated       = errors.New("provider association pending")
-	errUnsupportedOutcome = errors.New("outcome requires separate processing")
+	errMismatch         = errors.New("payment does not match attempt")
+	errUnassociated     = errors.New("provider association pending")
+	errFailureUnsettled = errors.New("earlier failure is not settled")
 )
 
 func (w *outcomeWorker) processReceipt(ctx context.Context, r checkoutdb.CheckoutWebhookInbox) {
@@ -23,7 +23,7 @@ func (w *outcomeWorker) processReceipt(ctx context.Context, r checkoutdb.Checkou
 	err := json.Unmarshal(r.Payload, &event)
 	if err == nil {
 		err = withTx(ctx, w.pool, func(q *checkoutdb.Queries) error {
-			if err := applyOutcome(ctx, q, event); err != nil {
+			if err := applyOutcome(ctx, q, event, w.retryPolicy()); err != nil {
 				return err
 			}
 			return requireOne(q.MarkReceiptProcessed(ctx, checkoutdb.MarkReceiptProcessedParams{
@@ -36,11 +36,11 @@ func (w *outcomeWorker) processReceipt(ctx context.Context, r checkoutdb.Checkou
 	}
 	status, reason, count := "RECEIVED", "processing failed", r.AttemptCount+1
 	switch {
-	case errors.Is(err, errUnassociated):
-		// Initiation can be recovering after a crash. Waiting for the
-		// association must not exhaust the receipt's processing budget.
+	case errors.Is(err, errUnassociated), errors.Is(err, errFailureUnsettled):
+		// Initiation, a refund request or a failure command can be recovering
+		// after a crash. Waiting must not exhaust the receipt's budget.
 		count, reason = r.AttemptCount, err.Error()
-	case errors.Is(err, errMismatch), errors.Is(err, errUnsupportedOutcome):
+	case errors.Is(err, errMismatch):
 		status, reason = "DEAD_LETTER", err.Error()
 	case count >= w.attempts:
 		status = "DEAD_LETTER"
@@ -58,7 +58,7 @@ func (w *outcomeWorker) processReceipt(ctx context.Context, r checkoutdb.Checkou
 
 // applyOutcome is also the entry point for provider status queries. The caller
 // owns the transaction, including the source-specific acknowledgement.
-func applyOutcome(ctx context.Context, q *checkoutdb.Queries, e paymentEvent) error {
+func applyOutcome(ctx context.Context, q *checkoutdb.Queries, e paymentEvent, retry retryPolicy) error {
 	orderID, err := uuid.Parse(e.OrderID)
 	if err != nil {
 		return errMismatch
@@ -96,6 +96,9 @@ func applyOutcome(ctx context.Context, q *checkoutdb.Queries, e paymentEvent) er
 		if a.PaymentStatus == paymentStatusSucceeded {
 			return nil
 		}
+		if a.PaymentStatus == paymentStatusFailed || a.PaymentStatus == paymentStatusTimedOut {
+			return applyLateCapture(ctx, q, a)
+		}
 		if o.CurrentAttemptID != a.ID || o.Status != orderStatusPending || a.PaymentStatus != paymentStatusPending {
 			return errMismatch
 		}
@@ -107,8 +110,10 @@ func applyOutcome(ctx context.Context, q *checkoutdb.Queries, e paymentEvent) er
 		}))
 	case "payment.failed":
 		return applyPaymentFailed(ctx, q, o, a)
+	case "refund.succeeded", "refund.failed":
+		return applyRefund(ctx, q, a, e, retry)
 	}
-	return errUnsupportedOutcome
+	return errMismatch
 }
 
 func requireOne(n int64, err error) error {

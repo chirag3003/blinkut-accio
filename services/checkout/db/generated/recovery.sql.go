@@ -114,7 +114,7 @@ func (q *Queries) CountDeadLetters(ctx context.Context) (CountDeadLettersRow, er
 }
 
 const getInitiation = `-- name: GetInitiation :one
-SELECT o.user_id, o.reservation_id, o.event_version, a.amount, a.currency, k.idempotency_key
+SELECT o.user_id, o.reservation_id, o.event_version, a.amount, a.currency, a.payment_deadline, k.idempotency_key
 FROM checkout.payment_attempts a
 JOIN checkout.orders o ON o.id = a.order_id
 JOIN checkout.idempotency_keys k ON k.payment_attempt_id = a.id AND k.status = 'PROCESSING'
@@ -123,12 +123,13 @@ LIMIT 1
 `
 
 type GetInitiationRow struct {
-	UserID         pgtype.UUID
-	ReservationID  pgtype.UUID
-	EventVersion   int64
-	Amount         pgtype.Int8
-	Currency       string
-	IdempotencyKey string
+	UserID          pgtype.UUID
+	ReservationID   pgtype.UUID
+	EventVersion    int64
+	Amount          pgtype.Int8
+	Currency        string
+	PaymentDeadline pgtype.Timestamptz
+	IdempotencyKey  string
 }
 
 // What an interrupted request knew: its caller, reservation, key and snapshot.
@@ -141,6 +142,7 @@ func (q *Queries) GetInitiation(ctx context.Context, id pgtype.UUID) (GetInitiat
 		&i.EventVersion,
 		&i.Amount,
 		&i.Currency,
+		&i.PaymentDeadline,
 		&i.IdempotencyKey,
 	)
 	return i, err
@@ -150,8 +152,9 @@ const listStuckSagas = `-- name: ListStuckSagas :many
 SELECT order_id, payment_attempt_id, current_step, retry_count, last_error, correlation_id,
        count(*) OVER () AS total
 FROM checkout.sagas
-WHERE status IN ('IN_PROGRESS', 'COMPENSATING')
-  AND (retry_count >= $1::integer OR next_retry_at <= now() - make_interval(secs => $2::float8))
+WHERE (status IN ('IN_PROGRESS', 'COMPENSATING')
+       AND (retry_count >= $1::integer OR next_retry_at <= now() - make_interval(secs => $2::float8)))
+   OR (status = 'FAILED' AND next_retry_at < 'infinity' AND retry_count >= $1::integer) -- Late captures.
 ORDER BY created_at, id
 LIMIT 20
 `

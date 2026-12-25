@@ -75,6 +75,7 @@ func (s *checkoutService) initiate(ctx context.Context, userID, resID uuid.UUID,
 		lease.Step = stepInventoryLocked
 		lease.Amount = snap.Amount
 		lease.Currency = snap.Currency
+		lease.Deadline = snap.PaymentDeadline
 	}
 
 	// Step 3: Initiate durable payment in the embedded mock provider.
@@ -84,6 +85,7 @@ func (s *checkoutService) initiate(ctx context.Context, userID, resID uuid.UUID,
 			PaymentAttemptID: lease.AttemptID,
 			Amount:           lease.Amount,
 			Currency:         lease.Currency,
+			Deadline:         lease.Deadline,
 		})
 		if err != nil {
 			s.saga.releaseLease(ctx, lease, err)

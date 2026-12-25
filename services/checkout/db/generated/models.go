@@ -32,6 +32,19 @@ type CheckoutMockPayment struct {
 	ResolvesAt       pgtype.Timestamptz
 }
 
+type CheckoutMockRefund struct {
+	RefundID      string
+	RefundKey     string
+	PaymentID     string
+	Amount        int64
+	Status        string
+	Tries         int32
+	ResolvesAt    pgtype.Timestamptz
+	CorrelationID string
+	CreatedAt     pgtype.Timestamptz
+	UpdatedAt     pgtype.Timestamptz
+}
+
 type CheckoutMockWebhookDelivery struct {
 	ID             pgtype.UUID
 	EventID        string

@@ -22,7 +22,7 @@ WHERE lease_owner = @owner AND status IN ('IN_PROGRESS', 'COMPENSATING');
 
 -- name: GetInitiation :one
 -- What an interrupted request knew: its caller, reservation, key and snapshot.
-SELECT o.user_id, o.reservation_id, o.event_version, a.amount, a.currency, k.idempotency_key
+SELECT o.user_id, o.reservation_id, o.event_version, a.amount, a.currency, a.payment_deadline, k.idempotency_key
 FROM checkout.payment_attempts a
 JOIN checkout.orders o ON o.id = a.order_id
 JOIN checkout.idempotency_keys k ON k.payment_attempt_id = a.id AND k.status = 'PROCESSING'
@@ -55,8 +55,9 @@ WHERE id = @id AND lease_owner = @owner AND current_step = 'PAYMENT_SUCCEEDED';
 SELECT order_id, payment_attempt_id, current_step, retry_count, last_error, correlation_id,
        count(*) OVER () AS total
 FROM checkout.sagas
-WHERE status IN ('IN_PROGRESS', 'COMPENSATING')
-  AND (retry_count >= @retries::integer OR next_retry_at <= now() - make_interval(secs => @overdue::float8))
+WHERE (status IN ('IN_PROGRESS', 'COMPENSATING')
+       AND (retry_count >= @retries::integer OR next_retry_at <= now() - make_interval(secs => @overdue::float8)))
+   OR (status = 'FAILED' AND next_retry_at < 'infinity' AND retry_count >= @retries::integer) -- Late captures.
 ORDER BY created_at, id
 LIMIT 20;
 

@@ -61,6 +61,10 @@ func registerRoutes(app *fiber.App, r *service.Resources) error {
 	if err != nil {
 		return err
 	}
+	refunds := &refundWorker{
+		outcomeWorker: worker, provider: provider,
+		reconcileAfter: reconcileAfter, reconcileEvery: recovery.reconcileEvery,
+	}
 	monitor, err := newMonitor(r.Pools["background"])
 	if err != nil {
 		return err
@@ -81,11 +85,14 @@ func registerRoutes(app *fiber.App, r *service.Resources) error {
 
 	var workers sync.WaitGroup
 	workers.Go(func() { scan(vCtx, recovery.interval, recovery.recoverSagas) })
+	workers.Go(func() { scan(vCtx, recovery.interval, recovery.findLateCaptures) })
 	workers.Go(func() { scan(vCtx, monitor.interval, monitor.check) })
 	workers.Go(func() { scan(vCtx, dispatcher.interval, dispatcher.dispatch) })
+	workers.Go(func() { scan(vCtx, dispatcher.interval, provider.settleRefunds) })
 	workers.Go(func() { scan(vCtx, worker.interval, worker.processReceipts) })
 	workers.Go(func() { scan(vCtx, worker.interval, worker.confirmPayments) })
 	workers.Go(func() { scan(vCtx, worker.interval, worker.compensateFailures) })
+	workers.Go(func() { scan(vCtx, worker.interval, refunds.refundPayments) })
 	workers.Go(func() { scan(vCtx, worker.interval, worker.expireTimedOutPayments) })
 	workers.Go(func() { relay.Run(vCtx) })
 

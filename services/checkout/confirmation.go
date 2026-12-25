@@ -49,7 +49,7 @@ func (w *outcomeWorker) confirmPayment(ctx context.Context, s checkoutdb.ClaimCo
 }
 
 // refuseConfirmation ends confirmation on Inventory's word that this attempt
-// can never be sold. The order stays PENDING until the refund (#10) starts.
+// can never be sold. The refund worker takes over from here.
 func (w *outcomeWorker) refuseConfirmation(ctx context.Context, s checkoutdb.ClaimConfirmationsRow, code string) {
 	n, err := checkoutdb.New(w.pool).BeginCompensation(ctx, checkoutdb.BeginCompensationParams{
 		ID: s.ID, Owner: s.LeaseOwner, Reason: pgText(code),

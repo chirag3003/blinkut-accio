@@ -40,6 +40,7 @@ type sagaLease struct {
 	IsFirstBind bool
 	Amount      int64
 	Currency    string
+	Deadline    time.Time
 	RetryCount  int32
 }
 
@@ -117,6 +118,7 @@ func (s *checkoutSaga) claimCheckout(ctx context.Context, userID, resID uuid.UUI
 				IsFirstBind: order.EventVersion == 0,
 				Amount:      attempt.Amount.Int64,
 				Currency:    attempt.Currency,
+				Deadline:    attempt.PaymentDeadline.Time,
 				RetryCount:  saga.RetryCount,
 			}
 			return nil
@@ -217,6 +219,9 @@ func (s *checkoutSaga) claimCheckout(ctx context.Context, userID, resID uuid.UUI
 			done = &checkoutResponse{ID: order.ID.Bytes, Status: order.Status}
 			return nil
 		case orderStatusPaymentFailed:
+			if err := checkRetryAllowed(ctx, q, order); err != nil {
+				return err
+			}
 			lease, err = claimRetryCheckout(ctx, q, order, userID, resID, key, reqHash, s.leaseTTL)
 			return err
 		case orderStatusExpired:

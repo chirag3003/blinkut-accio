@@ -139,6 +139,9 @@ func (w *outcomeWorker) compensateFailure(ctx context.Context, s checkoutdb.Clai
 			if err := insertPaymentFailedOutbox(ctx, q, order, attempt, false, order.EventVersion-1, expiresAt, now); err != nil {
 				return err
 			}
+			if err := q.ShowRefundOnClosedOrder(ctx, order.ID); err != nil {
+				return err
+			}
 			return insertOrderExpiredOutbox(ctx, q, order, order.EventVersion, now)
 		})
 	}
@@ -158,23 +161,10 @@ func (w *outcomeWorker) compensateFailure(ctx context.Context, s checkoutdb.Clai
 }
 
 func insertPaymentFailedOutbox(ctx context.Context, q *checkoutdb.Queries, o checkoutdb.CheckoutOrder, a checkoutdb.CheckoutPaymentAttempt, retryEligible bool, version int64, expiresAt, now time.Time) error {
-	attemptID := uuid.UUID(a.ID.Bytes)
 	exp := expiresAt.UTC().Format(time.RFC3339Nano)
-	env, err := events.NewPaymentFailed(version, events.OrderEventData{
-		OrderID:          o.ID.Bytes,
-		UserID:           o.UserID.Bytes,
-		ReservationID:    a.ReservationID.Bytes,
-		StoreID:          a.StoreID.String,
-		ProductID:        a.ProductID.String,
-		ProductName:      a.ProductName.String,
-		Qty:              a.Qty.Int64,
-		UnitPrice:        a.UnitPrice.Int64,
-		Amount:           a.Amount.Int64,
-		Currency:         a.Currency,
-		PaymentAttemptID: &attemptID,
-		RetryEligible:    &retryEligible,
-		ExpiresAt:        &exp,
-	}, telemetry.CorrelationID(ctx), now)
+	data := attemptEventData(o, a)
+	data.RetryEligible, data.ExpiresAt = &retryEligible, &exp
+	env, err := events.NewPaymentFailed(version, data, telemetry.CorrelationID(ctx), now)
 	if err != nil {
 		return err
 	}
@@ -310,6 +300,9 @@ func (s *checkoutSaga) abortRetryBind(ctx context.Context, userID, resID uuid.UU
 			if err != nil {
 				return err
 			}
+			if err := q.ShowRefundOnClosedOrder(ctx, updated.ID); err != nil {
+				return err
+			}
 			return insertOrderExpiredOutbox(ctx, q, updated, updated.EventVersion, now)
 		}
 		return requireOne(q.RestoreOrderAfterRetryAbort(ctx, checkoutdb.RestoreOrderAfterRetryAbortParams{
@@ -393,6 +386,9 @@ func (w *outcomeWorker) expireTimedOutPayment(ctx context.Context, s checkoutdb.
 			if err := requireOne(q.CompleteTimeoutSaga(ctx, checkoutdb.CompleteTimeoutSagaParams{
 				ID: s.ID, Owner: s.LeaseOwner,
 			})); err != nil {
+				return err
+			}
+			if err := q.ShowRefundOnClosedOrder(ctx, order.ID); err != nil {
 				return err
 			}
 			return insertOrderExpiredOutbox(ctx, q, order, order.EventVersion, now)

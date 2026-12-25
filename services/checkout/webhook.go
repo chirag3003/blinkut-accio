@@ -26,6 +26,7 @@ type paymentEvent struct {
 	Amount           int64     `json:"amount"`
 	Currency         string    `json:"currency"`
 	OccurredAt       time.Time `json:"occurred_at"`
+	RefundID         string    `json:"-"` // Only a provider query names it.
 }
 
 func (e paymentEvent) valid() bool {

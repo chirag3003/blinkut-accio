@@ -20,6 +20,7 @@ import (
 type recoveryWorker struct {
 	svc                       *checkoutService
 	interval, reconcileEvery  time.Duration
+	lateWindow                time.Duration
 	batchSize, maxConcurrency int
 }
 
@@ -30,6 +31,9 @@ func newRecoveryWorker(svc *checkoutService) (*recoveryWorker, error) {
 		return nil, err
 	}
 	if w.reconcileEvery, err = config.Duration("PAYMENT_RECONCILE_INTERVAL", 15*time.Second); err != nil {
+		return nil, err
+	}
+	if w.lateWindow, err = config.Duration("PAYMENT_LATE_CAPTURE_WINDOW", 24*time.Hour); err != nil {
 		return nil, err
 	}
 	if w.batchSize, err = config.PositiveInt("SAGA_SCAN_BATCH", 100); err != nil {
@@ -109,7 +113,7 @@ func (w *recoveryWorker) resumeInitiation(ctx context.Context, s checkoutdb.Clai
 	_, err = w.svc.initiate(ctx, in.UserID.Bytes, in.ReservationID.Bytes, in.IdempotencyKey, &sagaLease{
 		OrderID: s.OrderID.Bytes, AttemptID: s.PaymentAttemptID.Bytes, SagaID: s.ID.Bytes,
 		LeaseOwner: s.LeaseOwner.Bytes, Step: s.CurrentStep, IsFirstBind: in.EventVersion == 0,
-		Amount: in.Amount.Int64, Currency: in.Currency, RetryCount: s.RetryCount,
+		Amount: in.Amount.Int64, Currency: in.Currency, Deadline: in.PaymentDeadline.Time, RetryCount: s.RetryCount,
 	})
 	return err
 }

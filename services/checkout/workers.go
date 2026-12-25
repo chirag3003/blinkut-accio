@@ -45,6 +45,11 @@ func newOutcomeWorker(pool *pgxpool.Pool, inv *inventoryClient, lease time.Durat
 	return w, nil
 }
 
+// retryPolicy is the backoff for an outcome that must be tried again.
+type retryPolicy struct{ base, cap time.Duration }
+
+func (w *outcomeWorker) retryPolicy() retryPolicy { return retryPolicy{w.retryBase, w.retryCap} }
+
 func backoff(base, cap time.Duration, retries int32) time.Duration {
 	delay := min(base, cap)
 	for ; retries > 0 && delay < cap; retries-- {

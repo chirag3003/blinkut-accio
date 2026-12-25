@@ -19,6 +19,8 @@ const (
 	RoutingOrderConfirmed     = "order.confirmed"
 	RoutingPaymentFailed      = "payment.failed"
 	RoutingOrderExpired       = "order.expired"
+	RoutingRefundInitiated    = "refund.initiated"
+	RoutingRefundCompleted    = "refund.completed"
 )
 
 type Envelope struct {
@@ -148,6 +150,14 @@ func NewPaymentFailed(version int64, data OrderEventData, correlationID string, 
 
 func NewOrderExpired(version int64, data OrderEventData, correlationID string, occurredAt time.Time) (Envelope, error) {
 	return newOrderEvent("OrderExpired", version, data, correlationID, occurredAt)
+}
+
+func NewRefundInitiated(version int64, data OrderEventData, correlationID string, occurredAt time.Time) (Envelope, error) {
+	return newOrderEvent("RefundInitiated", version, data, correlationID, occurredAt)
+}
+
+func NewRefundCompleted(version int64, data OrderEventData, correlationID string, occurredAt time.Time) (Envelope, error) {
+	return newOrderEvent("RefundCompleted", version, data, correlationID, occurredAt)
 }
 
 func newOrderEvent(eventType string, version int64, data OrderEventData, correlationID string, occurredAt time.Time) (Envelope, error) {

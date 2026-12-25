@@ -45,6 +45,36 @@ func insertOrderCreatedOutbox(ctx context.Context, q *checkoutdb.Queries, orderI
 	return insertCheckoutOutbox(ctx, q, env, events.RoutingOrderCreated)
 }
 
+func insertRefundInitiatedOutbox(ctx context.Context, q *checkoutdb.Queries, o checkoutdb.CheckoutOrder, a checkoutdb.CheckoutPaymentAttempt) error {
+	env, err := events.NewRefundInitiated(o.EventVersion, attemptEventData(o, a), telemetry.CorrelationID(ctx), a.RefundRequestedAt.Time)
+	if err != nil {
+		return err
+	}
+	return insertCheckoutOutbox(ctx, q, env, events.RoutingRefundInitiated)
+}
+
+func insertRefundCompletedOutbox(ctx context.Context, q *checkoutdb.Queries, o checkoutdb.CheckoutOrder, a checkoutdb.CheckoutPaymentAttempt) error {
+	data := attemptEventData(o, a)
+	data.RefundID = &a.RefundID.String
+	env, err := events.NewRefundCompleted(o.EventVersion, data, telemetry.CorrelationID(ctx), a.RefundedAt.Time)
+	if err != nil {
+		return err
+	}
+	return insertCheckoutOutbox(ctx, q, env, events.RoutingRefundCompleted)
+}
+
+// attemptEventData describes one attempt by its own snapshot, which a retry
+// may have replaced on the order.
+func attemptEventData(o checkoutdb.CheckoutOrder, a checkoutdb.CheckoutPaymentAttempt) events.OrderEventData {
+	attempt := uuid.UUID(a.ID.Bytes)
+	return events.OrderEventData{
+		OrderID: o.ID.Bytes, UserID: o.UserID.Bytes, ReservationID: a.ReservationID.Bytes,
+		PaymentAttemptID: &attempt, StoreID: a.StoreID.String, ProductID: a.ProductID.String,
+		ProductName: a.ProductName.String, Qty: a.Qty.Int64, UnitPrice: a.UnitPrice.Int64,
+		Amount: a.Amount.Int64, Currency: a.Currency,
+	}
+}
+
 func insertCheckoutOutbox(ctx context.Context, q *checkoutdb.Queries, env events.Envelope, routingKey string) error {
 	payload, err := json.Marshal(env)
 	if err != nil {
