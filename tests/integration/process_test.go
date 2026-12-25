@@ -3,6 +3,9 @@ package integration
 import (
 	"bytes"
 	"encoding/json"
+	"fmt"
+	"math/rand/v2"
+	"net"
 	"os"
 	"os/exec"
 	"syscall"
@@ -34,6 +37,21 @@ func (s *Stack) Start(t *testing.T, name string, env ...string) *Process {
 	return p
 }
 
+// freeAddr returns a free address below the ports Linux gives to outgoing
+// connections (32768 and up), so nothing takes it while a service restarts.
+func freeAddr(t *testing.T) string {
+	t.Helper()
+	for range 100 {
+		ln, err := net.Listen("tcp", fmt.Sprintf("127.0.0.1:%d", 12000+rand.IntN(20000)))
+		if err == nil {
+			defer ln.Close()
+			return ln.Addr().String()
+		}
+	}
+	t.Fatal("no free port")
+	return ""
+}
+
 func (p *Process) start(t *testing.T) {
 	t.Helper()
 	s := p.stack
@@ -43,7 +61,7 @@ func (p *Process) start(t *testing.T) {
 	}
 	defer log.Close()
 	p.log = log.Name()
-	addr := "127.0.0.1:0"
+	addr := freeAddr(t)
 	if p.URL != "" {
 		addr = p.URL[len("http://"):]
 	}
