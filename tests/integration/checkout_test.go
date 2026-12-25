@@ -15,7 +15,8 @@ import (
 )
 
 func TestCheckout(t *testing.T) {
-	s := NewStack(t)
+	t.Parallel()
+	s := NewStackWithoutBroker(t)
 	cs := StartCheckout(t, s, 1, "MOCK_PAYMENT_PROFILE=manual")
 	gw := cs.Gateways[0].URL
 

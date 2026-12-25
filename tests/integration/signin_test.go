@@ -44,7 +44,8 @@ type otpVerifyResp struct {
 }
 
 func TestSignIn(t *testing.T) {
-	s := NewStack(t)
+	t.Parallel()
+	s := NewStackWithoutBroker(t)
 
 	pool, err := postgres.Open(t.Context(), s.DatabaseURL, 4)
 	if err != nil {

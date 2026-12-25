@@ -10,6 +10,7 @@ import (
 )
 
 func TestRelayFailover(t *testing.T) {
+	t.Parallel()
 	s := NewStack(t)
 	sale := StartSale(t, s, 2, "OUTBOX_LEASE=3s", "OUTBOX_CONFIRM_TIMEOUT=1s")
 	leader, standby := 0, 1
@@ -53,6 +54,7 @@ func TestRelayFailover(t *testing.T) {
 }
 
 func TestRelayBlockedAggregate(t *testing.T) {
+	t.Parallel()
 	s := NewStack(t)
 	sale := StartSale(t, s, 1, "OUTBOX_RETRY_MAX=200ms", "OUTBOX_CLEANUP_INTERVAL=200ms")
 	gw := sale.Gateways[0].URL

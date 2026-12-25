@@ -47,7 +47,7 @@ func (p *Process) start(t *testing.T) {
 	if p.URL != "" {
 		addr = p.URL[len("http://"):]
 	}
-	cmd := exec.Command(s.dir + "/" + p.name)
+	cmd := exec.Command(s.binDir + "/" + p.name)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pgid: s.group}
 	cmd.Stdout, cmd.Stderr = log, log
 	cmd.Env = []string{

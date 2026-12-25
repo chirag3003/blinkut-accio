@@ -13,6 +13,7 @@ import (
 // Receiving a callback and applying it fail for different reasons, so each
 // has its own budget. Neither loses the bytes, and neither decides the order.
 func TestDeadLetters(t *testing.T) {
+	t.Parallel()
 	var mu sync.Mutex
 	var metrics []byte
 	collector := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -31,7 +32,7 @@ func TestDeadLetters(t *testing.T) {
 		return bytes.Contains(metrics, []byte(name))
 	}
 
-	s := NewStack(t)
+	s := NewStackWithoutBroker(t)
 	cs := StartCheckout(t, s, 1, "MOCK_PAYMENT_PROFILE=success",
 		"MOCK_PAYMENT_MIN_DELAY=10ms", "MOCK_PAYMENT_MAX_DELAY=10ms",
 		"MOCK_DELIVERY_MAX_ATTEMPTS=2", "MOCK_DELIVERY_RETRY_BASE=20ms",

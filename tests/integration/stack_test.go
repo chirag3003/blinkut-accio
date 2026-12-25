@@ -7,6 +7,9 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"strconv"
+	"sync"
 	"syscall"
 	"testing"
 	"time"
@@ -16,18 +19,102 @@ import (
 	"blinkut/internal/redis"
 )
 
+const defaultParallelStacks = 3
+
+var (
+	binOnce     sync.Once
+	binDir      string
+	binBuildErr error
+
+	stackSemOnce sync.Once
+	stackSem     chan struct{}
+)
+
+func TestMain(m *testing.M) {
+	code := m.Run()
+	if binDir != "" {
+		_ = os.RemoveAll(binDir)
+	}
+	os.Exit(code)
+}
+
+func ensureBinaries(t *testing.T) string {
+	t.Helper()
+	binOnce.Do(func() {
+		dir, err := os.MkdirTemp("", "blinkut-bins-*")
+		if err != nil {
+			binBuildErr = fmt.Errorf("create binary dir: %w", err)
+			return
+		}
+		build := exec.Command("go", "build", "-p", "2", "-o", dir+"/", "./services/...", "./cmd/migrate")
+		build.Env = append(os.Environ(), "GOMAXPROCS=2")
+		build.Dir = "../.."
+		if out, err := build.CombinedOutput(); err != nil {
+			_ = os.RemoveAll(dir)
+			binBuildErr = fmt.Errorf("build: %w\n%s", err, out)
+			return
+		}
+		binDir = dir
+	})
+	if binBuildErr != nil {
+		t.Fatal(binBuildErr)
+	}
+	return binDir
+}
+
+func parallelStackCap() int {
+	if raw := os.Getenv("BLINKUT_TEST_PARALLEL"); raw != "" {
+		if n, err := strconv.Atoi(raw); err == nil && n > 0 {
+			return n
+		}
+	}
+	return defaultParallelStacks
+}
+
+func acquireStackSlot(t *testing.T) {
+	t.Helper()
+	stackSemOnce.Do(func() {
+		stackSem = make(chan struct{}, parallelStackCap())
+	})
+	select {
+	case stackSem <- struct{}{}:
+		t.Cleanup(func() { <-stackSem })
+	case <-t.Context().Done():
+		t.Fatalf("waiting for stack slot: %v", t.Context().Err())
+	}
+}
+
 type Stack struct {
 	DatabaseURL, RedisURL, RabbitMQURL string
-	prefix, dir                        string
+	prefix, dir, binDir                string
 	group                              int
+	withBroker                         bool
 	// gatewayDefaults come before explicit variables, which override them.
 	gatewayDefaults []string
 }
 
 func NewStack(t *testing.T) *Stack {
 	t.Helper()
-	s := &Stack{prefix: "blinkut-" + rand.Text()}
-	cmd := exec.Command("bash", "dependencies.sh", s.prefix)
+	return newStack(t, true)
+}
+
+// NewStackWithoutBroker starts PostgreSQL and Redis without RabbitMQ for tests
+// that do not interact with the broker.
+func NewStackWithoutBroker(t *testing.T) *Stack {
+	t.Helper()
+	return newStack(t, false)
+}
+
+func newStack(t *testing.T, withBroker bool) *Stack {
+	t.Helper()
+	bins := ensureBinaries(t)
+	acquireStackSlot(t)
+	s := &Stack{prefix: "blinkut-" + rand.Text(), binDir: bins, withBroker: withBroker}
+	brokerArg := "with-broker"
+	if !withBroker {
+		brokerArg = "no-broker"
+	}
+	cmd := exec.Command("bash", "dependencies.sh", s.prefix, brokerArg)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true}
 	cmd.Stderr = os.Stderr
 	in, err := cmd.StdinPipe()
@@ -57,6 +144,15 @@ func NewStack(t *testing.T) *Stack {
 		return scanner.Text()
 	}
 	s.dir = line()
+	entries, err := os.ReadDir(s.binDir)
+	if err != nil {
+		t.Fatalf("read binary dir: %v", err)
+	}
+	for _, e := range entries {
+		if err := os.Symlink(filepath.Join(s.binDir, e.Name()), filepath.Join(s.dir, e.Name())); err != nil {
+			t.Fatalf("link %s: %v", e.Name(), err)
+		}
+	}
 	s.DatabaseURL = "postgres://postgres:test@" + line() + "/postgres?sslmode=disable"
 	s.RedisURL = "redis://" + line()
 	s.RabbitMQURL = "amqp://test:test@" + line() + "/"
@@ -65,54 +161,89 @@ func NewStack(t *testing.T) *Stack {
 		"JWT_SIGNING_KEY_FILE=" + keyPath,
 		"OTP_HMAC_SECRET=" + rand.Text() + rand.Text(),
 	}
-	build := exec.CommandContext(t.Context(), "go", "build", "-p", "2", "-o", s.dir+"/", "./services/...", "./cmd/migrate")
-	build.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pgid: s.group}
-	build.Env = append(os.Environ(), "GOMAXPROCS=2")
-	build.Dir = "../.."
-	if out, err := build.CombinedOutput(); err != nil {
-		t.Fatalf("build: %v\n%s", err, out)
+	deps := []string{"postgres", "redis"}
+	if withBroker {
+		deps = append(deps, "rabbitmq")
 	}
-	for _, dep := range []string{"postgres", "redis", "rabbitmq"} {
-		s.wait(t, dep)
+	errs := make([]error, len(deps))
+	var wg sync.WaitGroup
+	for i, dep := range deps {
+		wg.Add(1)
+		go func(i int, dep string) {
+			defer wg.Done()
+			errs[i] = s.waitDep(t.Context(), dep)
+		}(i, dep)
+	}
+	wg.Wait()
+	for i, err := range errs {
+		if err != nil {
+			t.Fatalf("waiting for %s: %v", deps[i], err)
+		}
 	}
 	s.Migrate(t)
 	return s
 }
 
+func (s *Stack) waitDep(parent context.Context, dep string) error {
+	ctx, cancel := context.WithTimeout(parent, time.Minute)
+	defer cancel()
+	tick := time.NewTicker(50 * time.Millisecond)
+	defer tick.Stop()
+	for {
+		if s.depReady(ctx, dep) {
+			return nil
+		}
+		select {
+		case <-ctx.Done():
+			return fmt.Errorf("not ready within 1m")
+		case <-tick.C:
+		}
+	}
+}
+
+func (s *Stack) depReady(parent context.Context, dep string) bool {
+	ctx, cancel := context.WithTimeout(parent, time.Second)
+	defer cancel()
+	switch dep {
+	case "postgres":
+		pool, err := postgres.Open(ctx, s.DatabaseURL, 1)
+		if err != nil {
+			return false
+		}
+		pool.Close()
+		return true
+	case "redis":
+		client, err := redis.Open(ctx, s.RedisURL, 1)
+		if err != nil {
+			return false
+		}
+		client.Close()
+		return true
+	case "rabbitmq":
+		conn, err := rabbitmq.Open(s.RabbitMQURL, time.Second)
+		if err != nil {
+			return false
+		}
+		conn.CloseDeadline(time.Now().Add(time.Second))
+		return true
+	default:
+		return false
+	}
+}
+
 func (s *Stack) wait(t *testing.T, dep string) {
 	t.Helper()
-	Eventually(t, time.Minute, func() bool {
-		ctx, cancel := context.WithTimeout(t.Context(), time.Second)
-		defer cancel()
-		switch dep {
-		case "postgres":
-			pool, err := postgres.Open(ctx, s.DatabaseURL, 1)
-			if err != nil {
-				return false
-			}
-			pool.Close()
-		case "redis":
-			client, err := redis.Open(ctx, s.RedisURL, 1)
-			if err != nil {
-				return false
-			}
-			client.Close()
-		case "rabbitmq":
-			conn, err := rabbitmq.Open(s.RabbitMQURL, time.Second)
-			if err != nil {
-				return false
-			}
-			conn.CloseDeadline(time.Now().Add(time.Second))
-		default:
-			t.Fatalf("unknown dependency: %s", dep)
-		}
-		return true
-	})
+	if dep != "postgres" && dep != "redis" && dep != "rabbitmq" {
+		t.Fatalf("unknown dependency: %s", dep)
+	}
+	if err := s.waitDep(t.Context(), dep); err != nil {
+		t.Fatalf("waiting for %s: %v", dep, err)
+	}
 }
 
 func (s *Stack) Migrate(t *testing.T) string {
 	t.Helper()
-	cmd := exec.CommandContext(t.Context(), s.dir+"/migrate")
+	cmd := exec.CommandContext(t.Context(), s.binDir+"/migrate")
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pgid: s.group}
 	cmd.Dir = "../.."
 	cmd.Env = []string{"DATABASE_URL=" + s.DatabaseURL}
@@ -138,6 +269,9 @@ func (s *Stack) docker(t *testing.T, op, dep string) {
 	t.Helper()
 	if dep != "postgres" && dep != "redis" && dep != "rabbitmq" {
 		t.Fatalf("unknown dependency: %s", dep)
+	}
+	if dep == "rabbitmq" && !s.withBroker {
+		t.Fatalf("%s rabbitmq: stack was created without broker", op)
 	}
 	ctx, cancel := context.WithTimeout(t.Context(), 30*time.Second)
 	defer cancel()

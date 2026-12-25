@@ -24,6 +24,7 @@ func versions(evs []events.Envelope) []int64 {
 }
 
 func TestRelay(t *testing.T) {
+	t.Parallel()
 	s := NewStack(t)
 	sale := StartSale(t, s, 1)
 	gw := sale.Gateways[0].URL
@@ -111,6 +112,7 @@ const copyStockEvent = `
 	WHERE aggregate_id = jsonb_build_object('store_id', $1::text, 'product_id', $2::text) AND aggregate_version = 1`
 
 func TestRelayBrokerOutage(t *testing.T) {
+	t.Parallel()
 	s := NewStack(t)
 	// With one attempt, anything that spends the event's budget loses it.
 	sale := StartSale(t, s, 1, "OUTBOX_MAX_ATTEMPTS=1", "OUTBOX_CONFIRM_TIMEOUT=2s")
@@ -180,6 +182,7 @@ func TestRelayBrokerOutage(t *testing.T) {
 }
 
 func TestRelayRouting(t *testing.T) {
+	t.Parallel()
 	s := NewStack(t)
 	sale := StartSale(t, s, 1, "OUTBOX_MAX_ATTEMPTS=1")
 	gw := sale.Gateways[0].URL

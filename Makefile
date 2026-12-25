@@ -8,10 +8,10 @@ run:
 	go run ./services/$(SERVICE)
 
 test:
-	go test -count=1 ./...
+	go test -count=1 -timeout 30m ./...
 
 e2e:
-	go test -count=1 -v ./tests/integration
+	go test -count=1 -timeout 30m -v ./tests/integration
 
 migrate:
 	go run ./cmd/migrate

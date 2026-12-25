@@ -79,7 +79,8 @@ const (
 // Checkout is killed at every point between a commit and the next call, on
 // either side of it. The customer never retries.
 func TestCheckoutCrashRecovery(t *testing.T) {
-	s := NewStack(t)
+	t.Parallel()
+	s := NewStackWithoutBroker(t)
 	cs, link := StartCheckoutLinked(t, s, 1, "MOCK_PAYMENT_PROFILE=missing",
 		"MOCK_PAYMENT_MIN_DELAY=10ms", "MOCK_PAYMENT_MAX_DELAY=10ms",
 		"SAGA_LEASE_DURATION=1s", "SAGA_SCAN_INTERVAL=100ms",
@@ -223,7 +224,8 @@ func TestCheckoutCrashRecovery(t *testing.T) {
 // the new owner is still at the same step, so only the ownership token can
 // keep its save out.
 func TestSagaLeaseOwnership(t *testing.T) {
-	s := NewStack(t)
+	t.Parallel()
+	s := NewStackWithoutBroker(t)
 	cs, link := StartCheckoutLinked(t, s, 2, "MOCK_PAYMENT_PROFILE=manual",
 		"SAGA_LEASE_DURATION=1s", "SAGA_SCAN_INTERVAL=100ms", "PROXY_TIMEOUT=30s")
 	gw := cs.Gateways[0].URL
@@ -298,7 +300,8 @@ func TestSagaLeaseOwnership(t *testing.T) {
 // A payment retry is as recoverable as a first checkout, and learns of its
 // outcome the same ways.
 func TestRetryCrashRecovery(t *testing.T) {
-	s := NewStack(t)
+	t.Parallel()
+	s := NewStackWithoutBroker(t)
 	cs, link := StartCheckoutLinked(t, s, 1, "MOCK_PAYMENT_PROFILE=failure",
 		"MOCK_PAYMENT_MIN_DELAY=10ms", "MOCK_PAYMENT_MAX_DELAY=10ms",
 		"SAGA_LEASE_DURATION=1s", "SAGA_SCAN_INTERVAL=100ms",

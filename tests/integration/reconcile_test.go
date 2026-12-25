@@ -7,7 +7,8 @@ import (
 )
 
 func TestPaymentReconciliation(t *testing.T) {
-	s := NewStack(t)
+	t.Parallel()
+	s := NewStackWithoutBroker(t)
 	cs := StartCheckout(t, s, 2, "MOCK_PAYMENT_PROFILE=missing",
 		"MOCK_PAYMENT_MIN_DELAY=10ms", "MOCK_PAYMENT_MAX_DELAY=10ms",
 		"PAYMENT_WORKER_INTERVAL=50ms", "SAGA_SCAN_INTERVAL=100ms",
@@ -69,7 +70,8 @@ func TestPaymentReconciliation(t *testing.T) {
 
 // The documented intervals, observed without waiting them out.
 func TestReconciliationSchedule(t *testing.T) {
-	s := NewStack(t)
+	t.Parallel()
+	s := NewStackWithoutBroker(t)
 	cs := StartCheckout(t, s, 1, "MOCK_PAYMENT_PROFILE=manual")
 	gw := cs.Gateways[0].URL
 	u := EvalSetup(t, gw, "s1", "clock", 5, 1)[0]

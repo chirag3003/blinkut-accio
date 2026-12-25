@@ -15,7 +15,8 @@ func reserveBody(storeID, productID string, qty int) string {
 }
 
 func TestReserve(t *testing.T) {
-	s := NewStack(t)
+	t.Parallel()
+	s := NewStackWithoutBroker(t)
 	sale := StartSale(t, s, 1)
 	gw := sale.Gateways[0].URL
 

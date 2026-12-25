@@ -10,11 +10,11 @@ import (
 )
 
 const (
-	paymentStatusCreated  = "CREATED"
-	paymentStatusPending  = "PENDING"
+	paymentStatusCreated   = "CREATED"
+	paymentStatusPending   = "PENDING"
 	paymentStatusSucceeded = "SUCCEEDED"
-	paymentStatusFailed   = "FAILED"
-	paymentStatusTimedOut = "TIMED_OUT"
+	paymentStatusFailed    = "FAILED"
+	paymentStatusTimedOut  = "TIMED_OUT"
 
 	refundStatusNone     = "NONE"
 	refundStatusPending  = "PENDING"

@@ -20,6 +20,7 @@ import (
 
 // A second queue on the exchange hides a missing required binding from
 // mandatory publishing: the broker confirms the event without returning it.
+// Not parallel: subtest calls t.Setenv.
 func TestRelayRequiredRoutes(t *testing.T) {
 	s := NewStack(t)
 	sale := StartSale(t, s, 1, "OUTBOX_MAX_ATTEMPTS=2")
@@ -164,6 +165,7 @@ func TestRelayRequiredRoutes(t *testing.T) {
 }
 
 func TestRelayInvalidEvents(t *testing.T) {
+	t.Parallel()
 	s := NewStack(t)
 	sale := StartSale(t, s, 1)
 	gw := sale.Gateways[0].URL
@@ -209,6 +211,7 @@ func TestRelayInvalidEvents(t *testing.T) {
 }
 
 func TestRelayStaleLeader(t *testing.T) {
+	t.Parallel()
 	s := NewStack(t)
 	sale := StartSale(t, s, 1, "OUTBOX_LEASE=3s", "OUTBOX_CONFIRM_TIMEOUT=1s")
 	leader := sale.Inventories[0]
@@ -264,6 +267,7 @@ func TestRelayStaleLeader(t *testing.T) {
 }
 
 func TestRelayStalledLeader(t *testing.T) {
+	t.Parallel()
 	s := NewStack(t)
 	proxy := NewBrokerProxy(t, s)
 	env := []string{"OUTBOX_LEASE=3s", "OUTBOX_CONFIRM_TIMEOUT=1s"}
@@ -381,6 +385,7 @@ const largeStockEvents = `
 	WHERE aggregate_id = '{"store_id":"s1","product_id":"milk"}'`
 
 func TestRelayBlockedWrite(t *testing.T) {
+	t.Parallel()
 	s := NewStack(t)
 	sale := StartSale(t, s, 1, "OUTBOX_CONFIRM_TIMEOUT=2s")
 	EvalSetup(t, sale.Gateways[0].URL, "s1", "milk", 5, 1)

@@ -39,10 +39,10 @@ type Verifier struct {
 	clockSkew          time.Duration
 	now                func() time.Time
 
-	mu                 sync.RWMutex
-	keys               map[string]*rsa.PublicKey
-	lastDemandRefresh  time.Time
-	group              singleflight.Group
+	mu                sync.RWMutex
+	keys              map[string]*rsa.PublicKey
+	lastDemandRefresh time.Time
+	group             singleflight.Group
 }
 
 func NewStaticVerifier(keys map[string]*rsa.PublicKey, clockSkew time.Duration) *Verifier {

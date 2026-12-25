@@ -55,8 +55,9 @@ func waitForBlocked(t *testing.T, pool *pgxpool.Pool, query string, n int) {
 	})
 }
 
+// Not parallel: 10,000-request concurrency stress test saturates CPU and sockets.
 func TestReserveRaces(t *testing.T) {
-	s := NewStack(t)
+	s := NewStackWithoutBroker(t)
 	sale := StartSale(t, s, 2)
 	gateway := func(i int) string { return sale.Gateways[i%2].URL }
 	gw := gateway(0)

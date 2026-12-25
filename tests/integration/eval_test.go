@@ -21,7 +21,8 @@ import (
 )
 
 func TestEvalAndAuth(t *testing.T) {
-	s := NewStack(t)
+	t.Parallel()
+	s := NewStackWithoutBroker(t)
 	pool, err := postgres.Open(t.Context(), s.DatabaseURL, 4)
 	if err != nil {
 		t.Fatal(err)

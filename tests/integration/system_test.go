@@ -12,6 +12,7 @@ import (
 )
 
 func TestSystem(t *testing.T) {
+	t.Parallel()
 	s := NewStack(t)
 	t.Run("all migrations can be repeated", func(t *testing.T) {
 		output := s.Migrate(t)

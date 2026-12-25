@@ -14,7 +14,8 @@ import (
 )
 
 func TestCheckoutRaces(t *testing.T) {
-	s := NewStack(t)
+	t.Parallel()
+	s := NewStackWithoutBroker(t)
 	// These races are between requests. TestCheckoutCrashRecovery covers the
 	// worker, which would otherwise claim the sagas rewound below.
 	cs := StartCheckout(t, s, 2, "MOCK_PAYMENT_PROFILE=manual", "SAGA_SCAN_INTERVAL=1h")

@@ -33,7 +33,8 @@ type refreshResp struct {
 const testAllowedOrigin = "https://shop.blinkut.in"
 
 func TestSessionsRefreshLogoutAndRevocation(t *testing.T) {
-	s := NewStack(t)
+	t.Parallel()
+	s := NewStackWithoutBroker(t)
 
 	pool, err := postgres.Open(t.Context(), s.DatabaseURL, 6)
 	if err != nil {

@@ -31,7 +31,8 @@ func confirmReservation(t *testing.T, inventory, reservation, order, attempt str
 }
 
 func TestInventoryConfirmation(t *testing.T) {
-	s := NewStack(t)
+	t.Parallel()
+	s := NewStackWithoutBroker(t)
 	sale := StartSale(t, s, 1, "EXPIRY_SWEEP_INTERVAL=1h")
 	gw, inv := sale.Gateways[0].URL, sale.Inventories[0].URL
 	users := EvalSetup(t, gw, "s1", "apples", 5, 2)

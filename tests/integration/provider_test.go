@@ -14,7 +14,8 @@ import (
 )
 
 func TestProviderConfirmation(t *testing.T) {
-	s := NewStack(t)
+	t.Parallel()
+	s := NewStackWithoutBroker(t)
 	cs := StartCheckout(t, s, 1, "MOCK_PAYMENT_PROFILE=duplicate")
 	gw := cs.Gateways[0]
 	u := EvalSetup(t, gw.URL, "s1", "coffee", 5, 1)[0]
@@ -40,7 +41,8 @@ func TestProviderConfirmation(t *testing.T) {
 }
 
 func TestProviderDelivery(t *testing.T) {
-	s := NewStack(t)
+	t.Parallel()
+	s := NewStackWithoutBroker(t)
 	cs := StartCheckout(t, s, 1, "MOCK_PAYMENT_PROFILE=success", "MOCK_PAYMENT_MIN_DELAY=30ms",
 		"MOCK_PAYMENT_MAX_DELAY=30ms", "MOCK_DELIVERY_INTERVAL=20ms", "MOCK_DELIVERY_MAX_ATTEMPTS=3",
 		"MOCK_DELIVERY_RETRY_BASE=80ms", "MOCK_DELIVERY_CONCURRENCY=1")

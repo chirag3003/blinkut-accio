@@ -11,7 +11,8 @@ import (
 )
 
 func TestPaymentFailure(t *testing.T) {
-	s := NewStack(t)
+	t.Parallel()
+	s := NewStackWithoutBroker(t)
 	cs := StartCheckout(t, s, 1,
 		"MOCK_PAYMENT_PROFILE=failure",
 		"MOCK_PAYMENT_MIN_DELAY=50ms",
@@ -162,7 +163,8 @@ func manualPaymentEvent(t *testing.T, cs *CheckoutStack, orderID, eventType stri
 }
 
 func TestPaymentRetry(t *testing.T) {
-	s := NewStack(t)
+	t.Parallel()
+	s := NewStackWithoutBroker(t)
 	cs := StartCheckout(t, s, 2,
 		"MOCK_PAYMENT_PROFILE=manual",
 		"PAYMENT_WORKER_INTERVAL=50ms",

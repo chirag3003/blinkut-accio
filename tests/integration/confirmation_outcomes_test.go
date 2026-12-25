@@ -11,7 +11,8 @@ import (
 )
 
 func TestConfirmationOutcomes(t *testing.T) {
-	s := NewStack(t)
+	t.Parallel()
+	s := NewStackWithoutBroker(t)
 	cs, link := StartCheckoutLinked(t, s, 1, "MOCK_PAYMENT_PROFILE=manual", "PROXY_TIMEOUT=1s",
 		"PAYMENT_WORKER_INTERVAL=50ms", "PAYMENT_RETRY_BASE=50ms", "PAYMENT_RETRY_CAP=200ms")
 	gw := cs.Gateways[0].URL

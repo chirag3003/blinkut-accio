@@ -8,7 +8,8 @@ import (
 )
 
 func TestCartRaces(t *testing.T) {
-	cs := StartCheckout(t, NewStack(t), 1, "MOCK_PAYMENT_PROFILE=manual")
+	t.Parallel()
+	cs := StartCheckout(t, NewStackWithoutBroker(t), 1, "MOCK_PAYMENT_PROFILE=manual")
 	gw := cs.Gateways[0].URL
 	sale := &Sale{Pool: cs.Pool}
 

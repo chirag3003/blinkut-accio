@@ -15,8 +15,9 @@ import (
 	"github.com/google/uuid"
 )
 
+// Not parallel: asserts timing between a 500ms reservation TTL and a 2s payment deadline.
 func TestPaymentTimeoutAndRaces(t *testing.T) {
-	s := NewStack(t)
+	s := NewStackWithoutBroker(t)
 	cs := StartCheckout(t, s, 1,
 		"MOCK_PAYMENT_PROFILE=timeout",
 		"PAYMENT_WORKER_INTERVAL=50ms",

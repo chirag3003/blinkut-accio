@@ -63,7 +63,8 @@ func expectConfirmed(t *testing.T, cs *CheckoutStack, user EvalUser, order, prod
 }
 
 func TestWebhookConfirmation(t *testing.T) {
-	s := NewStack(t)
+	t.Parallel()
+	s := NewStackWithoutBroker(t)
 	cs := StartCheckout(t, s, 2, "MOCK_PAYMENT_PROFILE=manual")
 	gw := cs.Gateways[0].URL
 	u := EvalSetup(t, gw, "s1", "cake", 5, 1)[0]
@@ -96,7 +97,8 @@ func TestWebhookConfirmation(t *testing.T) {
 }
 
 func TestConfirmationRecovery(t *testing.T) {
-	s := NewStack(t)
+	t.Parallel()
+	s := NewStackWithoutBroker(t)
 	cs := StartCheckout(t, s, 1, "MOCK_PAYMENT_PROFILE=manual", "PAYMENT_WORKER_INTERVAL=50ms", "SAGA_LEASE_DURATION=1s")
 	gw := cs.Gateways[0].URL
 	u := EvalSetup(t, gw, "s1", "bread", 5, 1)[0]
@@ -148,7 +150,8 @@ func TestConfirmationRecovery(t *testing.T) {
 }
 
 func TestWebhookMatching(t *testing.T) {
-	s := NewStack(t)
+	t.Parallel()
+	s := NewStackWithoutBroker(t)
 	cs := StartCheckout(t, s, 1, "MOCK_PAYMENT_PROFILE=manual", "PAYMENT_RETRY_BASE=100ms")
 	gw := cs.Gateways[0].URL
 	u := EvalSetup(t, gw, "s1", "tea", 5, 1)[0]
@@ -217,7 +220,8 @@ func postWebhook(t *testing.T, base, body, media, sig string, want int) {
 }
 
 func TestWebhookProtection(t *testing.T) {
-	s := NewStack(t)
+	t.Parallel()
+	s := NewStackWithoutBroker(t)
 	co := s.Start(t, "checkout", "PAYMENT_WEBHOOK_SECRET="+webhookSecret)
 	gw := s.Start(t, "gateway", "CHECKOUT_URL="+co.URL)
 	const body = `{

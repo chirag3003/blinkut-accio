@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"sync"
 	"testing"
 	"time"
 
@@ -165,31 +166,42 @@ func StockEvents(t *testing.T, pool *pgxpool.Pool, storeID, productID string) []
 	return out
 }
 
+var (
+	eventSchemaOnce sync.Once
+	eventSchema     *jsonschema.Schema
+	eventSchemaErr  error
+)
+
 func ValidateEvent(t *testing.T, payload []byte) {
 	t.Helper()
-	f, err := os.Open("../../docs/events.schema.json")
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer f.Close()
-	doc, err := jsonschema.UnmarshalJSON(f)
-	if err != nil {
-		t.Fatal(err)
-	}
-	c := jsonschema.NewCompiler()
-	c.AssertFormat()
-	if err := c.AddResource("events.schema.json", doc); err != nil {
-		t.Fatal(err)
-	}
-	schema, err := c.Compile("events.schema.json")
-	if err != nil {
-		t.Fatal(err)
+	eventSchemaOnce.Do(func() {
+		f, err := os.Open("../../docs/events.schema.json")
+		if err != nil {
+			eventSchemaErr = err
+			return
+		}
+		defer f.Close()
+		doc, err := jsonschema.UnmarshalJSON(f)
+		if err != nil {
+			eventSchemaErr = err
+			return
+		}
+		c := jsonschema.NewCompiler()
+		c.AssertFormat()
+		if err := c.AddResource("events.schema.json", doc); err != nil {
+			eventSchemaErr = err
+			return
+		}
+		eventSchema, eventSchemaErr = c.Compile("events.schema.json")
+	})
+	if eventSchemaErr != nil {
+		t.Fatal(eventSchemaErr)
 	}
 	event, err := jsonschema.UnmarshalJSON(bytes.NewReader(payload))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := schema.Validate(event); err != nil {
+	if err := eventSchema.Validate(event); err != nil {
 		t.Fatalf("event violates schema: %v\n%s", err, payload)
 	}
 }

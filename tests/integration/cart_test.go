@@ -13,7 +13,8 @@ import (
 )
 
 func TestCart(t *testing.T) {
-	sale := StartSale(t, NewStack(t), 1, "EXPIRY_SWEEP_INTERVAL=1h")
+	t.Parallel()
+	sale := StartSale(t, NewStackWithoutBroker(t), 1, "EXPIRY_SWEEP_INTERVAL=1h")
 	gw := sale.Gateways[0].URL
 
 	t.Run("shows only the customer's live reservations at their locked prices", func(t *testing.T) {

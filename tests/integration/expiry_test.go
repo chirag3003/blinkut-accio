@@ -15,7 +15,8 @@ import (
 )
 
 func TestExpiry(t *testing.T) {
-	s := NewStack(t)
+	t.Parallel()
+	s := NewStackWithoutBroker(t)
 	// The sweepers stay idle at first, so only requests can expire a hold.
 	sale := StartSale(t, s, 2, "EXPIRY_SWEEP_INTERVAL=1h")
 	gw := sale.Gateways[0].URL
