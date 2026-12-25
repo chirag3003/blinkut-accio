@@ -9,6 +9,7 @@ import (
 	"blinkut/internal/config"
 	"blinkut/internal/outbox"
 	"blinkut/internal/rabbitmq"
+	"blinkut/internal/resilience"
 	"blinkut/internal/service"
 	"blinkut/internal/webhook"
 
@@ -34,7 +35,15 @@ func registerRoutes(app *fiber.App, r *service.Resources) error {
 	if err != nil {
 		return err
 	}
-	app.Post(webhook.Path, receive)
+	var webhooks, checkouts, orders *resilience.Limiter
+	for group, limiter := range map[resilience.Group]**resilience.Limiter{
+		resilience.Webhooks: &webhooks, resilience.Checkout: &checkouts, resilience.Orders: &orders,
+	} {
+		if *limiter, err = resilience.NewLimiter(group); err != nil {
+			return err
+		}
+	}
+	app.Post(webhook.Path, webhooks.Handler, receive)
 
 	invClient := newInventoryClient(r.Config.InventoryURL, r.Config.InternalSecrets["checkout"], r.Config.ProxyTimeout)
 	worker, err := newOutcomeWorker(r.Pools["payments"], invClient, leaseTTL)
@@ -54,15 +63,18 @@ func registerRoutes(app *fiber.App, r *service.Resources) error {
 				retryBase: worker.retryBase, retryCap: worker.retryCap,
 			},
 			inventory: invClient,
-			provider:  provider,
+			provider:  provider.on(pool),
 		}
 	}
 	recovery, err := newRecoveryWorker(newService(r.Pools["background"]))
 	if err != nil {
 		return err
 	}
+	// Refunds are background work, apart from payments and webhooks.
+	background := *worker
+	background.pool = r.Pools["background"]
 	refunds := &refundWorker{
-		outcomeWorker: worker, provider: provider,
+		outcomeWorker: &background, provider: provider.on(background.pool),
 		reconcileAfter: reconcileAfter, reconcileEvery: recovery.reconcileEvery,
 	}
 	monitor, err := newMonitor(r.Pools["background"])
@@ -93,7 +105,7 @@ func registerRoutes(app *fiber.App, r *service.Resources) error {
 	workers.Go(func() { scan(vCtx, recovery.interval, recovery.findLateCaptures) })
 	workers.Go(func() { scan(vCtx, monitor.interval, monitor.check) })
 	workers.Go(func() { scan(vCtx, dispatcher.interval, dispatcher.dispatch) })
-	workers.Go(func() { scan(vCtx, dispatcher.interval, provider.settleRefunds) })
+	workers.Go(func() { scan(vCtx, dispatcher.interval, refunds.provider.settleRefunds) })
 	workers.Go(func() { scan(vCtx, worker.interval, worker.processReceipts) })
 	workers.Go(func() { scan(vCtx, worker.interval, worker.confirmPayments) })
 	workers.Go(func() { scan(vCtx, worker.interval, worker.compensateFailures) })
@@ -112,7 +124,7 @@ func registerRoutes(app *fiber.App, r *service.Resources) error {
 
 	h := &checkoutHandler{svc: newService(r.Pools["customer"])}
 
-	app.Post("/api/checkout", auth.RequireCustomer(verifier), h.handleCheckout)
-	app.Get("/api/orders/:id", auth.RequireCustomer(verifier), h.handleGetOrder)
+	app.Post("/api/checkout", auth.RequireCustomer(verifier), checkouts.Handler, h.handleCheckout)
+	app.Get("/api/orders/:id", auth.RequireCustomer(verifier), orders.Handler, h.handleGetOrder)
 	return nil
 }

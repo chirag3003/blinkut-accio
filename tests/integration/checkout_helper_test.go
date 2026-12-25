@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"io"
 	"net/http"
+	"slices"
 	"testing"
 	"time"
 
@@ -37,24 +38,24 @@ func StartCheckout(t *testing.T, s *Stack, replicas int, checkoutEnv ...string) 
 	t.Cleanup(pool.Close)
 	key, _, _ := WriteTestKeyPEM(t, s.dir, "checkout-key")
 	catalog := s.Start(t, "catalog", InternalAuthEnv()...)
-	inventory := s.Start(t, "inventory", InternalAuthEnv()...)
+	inventory := s.Start(t, "inventory", append(InternalAuthEnv(), roomy...)...)
 	cs := &CheckoutStack{Catalog: catalog, Inventory: inventory, Pool: pool}
 	for range replicas {
-		coEnv := append(append(InternalAuthEnv(), "INVENTORY_URL="+inventory.URL), checkoutEnv...)
+		coEnv := slices.Concat(InternalAuthEnv(), roomy, []string{"INVENTORY_URL=" + inventory.URL}, checkoutEnv)
 		checkout := s.Start(t, "checkout", coEnv...)
-		gateway := s.Start(t, "gateway", append(InternalAuthEnv(),
-			"CATALOG_URL="+catalog.URL,
-			"INVENTORY_URL="+inventory.URL,
-			"CHECKOUT_URL="+checkout.URL,
+		gateway := s.Start(t, "gateway", slices.Concat(InternalAuthEnv(), roomy, []string{
+			"CATALOG_URL=" + catalog.URL,
+			"INVENTORY_URL=" + inventory.URL,
+			"CHECKOUT_URL=" + checkout.URL,
 			"EVAL_ENABLED=true",
 			"JWT_SIGNING_KEY_ID=checkout-key",
-			"JWT_SIGNING_KEY_FILE="+key,
+			"JWT_SIGNING_KEY_FILE=" + key,
 			"PROXY_TIMEOUT=15s",
 			"RATE_LIMIT_CART_CHECKOUT_RATE=1000",
 			"RATE_LIMIT_CART_CHECKOUT_BURST=1000",
 			"RATE_LIMIT_ORDERS_RATE=1000",
 			"RATE_LIMIT_ORDERS_BURST=1000",
-		)...)
+		})...)
 		jwks := "JWKS_URL=" + gateway.URL + "/.well-known/jwks.json"
 		checkout.Restart(t, jwks, "GATEWAY_URL="+gateway.URL)
 		cs.Checkouts = append(cs.Checkouts, checkout)

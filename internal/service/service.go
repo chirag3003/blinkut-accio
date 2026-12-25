@@ -61,6 +61,9 @@ func start(name string, run Run) error {
 		defer pool.Close()
 		r.Pools[workload] = pool
 	}
+	if err := observePools(r.Pools); err != nil {
+		return err
+	}
 	if cfg.RedisURL != "" {
 		r.Redis, err = redis.Open(connect, cfg.RedisURL, cfg.RedisPoolSize)
 		if err != nil {

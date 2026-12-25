@@ -1,40 +1,26 @@
 package main
 
 import (
-	"time"
-
 	"blinkut/internal/config"
+	"blinkut/internal/resilience"
 	"blinkut/internal/webhook"
 
 	"github.com/gofiber/fiber/v3"
 )
 
 func registerWebhook(app *fiber.App, cfg config.Config) error {
-	limit, err := config.PositiveInt("WEBHOOK_CONCURRENCY", 100)
+	limiter, err := resilience.NewLimiter(resilience.Webhooks)
 	if err != nil {
 		return err
 	}
-	queue, err := config.PositiveInt("WEBHOOK_QUEUE_SIZE", 100)
-	if err != nil {
-		return err
-	}
-	wait, err := config.Duration("WEBHOOK_QUEUE_TIMEOUT", 200*time.Millisecond)
-	if err != nil {
-		return err
-	}
-	cfg.ProxyMaxConns = limit
+	// Webhooks have their own connections to Checkout, one per place.
+	cfg.ProxyMaxConns = limiter.InFlight()
 	p, err := newProxy(cfg.CheckoutURL, cfg)
 	if err != nil {
 		return err
 	}
-	slots, waiting := make(chan struct{}, limit), make(chan struct{}, queue)
 	handler, err := webhook.Check(func(c fiber.Ctx, _ webhook.Signature) error {
-		if !acquireWebhook(slots, waiting, wait) {
-			c.Set("Retry-After", "1")
-			return c.Status(429).JSON(fiber.Map{"code": "SERVICE_OVERLOADED"})
-		}
-		defer func() { <-slots }()
-		return p.do(c, webhook.Path)
+		return limiter.Run(c, func() error { return p.do(c, webhook.Path) })
 	})
 	if err != nil {
 		return err
@@ -45,24 +31,4 @@ func registerWebhook(app *fiber.App, cfg config.Config) error {
 		return nil
 	})
 	return nil
-}
-
-func acquireWebhook(slots, waiting chan struct{}, wait time.Duration) bool {
-	select {
-	case slots <- struct{}{}:
-		return true
-	default:
-	}
-	select {
-	case waiting <- struct{}{}:
-		defer func() { <-waiting }()
-	default:
-		return false
-	}
-	select {
-	case slots <- struct{}{}:
-		return true
-	case <-time.After(wait):
-		return false
-	}
 }

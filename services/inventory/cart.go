@@ -13,7 +13,7 @@ import (
 )
 
 type cartHandler struct {
-	pool *pgxpool.Pool
+	pool, critical *pgxpool.Pool
 }
 
 type cartItem struct {

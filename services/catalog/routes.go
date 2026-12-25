@@ -8,6 +8,7 @@ import (
 	"blinkut/internal/config"
 	"blinkut/internal/outbox"
 	"blinkut/internal/rabbitmq"
+	"blinkut/internal/resilience"
 	"blinkut/internal/service"
 
 	"github.com/gofiber/fiber/v3"
@@ -23,6 +24,10 @@ func registerRoutes(app *fiber.App, r *service.Resources, cache *cache) error {
 		return err
 	}
 	maxPageSize, err := config.PositiveInt("CATALOG_MAX_PAGE_SIZE", 100)
+	if err != nil {
+		return err
+	}
+	reads, err := resilience.NewLimiter(resilience.Catalog)
 	if err != nil {
 		return err
 	}
@@ -52,9 +57,9 @@ func registerRoutes(app *fiber.App, r *service.Resources, cache *cache) error {
 		index.requestRecovery()
 		return c.SendStatus(fiber.StatusAccepted)
 	})
-	app.Get("/api/locations", h.locations(r.Config.ProxyTimeout))
-	app.Get("/api/products", h.nearbyProducts(index, int64(threshold), min(pageSize, maxPageSize), maxPageSize, r.Config.ProxyTimeout))
-	app.Get("/api/stores/:storeId/products", h.storeProducts(int64(threshold), min(pageSize, maxPageSize), maxPageSize, r.Config.ProxyTimeout))
-	app.Get("/api/categories", h.categories(r.Config.ProxyTimeout))
+	app.Get("/api/locations", reads.Handler, h.locations(r.Config.ProxyTimeout))
+	app.Get("/api/products", reads.Handler, h.nearbyProducts(index, int64(threshold), min(pageSize, maxPageSize), maxPageSize, r.Config.ProxyTimeout))
+	app.Get("/api/stores/:storeId/products", reads.Handler, h.storeProducts(int64(threshold), min(pageSize, maxPageSize), maxPageSize, r.Config.ProxyTimeout))
+	app.Get("/api/categories", reads.Handler, h.categories(r.Config.ProxyTimeout))
 	return nil
 }

@@ -70,7 +70,8 @@ func Load(service string) (Config, error) {
 		c.CatalogURL = cmp.Or(os.Getenv("CATALOG_URL"), "http://127.0.0.1:8083")
 		c.InventoryURL = cmp.Or(os.Getenv("INVENTORY_URL"), "http://127.0.0.1:8081")
 		c.CheckoutURL = cmp.Or(os.Getenv("CHECKOUT_URL"), "http://127.0.0.1:8082")
-		max, err := PositiveInt("PROXY_MAX_CONNS", 256)
+		// Above the catalog group's 500 requests in flight to one upstream.
+		max, err := PositiveInt("PROXY_MAX_CONNS", 512)
 		if err != nil {
 			return Config{}, err
 		}

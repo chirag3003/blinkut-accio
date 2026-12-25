@@ -116,7 +116,7 @@ func (h *cartHandler) cancel(c fiber.Ctx) error {
 	}
 	ctx := c.Context()
 	owner := customerID(c)
-	if err := withTx(ctx, h.pool, func(q *inventorydb.Queries) error {
+	if err := withTx(ctx, h.critical, func(q *inventorydb.Queries) error {
 		res, err := lockOwnedReservation(ctx, q, id, owner)
 		if err != nil {
 			return err

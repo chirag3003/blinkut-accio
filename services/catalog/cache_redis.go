@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 
+	"blinkut/internal/resilience"
+
 	goredis "github.com/redis/go-redis/v9"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
@@ -45,7 +47,7 @@ func (c *cache) startFlight(ctx context.Context, key string, load func(context.C
 		defer c.loading.Done()
 		ctx, cancel := context.WithTimeout(ctx, c.settings.fillTimeout)
 		defer cancel()
-		return load(ctx)
+		return resilience.Shared(ctx, load)
 	})
 }
 
@@ -54,6 +56,9 @@ func await[T any](ctx context.Context, flight <-chan singleflight.Result) (T, er
 	select {
 	case res := <-flight:
 		if res.Err != nil {
+			if errors.Is(res.Err, resilience.ErrOverloaded) {
+				resilience.Overloaded(ctx)
+			}
 			return zero, res.Err
 		}
 		return res.Val.(T), nil

@@ -150,14 +150,20 @@ Catalog). Gateway also reads `ALLOWED_ORIGIN` (default `http://localhost:3000`)
 and `EVAL_ENABLED` (default `false`). Internal routes use
 `INTERNAL_SECRET_<SERVICE>`. Timeouts take Go durations:
 `CONNECT_TIMEOUT=5s`, `HTTP_READ_TIMEOUT=5s`, `PROXY_TIMEOUT=3s`,
-`SHUTDOWN_TIMEOUT=10s`. Defaults: `REDIS_POOL_SIZE=10`, `PROXY_MAX_CONNS=256`.
+`SHUTDOWN_TIMEOUT=10s`. Defaults: `REDIS_POOL_SIZE=10`, `PROXY_MAX_CONNS=512`.
 
 Override pools per process using `PG_<WORKLOAD>_MAX`, e.g. `PG_CUSTOMER_MAX=35`.
 Defaults per replica: Gateway auth 10; Inventory customer/critical/background
 35/10/5; Checkout customer/payments/background 20/10/5; Catalog customer/background
 15/5; Notification ingestion/delivery 5/5. Two replicas each use up to 250
 connections. Compose defaults to `PG_MAX_CONNECTIONS=300`, leaving room for
-six dedicated relay connections and 44 operational connections.
+12 dedicated relay and projector connections and 38 operational connections.
+
+Each replica also bounds its in-flight requests per operation group (Flow 07
+§7.6) and answers the excess `429 SERVICE_OVERLOADED`. Override a group with
+`<GROUP>_CONCURRENCY`, `<GROUP>_QUEUE_SIZE` and `<GROUP>_QUEUE_TIMEOUT`, for
+`RESERVATION` (100, 200, 200ms), `CHECKOUT` (50, 100, 200ms), `CATALOG`
+(500, 500, 100ms), `ORDERS` (200, 200, 100ms) and `WEBHOOK` (100, 100, 200ms).
 
 ## Operator commands
 

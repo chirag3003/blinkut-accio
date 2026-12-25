@@ -7,6 +7,7 @@ import (
 	"io"
 	"net/http"
 	"os"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -17,6 +18,14 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 	"github.com/santhosh-tekuri/jsonschema/v6"
 )
+
+// roomy keeps load and race tests clear of load shedding, which resilience_test.go
+// covers. Later variables win, so a test can still set its own.
+var roomy = []string{
+	"RESERVATION_QUEUE_SIZE=10000", "RESERVATION_QUEUE_TIMEOUT=30s",
+	"CHECKOUT_QUEUE_SIZE=10000", "CHECKOUT_QUEUE_TIMEOUT=30s",
+	"ORDERS_QUEUE_SIZE=10000", "ORDERS_QUEUE_TIMEOUT=30s",
+}
 
 // Sale is one Catalog and n Inventory replicas, each behind its own Gateway
 // because a Gateway forwards to a single Inventory address.
@@ -38,11 +47,11 @@ func StartSale(t *testing.T, s *Stack, replicas int, env ...string) *Sale {
 	catalog := s.Start(t, "catalog", InternalAuthEnv()...)
 	sale := &Sale{Pool: pool}
 	for range replicas {
-		inventory := s.Start(t, "inventory", append(InternalAuthEnv(), env...)...)
-		gateway := s.Start(t, "gateway", append(InternalAuthEnv(),
-			"CATALOG_URL="+catalog.URL, "INVENTORY_URL="+inventory.URL, "EVAL_ENABLED=true",
-			"JWT_SIGNING_KEY_ID=sale-key", "JWT_SIGNING_KEY_FILE="+key, "PROXY_TIMEOUT=15s",
-			"RATE_LIMIT_CART_CHECKOUT_RATE=1000", "RATE_LIMIT_CART_CHECKOUT_BURST=1000")...)
+		inventory := s.Start(t, "inventory", slices.Concat(InternalAuthEnv(), roomy, env)...)
+		gateway := s.Start(t, "gateway", slices.Concat(InternalAuthEnv(), roomy, []string{
+			"CATALOG_URL=" + catalog.URL, "INVENTORY_URL=" + inventory.URL, "EVAL_ENABLED=true",
+			"JWT_SIGNING_KEY_ID=sale-key", "JWT_SIGNING_KEY_FILE=" + key, "PROXY_TIMEOUT=15s",
+			"RATE_LIMIT_CART_CHECKOUT_RATE=1000", "RATE_LIMIT_CART_CHECKOUT_BURST=1000"})...)
 		inventory.Restart(t, "JWKS_URL="+gateway.URL+"/.well-known/jwks.json")
 		sale.Inventories = append(sale.Inventories, inventory)
 		sale.Gateways = append(sale.Gateways, gateway)

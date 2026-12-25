@@ -88,6 +88,14 @@ func newMockProvider(pool *pgxpool.Pool) (*mockProvider, error) {
 	return p, nil
 }
 
+// on is the same provider using the pool of the work that calls it, so that a
+// checkout flood cannot take the connections that payments need.
+func (p *mockProvider) on(pool *pgxpool.Pool) *mockProvider {
+	scoped := *p
+	scoped.pool = pool
+	return &scoped
+}
+
 func (p *mockProvider) delay() time.Duration {
 	return p.minDelay + time.Duration(rand.Int64N(int64(p.maxDelay-p.minDelay)+1))
 }

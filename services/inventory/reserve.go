@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	"blinkut/internal/resilience"
 	"blinkut/internal/telemetry"
 	inventorydb "blinkut/services/inventory/db/generated"
 
@@ -43,7 +44,7 @@ func (s *reserver) reserve(ctx context.Context, userID uuid.UUID, key string, re
 	if err != nil {
 		return res, err
 	}
-	if replayed, err := idem.replay(ctx, inventorydb.New(s.pool), &res); replayed || err != nil {
+	if replayed, err := idem.replay(resilience.ReadOnly(ctx), inventorydb.New(s.pool), &res); replayed || err != nil {
 		return res, err
 	}
 	if req.StoreID == nil {

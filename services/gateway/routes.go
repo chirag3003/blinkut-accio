@@ -5,6 +5,7 @@ import (
 	"net/http"
 
 	"blinkut/internal/auth"
+	"blinkut/internal/resilience"
 	"blinkut/internal/service"
 
 	"github.com/gofiber/fiber/v3"
@@ -22,6 +23,15 @@ func registerRoutes(app *fiber.App, r *service.Resources) error {
 	checkout, err := newProxy(r.Config.CheckoutURL, r.Config)
 	if err != nil {
 		return fmt.Errorf("CHECKOUT_URL: %w", err)
+	}
+	var reservations, checkouts, catalogReads, orderReads *resilience.Limiter
+	for group, limiter := range map[resilience.Group]**resilience.Limiter{
+		resilience.Reservations: &reservations, resilience.Checkout: &checkouts,
+		resilience.Catalog: &catalogReads, resilience.Orders: &orderReads,
+	} {
+		if *limiter, err = resilience.NewLimiter(group); err != nil {
+			return err
+		}
 	}
 	signer, err := loadSigner(r.Config)
 	if err != nil {
@@ -61,12 +71,12 @@ func registerRoutes(app *fiber.App, r *service.Resources) error {
 	catalogLimit := limits.middleware("catalog")
 
 	app.Get("/healthz/catalog", catalog.forward("/healthz"))
-	app.Get("/api/locations", catalogLimit, catalog.forward("/api/locations"))
-	app.Get("/api/products", catalogLimit, catalog.forward("/api/products"))
-	app.Get("/api/stores/:storeId/products", catalogLimit, func(c fiber.Ctx) error {
+	app.Get("/api/locations", catalogLimit, catalogReads.Handler, catalog.forward("/api/locations"))
+	app.Get("/api/products", catalogLimit, catalogReads.Handler, catalog.forward("/api/products"))
+	app.Get("/api/stores/:storeId/products", catalogLimit, catalogReads.Handler, func(c fiber.Ctx) error {
 		return catalog.do(c, "/api/stores/"+c.Params("storeId")+"/products")
 	})
-	app.Get("/api/categories", catalogLimit, catalog.forward("/api/categories"))
+	app.Get("/api/categories", catalogLimit, catalogReads.Handler, catalog.forward("/api/categories"))
 	app.Get("/.well-known/jwks.json", jwksHandler(signer))
 	(&signIn{
 		cfg:             signInCfg,
@@ -77,12 +87,12 @@ func registerRoutes(app *fiber.App, r *service.Resources) error {
 		requireCustomer: requireCustomer,
 		proxies:         rateLimitCfg.TrustedProxies,
 	}).register(app)
-	app.Post("/api/cart/reserve", requireCustomer, cartCheckoutLimit, inventory.forward("/api/cart/reserve"))
+	app.Post("/api/cart/reserve", requireCustomer, cartCheckoutLimit, reservations.Handler, inventory.forward("/api/cart/reserve"))
 	app.Get("/api/cart", requireCustomer, cartCheckoutLimit, inventory.forward("/api/cart"))
 	app.Patch("/api/cart/reservations/:id", requireCustomer, cartCheckoutLimit, inventory.forwardParam("/api/cart/reservations/", "id"))
 	app.Delete("/api/cart/reservations/:id", requireCustomer, cartCheckoutLimit, inventory.forwardParam("/api/cart/reservations/", "id"))
-	app.Post("/api/checkout", requireCustomer, cartCheckoutLimit, checkout.forward("/api/checkout"))
-	app.Get("/api/orders/:id", requireCustomer, ordersLimit, checkout.forwardParam("/api/orders/", "id"))
+	app.Post("/api/checkout", requireCustomer, cartCheckoutLimit, checkouts.Handler, checkout.forward("/api/checkout"))
+	app.Get("/api/orders/:id", requireCustomer, ordersLimit, orderReads.Handler, checkout.forwardParam("/api/orders/", "id"))
 
 	if r.Config.EvalEnabled {
 		eval := &evalHandler{

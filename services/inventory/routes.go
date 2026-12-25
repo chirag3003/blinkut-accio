@@ -9,6 +9,7 @@ import (
 	"blinkut/internal/config"
 	"blinkut/internal/outbox"
 	"blinkut/internal/rabbitmq"
+	"blinkut/internal/resilience"
 	"blinkut/internal/service"
 
 	"github.com/gofiber/fiber/v3"
@@ -43,6 +44,10 @@ func registerRoutes(app *fiber.App, r *service.Resources) error {
 	if err != nil {
 		return err
 	}
+	reservations, err := resilience.NewLimiter(resilience.Reservations)
+	if err != nil {
+		return err
+	}
 	ctx, stop := context.WithCancel(context.Background())
 	verifier := auth.NewJWKSVerifier(ctx, auth.VerifierConfig{
 		JWKSURL:            r.Config.JWKSURL,
@@ -73,8 +78,9 @@ func registerRoutes(app *fiber.App, r *service.Resources) error {
 	app.Post("/internal/reservations/:id/expire", internalAuth.Allow("checkout"), handoff.expire)
 
 	reserve := &reserver{pool: r.Pools["customer"], ttl: reservationTTL, keyTTL: keyTTL}
-	app.Post("/api/cart/reserve", auth.RequireCustomer(verifier), reserve.handle)
-	cart := &cartHandler{pool: r.Pools["customer"]}
+	app.Post("/api/cart/reserve", auth.RequireCustomer(verifier), reservations.Handler, reserve.handle)
+	// A cancel is a Reservation Release, so it keeps the critical pool.
+	cart := &cartHandler{pool: r.Pools["customer"], critical: r.Pools["critical"]}
 	app.Get("/api/cart", auth.RequireCustomer(verifier), cart.read)
 	app.Patch("/api/cart/reservations/:id", auth.RequireCustomer(verifier), cart.changeQuantity)
 	app.Delete("/api/cart/reservations/:id", auth.RequireCustomer(verifier), cart.cancel)
