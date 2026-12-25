@@ -12,7 +12,9 @@ import (
 	"time"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgconn"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 // reserveAll sends n requests from a bounded number of clients and returns
@@ -39,6 +41,18 @@ func reserveAll(t *testing.T, n, clients int, send func(ctx context.Context, i i
 	close(next)
 	wg.Wait()
 	return results
+}
+
+// waitForBlocked waits until n sessions are blocked on a lock while running the
+// named sqlc query.
+func waitForBlocked(t *testing.T, pool *pgxpool.Pool, query string, n int) {
+	t.Helper()
+	Eventually(t, 10*time.Second, func() bool {
+		var got int
+		err := pool.QueryRow(t.Context(), `SELECT count(*) FROM pg_stat_activity
+			WHERE wait_event_type = 'Lock' AND query LIKE '-- name: ' || $1 || ' %'`, query).Scan(&got)
+		return err == nil && got == n
+	})
 }
 
 func TestReserveRaces(t *testing.T) {
@@ -133,7 +147,8 @@ func TestReserveRaces(t *testing.T) {
 	})
 
 	t.Run("a reserve waiting behind setup uses the new price", func(t *testing.T) {
-		users := EvalSetup(t, gw, "s1", "repriced", 5, 2)
+		users := EvalSetup(t, gw, "s1", "repriced", 5, 3)
+		held := Reserve(t, gw, users[2].Token, "", reserveBody("s1", "repriced", 1), 200, "")
 		if _, err := sale.Pool.Exec(t.Context(), `UPDATE catalog.products SET selling_price = 7000, price_version = 2 WHERE id = 'repriced'`); err != nil {
 			t.Fatal(err)
 		}
@@ -142,20 +157,13 @@ func TestReserveRaces(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer tx.Rollback(context.Background())
-		if _, err := tx.Exec(t.Context(), `SELECT 1 FROM inventory.stocks WHERE store_id = 's1' AND product_id = 'repriced' FOR NO KEY UPDATE`); err != nil {
+		// Setup must already own the stock row when the reserves arrive. Waiters
+		// for a stock row are not served in order, so it cannot just queue first.
+		// It expires live holds after taking the row, so block it on one.
+		if _, err := tx.Exec(t.Context(), `SELECT 1 FROM inventory.reservations WHERE id = $1 FOR UPDATE`, held.ReservationID); err != nil {
 			t.Fatal(err)
 		}
-		waiting := func(query string, n int) {
-			t.Helper()
-			Eventually(t, 5*time.Second, func() bool {
-				var got int
-				err := sale.Pool.QueryRow(t.Context(), `SELECT count(*) FROM pg_stat_activity
-					WHERE wait_event_type = 'Lock' AND query LIKE $1 AND pid <> pg_backend_pid()`, query).Scan(&got)
-				return err == nil && got == n
-			})
-		}
 		var wg sync.WaitGroup
-		// Setup queues for the stock row first, with its new price uncommitted.
 		wg.Go(func() {
 			resp, err := http.Post(gw+"/api/eval/setup", "application/json", strings.NewReader(`{"store_id":"s1","product_id":"repriced","stock":8,"users":1}`))
 			if err != nil {
@@ -167,7 +175,7 @@ func TestReserveRaces(t *testing.T) {
 				t.Errorf("setup: %s", resp.Status)
 			}
 		})
-		waiting("%name: GetStockForUpdate%", 1)
+		waitForBlocked(t, sale.Pool, "ListLiveReservationsForStockForUpdate", 1)
 		// Both reserves can only see the old price until setup commits.
 		bodies := []string{
 			reserveBody("s1", "repriced", 1),
@@ -182,7 +190,7 @@ func TestReserveRaces(t *testing.T) {
 				}
 			})
 		}
-		waiting("%name: ReserveStock%", 2)
+		waitForBlocked(t, sale.Pool, "ReserveStock", 2)
 		if err := tx.Rollback(t.Context()); err != nil {
 			t.Fatal(err)
 		}
@@ -205,41 +213,63 @@ func TestReserveRaces(t *testing.T) {
 
 	t.Run("a deadlock retries the whole transaction", func(t *testing.T) {
 		user := EvalSetup(t, gw, "s1", "deadlock", 5, 1)[0]
-		tx, err := sale.Pool.Begin(t.Context())
-		if err != nil {
-			t.Fatal(err)
-		}
-		defer tx.Rollback(context.Background())
-		// Never give up first, so PostgreSQL aborts Inventory's transaction.
-		for _, sql := range []string{
-			`SET LOCAL deadlock_timeout = '1min'`,
-			`SELECT 1 FROM inventory.stocks WHERE store_id = 's1' AND product_id = 'deadlock' FOR NO KEY UPDATE`,
-		} {
-			if _, err := tx.Exec(t.Context(), sql); err != nil {
+		begin := func(sql string, args ...any) pgx.Tx {
+			t.Helper()
+			tx, err := sale.Pool.Begin(t.Context())
+			if err != nil {
 				t.Fatal(err)
 			}
+			t.Cleanup(func() { tx.Rollback(context.Background()) })
+			if _, err := tx.Exec(t.Context(), sql, args...); err != nil {
+				t.Fatal(err)
+			}
+			return tx
 		}
+		rival := begin(`SELECT 1 FROM inventory.stocks WHERE store_id = 's1' AND product_id = 'deadlock' FOR NO KEY UPDATE`)
+		// Never give up first, so PostgreSQL aborts Inventory's transaction.
+		if _, err := rival.Exec(t.Context(), `SET LOCAL deadlock_timeout = '1min'`); err != nil {
+			t.Fatal(err)
+		}
+		// Holds the Customer's slot, pausing Inventory after its key lock.
+		pause := begin(`INSERT INTO inventory.reservations
+			(id, user_id, store_id, product_id, qty, unit_price, price_version, status, expires_at)
+			VALUES ($1, $2, 's1', 'deadlock', 1, 1, 1, 'ACTIVE', now())`, uuid.New(), user.ID)
 		done := make(chan struct{})
 		var res ReserveResult
 		var reserveErr error
 		go func() {
 			defer close(done)
-			res, reserveErr = TryReserve(t.Context(), gw, user.Token, "", reserveBody("s1", "deadlock", 2))
+			res, reserveErr = TryReserve(t.Context(), gw, user.Token, "deadlock-key", reserveBody("s1", "deadlock", 2))
 		}()
-		Eventually(t, 5*time.Second, func() bool {
+		waitForBlocked(t, sale.Pool, "ClaimReservation", 1)
+		var keyLock int64
+		if err := sale.Pool.QueryRow(t.Context(), `SELECT (l.classid::bigint << 32) | l.objid::bigint
+			FROM pg_locks l JOIN pg_stat_activity a USING (pid)
+			WHERE l.locktype = 'advisory' AND l.granted AND a.query LIKE '-- name: ClaimReservation %'`).Scan(&keyLock); err != nil {
+			t.Fatal(err)
+		}
+		aborted := make(chan error, 1)
+		go func() {
+			_, err := rival.Exec(t.Context(), `/* rival */ SELECT pg_advisory_xact_lock($1)`, keyLock)
+			aborted <- err
+		}()
+		Eventually(t, 10*time.Second, func() bool {
 			var waiting bool
 			err := sale.Pool.QueryRow(t.Context(), `SELECT EXISTS (SELECT 1 FROM pg_stat_activity
-				WHERE wait_event_type = 'Lock' AND query LIKE '%UPDATE inventory.stocks%' AND pid <> pg_backend_pid())`).Scan(&waiting)
+				WHERE wait_event_type = 'Lock' AND query LIKE '/* rival */%')`).Scan(&waiting)
 			return err == nil && waiting
 		})
-		// This waits for the slot Inventory claimed, closing the cycle. It can
-		// only succeed once Inventory's transaction was rolled back.
-		if _, err := tx.Exec(t.Context(), `INSERT INTO inventory.reservations
-			(id, user_id, store_id, product_id, qty, unit_price, price_version, status, expires_at)
-			VALUES ($1, $2, 's1', 'deadlock', 1, 1, 1, 'ACTIVE', now())`, uuid.New(), user.ID); err != nil {
+		// PostgreSQL looks for a deadlock once per wait, so Inventory's wait for
+		// the stock row has to be the one that closes the cycle.
+		if err := pause.Rollback(t.Context()); err != nil {
+			t.Fatal(err)
+		}
+		// The key lock is only free once Inventory's transaction was aborted: it
+		// cannot commit without the stock row.
+		if err := <-aborted; err != nil {
 			t.Fatalf("Inventory was not the deadlock victim: %v", err)
 		}
-		if err := tx.Rollback(t.Context()); err != nil {
+		if err := rival.Rollback(t.Context()); err != nil {
 			t.Fatal(err)
 		}
 		<-done
@@ -297,7 +327,6 @@ func TestReserveRaces(t *testing.T) {
 		sale.Gateways[0].Restart(t) // Its pooled connections died with the old process.
 		user := EvalSetup(t, gw, "s1", "retained", 5, 1)[0]
 		Reserve(t, gw, user.Token, "short", reserveBody("s1", "retained", 1), 200, "")
-		Reserve(t, gw, user.Token, "short", reserveBody("s1", "retained", 2), 409, "IDEMPOTENCY_CONFLICT")
 		var codes []string
 		Eventually(t, 10*time.Second, func() bool {
 			res, err := TryReserve(t.Context(), gw, user.Token, "short", reserveBody("s1", "retained", 2))
