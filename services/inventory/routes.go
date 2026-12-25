@@ -29,6 +29,10 @@ func registerRoutes(app *fiber.App, r *service.Resources) error {
 	if err != nil {
 		return err
 	}
+	expiry, err := newSweeper(r.Pools["background"])
+	if err != nil {
+		return err
+	}
 	ctx, stop := context.WithCancel(context.Background())
 	verifier := auth.NewJWKSVerifier(ctx, auth.VerifierConfig{
 		JWKSURL:            r.Config.JWKSURL,
@@ -39,6 +43,7 @@ func registerRoutes(app *fiber.App, r *service.Resources) error {
 	})
 	var workers sync.WaitGroup
 	workers.Go(func() { deleteExpiredKeys(ctx, r.Pools["background"], keyCleanupInterval) })
+	workers.Go(func() { expiry.run(ctx) })
 	app.Hooks().OnPostShutdown(func(error) error {
 		stop()
 		workers.Wait()

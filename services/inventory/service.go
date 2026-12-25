@@ -5,11 +5,9 @@ import (
 	"errors"
 	"time"
 
-	"blinkut/internal/events"
 	"blinkut/internal/telemetry"
 	inventorydb "blinkut/services/inventory/db/generated"
 
-	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -113,29 +111,19 @@ func seedEvalStockTx(ctx context.Context, q *inventorydb.Queries, in seedEvalInp
 	if err != nil {
 		return seedEvalResult{}, err
 	}
-
-	avail := stockRow.Available
-	ver := stockRow.Version
-	for _, r := range live {
-		rows, err := q.ExpireReservation(ctx, r.ID)
-		if err != nil {
-			return seedEvalResult{}, err
-		}
-		if rows == 0 {
-			continue
-		}
-		avail += r.Qty
-		ver++
-		env, err := events.NewReservationExpired(in.StoreID, in.Product.ID, ver, uuid.UUID(r.ID.Bytes), r.Qty, avail, corrID, now)
-		if err != nil {
-			return seedEvalResult{}, err
-		}
-		if err := insertInventoryOutbox(ctx, q, env, events.RoutingReservationExpired); err != nil {
+	for _, id := range live {
+		if err := expireReservation(ctx, q, id.Bytes, false); err != nil {
 			return seedEvalResult{}, err
 		}
 	}
-
-	ver++
+	expired, err := q.GetStockForUpdate(ctx, inventorydb.GetStockForUpdateParams{
+		StoreID:   in.StoreID,
+		ProductID: in.Product.ID,
+	})
+	if err != nil {
+		return seedEvalResult{}, err
+	}
+	ver := expired.Version + 1
 	total := in.Stock + stockRow.Sold
 	if err := q.SetResetStock(ctx, inventorydb.SetResetStockParams{
 		StoreID:      in.StoreID,

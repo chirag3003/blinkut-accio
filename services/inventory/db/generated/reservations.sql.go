@@ -46,6 +46,77 @@ func (q *Queries) BindReservation(ctx context.Context, arg BindReservationParams
 	return payment_deadline, err
 }
 
+const claimDueActiveReservations = `-- name: ClaimDueActiveReservations :many
+SELECT id, store_id, product_id
+FROM inventory.reservations
+WHERE status = 'ACTIVE' AND expires_at <= now()
+ORDER BY expires_at, id
+LIMIT $1
+FOR UPDATE SKIP LOCKED
+`
+
+type ClaimDueActiveReservationsRow struct {
+	ID        pgtype.UUID
+	StoreID   string
+	ProductID string
+}
+
+// SKIP LOCKED leaves rows another sweeper or request holds to their owner.
+func (q *Queries) ClaimDueActiveReservations(ctx context.Context, batchSize int32) ([]ClaimDueActiveReservationsRow, error) {
+	rows, err := q.db.Query(ctx, claimDueActiveReservations, batchSize)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ClaimDueActiveReservationsRow
+	for rows.Next() {
+		var i ClaimDueActiveReservationsRow
+		if err := rows.Scan(&i.ID, &i.StoreID, &i.ProductID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const claimDuePendingReservations = `-- name: ClaimDuePendingReservations :many
+SELECT id, store_id, product_id
+FROM inventory.reservations
+WHERE status = 'PAYMENT_PENDING' AND payment_deadline <= now()
+ORDER BY payment_deadline, id
+LIMIT $1
+FOR UPDATE SKIP LOCKED
+`
+
+type ClaimDuePendingReservationsRow struct {
+	ID        pgtype.UUID
+	StoreID   string
+	ProductID string
+}
+
+func (q *Queries) ClaimDuePendingReservations(ctx context.Context, batchSize int32) ([]ClaimDuePendingReservationsRow, error) {
+	rows, err := q.db.Query(ctx, claimDuePendingReservations, batchSize)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ClaimDuePendingReservationsRow
+	for rows.Next() {
+		var i ClaimDuePendingReservationsRow
+		if err := rows.Scan(&i.ID, &i.StoreID, &i.ProductID); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const claimReservation = `-- name: ClaimReservation :execrows
 INSERT INTO inventory.reservations (
     id, user_id, store_id, product_id, qty, unit_price, price_version, status, expires_at
@@ -87,22 +158,46 @@ func (q *Queries) ClaimReservation(ctx context.Context, arg ClaimReservationPara
 	return result.RowsAffected(), nil
 }
 
-const expireReservation = `-- name: ExpireReservation :execrows
-UPDATE inventory.reservations
-SET status = 'EXPIRED', updated_at = now()
-WHERE id = $1 AND status IN ('ACTIVE', 'PAYMENT_PENDING')
+const endReservation = `-- name: EndReservation :one
+WITH live AS MATERIALIZED (
+    SELECT h.id AS live_id, h.status AS live_status, h.expires_at, h.payment_deadline
+    FROM inventory.reservations h
+    WHERE h.id = $3 AND h.status IN ('ACTIVE', 'PAYMENT_PENDING')
+    FOR NO KEY UPDATE
+)
+UPDATE inventory.reservations r
+SET status = $1, updated_at = clock_timestamp()
+FROM live
+WHERE r.id = live.live_id
+  AND (NOT $2::boolean
+       OR CASE live.live_status WHEN 'ACTIVE' THEN live.expires_at ELSE live.payment_deadline END <= clock_timestamp())
+RETURNING r.store_id, r.product_id, r.qty
 `
 
-func (q *Queries) ExpireReservation(ctx context.Context, id pgtype.UUID) (int64, error) {
-	result, err := q.db.Exec(ctx, expireReservation, id)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+type EndReservationParams struct {
+	Status    string
+	OnlyIfDue bool
+	ID        pgtype.UUID
+}
+
+type EndReservationRow struct {
+	StoreID   string
+	ProductID string
+	Qty       int64
+}
+
+// The only way out of a live status. No row means another transition won, or
+// only_if_due was asked of a hold that is not overdue. The clock is read after
+// the row lock is granted.
+func (q *Queries) EndReservation(ctx context.Context, arg EndReservationParams) (EndReservationRow, error) {
+	row := q.db.QueryRow(ctx, endReservation, arg.Status, arg.OnlyIfDue, arg.ID)
+	var i EndReservationRow
+	err := row.Scan(&i.StoreID, &i.ProductID, &i.Qty)
+	return i, err
 }
 
 const listLiveReservationsForStockForUpdate = `-- name: ListLiveReservationsForStockForUpdate :many
-SELECT id, qty
+SELECT id
 FROM inventory.reservations
 WHERE store_id = $1 AND product_id = $2 AND status IN ('ACTIVE', 'PAYMENT_PENDING')
 ORDER BY id
@@ -114,24 +209,19 @@ type ListLiveReservationsForStockForUpdateParams struct {
 	ProductID string
 }
 
-type ListLiveReservationsForStockForUpdateRow struct {
-	ID  pgtype.UUID
-	Qty int64
-}
-
-func (q *Queries) ListLiveReservationsForStockForUpdate(ctx context.Context, arg ListLiveReservationsForStockForUpdateParams) ([]ListLiveReservationsForStockForUpdateRow, error) {
+func (q *Queries) ListLiveReservationsForStockForUpdate(ctx context.Context, arg ListLiveReservationsForStockForUpdateParams) ([]pgtype.UUID, error) {
 	rows, err := q.db.Query(ctx, listLiveReservationsForStockForUpdate, arg.StoreID, arg.ProductID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []ListLiveReservationsForStockForUpdateRow
+	var items []pgtype.UUID
 	for rows.Next() {
-		var i ListLiveReservationsForStockForUpdateRow
-		if err := rows.Scan(&i.ID, &i.Qty); err != nil {
+		var id pgtype.UUID
+		if err := rows.Scan(&id); err != nil {
 			return nil, err
 		}
-		items = append(items, i)
+		items = append(items, id)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -141,12 +231,13 @@ func (q *Queries) ListLiveReservationsForStockForUpdate(ctx context.Context, arg
 
 const lockLiveReservation = `-- name: LockLiveReservation :one
 WITH live AS MATERIALIZED (
-    SELECT id, store_id, qty, status, expires_at
+    SELECT id, store_id, qty, status, expires_at, payment_deadline
     FROM inventory.reservations
     WHERE user_id = $1 AND product_id = $2 AND status IN ('ACTIVE', 'PAYMENT_PENDING')
     FOR UPDATE
 )
-SELECT id, store_id, qty, status, (expires_at <= clock_timestamp())::boolean AS overdue
+SELECT id, store_id, qty, status,
+    COALESCE(CASE status WHEN 'ACTIVE' THEN expires_at ELSE payment_deadline END <= clock_timestamp(), FALSE)::boolean AS overdue
 FROM live
 `
 
@@ -163,7 +254,8 @@ type LockLiveReservationRow struct {
 	Overdue bool
 }
 
-// The outer query reads the clock after the row lock is granted.
+// The outer query reads the clock after the row lock is granted. A pending
+// payment is overdue at its payment deadline, not at the original one.
 func (q *Queries) LockLiveReservation(ctx context.Context, arg LockLiveReservationParams) (LockLiveReservationRow, error) {
 	row := q.db.QueryRow(ctx, lockLiveReservation, arg.UserID, arg.ProductID)
 	var i LockLiveReservationRow

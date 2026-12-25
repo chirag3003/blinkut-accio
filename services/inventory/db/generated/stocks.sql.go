@@ -116,6 +116,35 @@ func (q *Queries) ReserveStock(ctx context.Context, arg ReserveStockParams) (Res
 	return i, err
 }
 
+const returnStock = `-- name: ReturnStock :one
+UPDATE inventory.stocks
+SET available = available + $1,
+    reserved = reserved - $1,
+    version = version + 1,
+    updated_at = clock_timestamp()
+WHERE store_id = $2 AND product_id = $3
+RETURNING available, version
+`
+
+type ReturnStockParams struct {
+	Qty       int64
+	StoreID   string
+	ProductID string
+}
+
+type ReturnStockRow struct {
+	Available int64
+	Version   int64
+}
+
+// Gives the units of an ended reservation back. Call only after EndReservation.
+func (q *Queries) ReturnStock(ctx context.Context, arg ReturnStockParams) (ReturnStockRow, error) {
+	row := q.db.QueryRow(ctx, returnStock, arg.Qty, arg.StoreID, arg.ProductID)
+	var i ReturnStockRow
+	err := row.Scan(&i.Available, &i.Version)
+	return i, err
+}
+
 const setResetStock = `-- name: SetResetStock :exec
 UPDATE inventory.stocks
 SET total_stocked = $3,

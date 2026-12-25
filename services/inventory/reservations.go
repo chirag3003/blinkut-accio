@@ -2,11 +2,13 @@ package main
 
 import (
 	"context"
+	"errors"
 	"time"
 
 	inventorydb "blinkut/services/inventory/db/generated"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
@@ -14,6 +16,17 @@ import (
 // or pgx.ErrNoRows. Overdue is judged by the database clock after the lock.
 func lockLiveReservation(ctx context.Context, q *inventorydb.Queries, userID uuid.UUID, productID string) (inventorydb.LockLiveReservationRow, error) {
 	return q.LockLiveReservation(ctx, inventorydb.LockLiveReservationParams{UserID: pgUUID(userID), ProductID: productID})
+}
+
+// endReservation moves a live reservation to a final status. ok is false if it
+// was no longer live, or onlyIfDue and not overdue. Only the caller that gets
+// true may move its units.
+func endReservation(ctx context.Context, q *inventorydb.Queries, id uuid.UUID, status string, onlyIfDue bool) (ended inventorydb.EndReservationRow, ok bool, err error) {
+	ended, err = q.EndReservation(ctx, inventorydb.EndReservationParams{ID: pgUUID(id), Status: status, OnlyIfDue: onlyIfDue})
+	if errors.Is(err, pgx.ErrNoRows) {
+		return ended, false, nil
+	}
+	return ended, err == nil, err
 }
 
 type newReservation struct {

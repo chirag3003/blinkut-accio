@@ -47,3 +47,11 @@ func insertStockReservedOutbox(ctx context.Context, q *inventorydb.Queries, stor
 	}
 	return insertInventoryOutbox(ctx, q, env, events.RoutingStockReserved)
 }
+
+func insertReservationExpiredOutbox(ctx context.Context, q *inventorydb.Queries, storeID, productID string, stock stockLevel, reservationID uuid.UUID, qty int64, corrID string, now time.Time) error {
+	env, err := events.NewReservationExpired(storeID, productID, stock.Version, reservationID, qty, stock.Available, corrID, now)
+	if err != nil {
+		return err
+	}
+	return insertInventoryOutbox(ctx, q, env, events.RoutingReservationExpired)
+}

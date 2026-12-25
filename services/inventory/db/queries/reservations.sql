@@ -1,12 +1,14 @@
 -- name: LockLiveReservation :one
--- The outer query reads the clock after the row lock is granted.
+-- The outer query reads the clock after the row lock is granted. A pending
+-- payment is overdue at its payment deadline, not at the original one.
 WITH live AS MATERIALIZED (
-    SELECT id, store_id, qty, status, expires_at
+    SELECT id, store_id, qty, status, expires_at, payment_deadline
     FROM inventory.reservations
     WHERE user_id = $1 AND product_id = $2 AND status IN ('ACTIVE', 'PAYMENT_PENDING')
     FOR UPDATE
 )
-SELECT id, store_id, qty, status, (expires_at <= clock_timestamp())::boolean AS overdue
+SELECT id, store_id, qty, status,
+    COALESCE(CASE status WHEN 'ACTIVE' THEN expires_at ELSE payment_deadline END <= clock_timestamp(), FALSE)::boolean AS overdue
 FROM live;
 
 -- name: ClaimReservation :execrows
@@ -22,16 +24,46 @@ VALUES (
 ON CONFLICT (user_id, product_id) WHERE status IN ('ACTIVE', 'PAYMENT_PENDING') DO NOTHING;
 
 -- name: ListLiveReservationsForStockForUpdate :many
-SELECT id, qty
+SELECT id
 FROM inventory.reservations
 WHERE store_id = $1 AND product_id = $2 AND status IN ('ACTIVE', 'PAYMENT_PENDING')
 ORDER BY id
 FOR UPDATE;
 
--- name: ExpireReservation :execrows
-UPDATE inventory.reservations
-SET status = 'EXPIRED', updated_at = now()
-WHERE id = $1 AND status IN ('ACTIVE', 'PAYMENT_PENDING');
+-- name: EndReservation :one
+-- The only way out of a live status. No row means another transition won, or
+-- only_if_due was asked of a hold that is not overdue. The clock is read after
+-- the row lock is granted.
+WITH live AS MATERIALIZED (
+    SELECT h.id AS live_id, h.status AS live_status, h.expires_at, h.payment_deadline
+    FROM inventory.reservations h
+    WHERE h.id = @id AND h.status IN ('ACTIVE', 'PAYMENT_PENDING')
+    FOR NO KEY UPDATE
+)
+UPDATE inventory.reservations r
+SET status = @status, updated_at = clock_timestamp()
+FROM live
+WHERE r.id = live.live_id
+  AND (NOT @only_if_due::boolean
+       OR CASE live.live_status WHEN 'ACTIVE' THEN live.expires_at ELSE live.payment_deadline END <= clock_timestamp())
+RETURNING r.store_id, r.product_id, r.qty;
+
+-- name: ClaimDueActiveReservations :many
+-- SKIP LOCKED leaves rows another sweeper or request holds to their owner.
+SELECT id, store_id, product_id
+FROM inventory.reservations
+WHERE status = 'ACTIVE' AND expires_at <= now()
+ORDER BY expires_at, id
+LIMIT @batch_size
+FOR UPDATE SKIP LOCKED;
+
+-- name: ClaimDuePendingReservations :many
+SELECT id, store_id, product_id
+FROM inventory.reservations
+WHERE status = 'PAYMENT_PENDING' AND payment_deadline <= now()
+ORDER BY payment_deadline, id
+LIMIT @batch_size
+FOR UPDATE SKIP LOCKED;
 
 -- name: RepriceReservation :exec
 UPDATE inventory.reservations

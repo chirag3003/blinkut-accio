@@ -21,6 +21,16 @@ SET total_stocked = $3,
     updated_at = now()
 WHERE store_id = $1 AND product_id = $2;
 
+-- name: ReturnStock :one
+-- Gives the units of an ended reservation back. Call only after EndReservation.
+UPDATE inventory.stocks
+SET available = available + @qty,
+    reserved = reserved - @qty,
+    version = version + 1,
+    updated_at = clock_timestamp()
+WHERE store_id = @store_id AND product_id = @product_id
+RETURNING available, version;
+
 -- name: ReserveStock :one
 -- The only decision on whether a hold fits. No row means insufficient stock.
 UPDATE inventory.stocks
