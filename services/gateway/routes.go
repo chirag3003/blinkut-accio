@@ -61,5 +61,5 @@ func registerRoutes(app *fiber.App, r *service.Resources) error {
 		}
 		app.Post("/api/eval/setup", eval.setup)
 	}
-	return nil
+	return registerWebhook(app, r.Config)
 }

@@ -7,6 +7,7 @@ import (
 	"blinkut/internal/auth"
 	"blinkut/internal/config"
 	"blinkut/internal/service"
+	"blinkut/internal/webhook"
 
 	"github.com/gofiber/fiber/v3"
 )
@@ -20,6 +21,12 @@ func registerRoutes(app *fiber.App, r *service.Resources) error {
 	if err != nil {
 		return err
 	}
+
+	receive, err := receiveWebhook(r.Pools["payments"], r.Config.ProxyTimeout)
+	if err != nil {
+		return err
+	}
+	app.Post(webhook.Path, receive)
 
 	vCtx, stopVerifier := context.WithCancel(context.Background())
 	verifier := auth.NewJWKSVerifier(vCtx, auth.VerifierConfig{

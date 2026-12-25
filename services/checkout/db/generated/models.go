@@ -110,3 +110,21 @@ type CheckoutSaga struct {
 	CreatedAt        pgtype.Timestamptz
 	UpdatedAt        pgtype.Timestamptz
 }
+
+type CheckoutWebhookInbox struct {
+	EventID          string
+	EventType        string
+	OrderID          string
+	PaymentAttemptID string
+	PaymentID        string
+	Payload          []byte
+	CorrelationID    string
+	Status           string
+	AttemptCount     int32
+	NextRetryAt      pgtype.Timestamptz
+	LeaseOwner       pgtype.UUID
+	LeaseExpiresAt   pgtype.Timestamptz
+	LastError        pgtype.Text
+	ReceivedAt       pgtype.Timestamptz
+	ProcessedAt      pgtype.Timestamptz
+}

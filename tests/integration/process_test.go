@@ -57,6 +57,9 @@ func (p *Process) start(t *testing.T) {
 	if p.name == "gateway" {
 		cmd.Env = append(cmd.Env, s.gatewayDefaults...)
 	}
+	if p.name == "checkout" {
+		cmd.Env = append(cmd.Env, "PAYMENT_WEBHOOK_SECRET="+webhookSecret)
+	}
 	// For duplicate keys the last value wins, so explicit variables override.
 	cmd.Env = append(cmd.Env, p.env...)
 	if err := cmd.Start(); err != nil {
