@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/signal"
 	"syscall"
-	"time"
 
 	"blinkut/internal/config"
 	"blinkut/internal/postgres"
@@ -17,7 +16,6 @@ import (
 	"blinkut/internal/telemetry"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-	amqp "github.com/rabbitmq/amqp091-go"
 	goredis "github.com/redis/go-redis/v9"
 	"go.opentelemetry.io/otel"
 )
@@ -26,7 +24,7 @@ type Resources struct {
 	Config   config.Config
 	Pools    map[string]*pgxpool.Pool
 	Redis    *goredis.Client
-	RabbitMQ *amqp.Connection
+	RabbitMQ *rabbitmq.Client
 }
 
 type Run func(context.Context, *Resources) error
@@ -71,11 +69,10 @@ func start(name string, run Run) error {
 		defer r.Redis.Close()
 	}
 	if cfg.RabbitMQURL != "" {
-		r.RabbitMQ, err = rabbitmq.Open(cfg.RabbitMQURL, cfg.ConnectTimeout)
+		r.RabbitMQ, err = rabbitmq.New(cfg.RabbitMQURL, cfg.ConnectTimeout, cfg.RabbitMQReconnectMax)
 		if err != nil {
 			return err
 		}
-		defer func() { r.RabbitMQ.CloseDeadline(time.Now().Add(cfg.ShutdownTimeout)) }()
 	}
 	startup.End()
 	starts, err := otel.Meter("blinkut").Int64Counter("service.starts")

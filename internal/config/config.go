@@ -37,6 +37,7 @@ type Config struct {
 	JWKSRefreshInterval    time.Duration
 	JWKSUnknownKeyCooldown time.Duration
 	InternalSecrets        map[string]string
+	RabbitMQReconnectMax   time.Duration
 }
 
 var knownServices = []string{"gateway", "inventory", "checkout", "catalog", "notification"}
@@ -48,6 +49,7 @@ func Load(service string) (Config, error) {
 		ShutdownTimeout:        10 * time.Second,
 		ReadTimeout:            5 * time.Second,
 		ProxyTimeout:           3 * time.Second,
+		RabbitMQReconnectMax:   5 * time.Second,
 		EvalCleanupInterval:    time.Minute,
 		JWTSigningKeyID:        cmp.Or(os.Getenv("JWT_SIGNING_KEY_ID"), "blinkut-key-01"),
 		JWTSigningKeyFile:      os.Getenv("JWT_SIGNING_KEY_FILE"),
@@ -135,6 +137,7 @@ func Load(service string) (Config, error) {
 		"SHUTDOWN_TIMEOUT":          &c.ShutdownTimeout,
 		"HTTP_READ_TIMEOUT":         &c.ReadTimeout,
 		"PROXY_TIMEOUT":             &c.ProxyTimeout,
+		"RABBITMQ_RECONNECT_MAX":    &c.RabbitMQReconnectMax,
 		"JWT_ACCESS_TTL":            &c.JWTAccessTTL,
 		"JWT_CLOCK_SKEW":            &c.JWTClockSkew,
 		"EVAL_CLEANUP_INTERVAL":     &c.EvalCleanupInterval,
