@@ -6,9 +6,9 @@ tags:
   - name: Auth
     description: Flow 01 authentication, JWKS publication and evaluation setup.
   - name: Inventory
-    description: Flows 02, 04 and 07 routes. Cart and explicit-store reservation implemented; nearest-store allocation and waiting room pending.
+    description: Flows 02, 04 and 07 cart and reservation routes.
   - name: Checkout
-    description: Flow 05 routes. Checkout, order reads and webhook ingestion implemented.
+    description: Flow 05 checkout, order and payment webhook routes.
 paths:
   /api/categories:
     get:
@@ -33,9 +33,10 @@ paths:
                         name: {type: string}
                         image_url: {type: string, nullable: true}
         "429":
-          description: Rate limited.
+          $ref: "#/components/responses/RateLimited"
         "503":
           description: Categories could not be read.
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
   /api/stores/{storeId}/products:
     get:
       summary: List an active store's products with projected stock availability
@@ -134,8 +135,12 @@ paths:
                       has_previous: {type: boolean}
         "400":
           description: Invalid store ID, search filter, sort, or pagination.
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
+        "429":
+          $ref: "#/components/responses/RateLimited"
         "503":
           description: Catalog could not read the listing.
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
   /api/locations:
     get:
       summary: List localities for manual location selection
@@ -164,6 +169,7 @@ paths:
           $ref: "#/components/responses/RateLimited"
         "503":
           description: Catalog could not read localities.
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
   /api/products:
     get:
       summary: Browse products at stores that deliver to the selected coordinates
@@ -227,10 +233,12 @@ paths:
                   pagination: *catalogPagination
         "400":
           description: Missing or invalid coordinates, search filter, sort, or pagination.
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
         "429":
           $ref: "#/components/responses/RateLimited"
         "503":
           description: The index is missing or corrupt, Redis is unavailable, or Catalog could not read the listing.
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
   /api/products/{id}:
     get:
       summary: Product details, with availability when coordinates are given
@@ -283,12 +291,15 @@ paths:
                     description: Null when no eligible store has stock.
         "400":
           description: Invalid product ID, or missing or invalid coordinates.
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
         "404":
           description: No active product has this ID (PRODUCT_NOT_FOUND).
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
         "429":
           $ref: "#/components/responses/RateLimited"
         "503":
           description: Catalog could not read the product or its availability.
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
   /healthz:
     get:
       summary: Check process liveness
@@ -313,6 +324,7 @@ paths:
                 example: ok
         "503":
           description: Catalog is unreachable.
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
   /.well-known/jwks.json:
     get:
       tags: [Auth]
@@ -387,6 +399,7 @@ paths:
                   resend_after: {type: integer, minimum: 1, example: 30}
         "400":
           description: Malformed request body or invalid phone number.
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
         "429":
           description: Resend cooldown, phone request limit (5/15m) or IP request limit (30/15m) exceeded.
           headers:
@@ -407,6 +420,7 @@ paths:
                   code: {type: string, enum: [RATE_LIMIT_EXCEEDED]}
         "503":
           description: OTP delivery provider not configured or Redis unavailable.
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
   /api/auth/otp/verify:
     post:
       tags: [Auth]
@@ -458,10 +472,13 @@ paths:
                       is_new_user: {type: boolean}
         "400":
           description: Malformed request body, invalid challenge ID or invalid code format.
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
         "401":
           description: Invalid, expired, superseded or already-used code.
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
         "403":
           description: Account is disabled.
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
         "429":
           description: Challenge invalidated after reaching the maximum failed attempts.
           headers:
@@ -482,6 +499,7 @@ paths:
                   code: {type: string, enum: [OTP_ATTEMPTS_EXCEEDED]}
         "503":
           description: Redis or PostgreSQL unavailable; if the code was consumed, a new code is required.
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
   /api/auth/refresh:
     post:
       tags: [Auth]
@@ -521,6 +539,7 @@ paths:
                   expires_in: {type: integer, minimum: 0, example: 900}
         "400":
           description: Unexpected request body; refresh requires an empty body.
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
         "401":
           description: Missing, unknown, expired or revoked refresh token. Clears refresh_token with Path=/api/auth and Max-Age=0.
           headers:
@@ -530,10 +549,13 @@ paths:
             Set-Cookie:
               description: Clears refresh_token using Path=/api/auth and Max-Age=0.
               schema: {type: string}
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
         "403":
           description: Missing or disallowed Origin header, or customer account is disabled.
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
         "503":
           description: Authentication store unavailable.
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
   /api/auth/logout:
     post:
       tags: [Auth]
@@ -559,8 +581,10 @@ paths:
               schema: {type: string}
         "401":
           description: Missing, invalid or already-revoked customer access token.
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
         "503":
           description: PostgreSQL or Redis unavailable. If Redis fails after commit, the database revocation stands and the write is retried.
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
   /api/auth/logout-all:
     post:
       tags: [Auth]
@@ -585,8 +609,10 @@ paths:
               schema: {type: string}
         "401":
           description: Missing, invalid or already-revoked customer access token.
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
         "503":
           description: PostgreSQL or Redis unavailable. If Redis fails after commit, the database revocations stand and writes are retried.
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
   /api/eval/setup:
     post:
       tags: [Auth]
@@ -641,10 +667,13 @@ paths:
                         token: {type: string}
         "400":
           description: Invalid store/product ID, negative stock, non-positive user count or malformed input.
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
         "404":
           description: Evaluation mode is disabled.
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
         "503":
           description: Downstream seeding or authentication persistence failed.
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
   /api/cart:
     get:
       tags: [Inventory]
@@ -691,8 +720,12 @@ paths:
                   server_time: {type: string, format: date-time}
         "401":
           description: Missing or invalid customer credentials.
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
+        "429":
+          $ref: "#/components/responses/RateLimited"
         "503":
           description: Required dependency unavailable.
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
   /api/cart/revalidate:
     post:
       tags: [Inventory]
@@ -745,18 +778,18 @@ paths:
                           description: The store now holding the reservation; null if UNAVAILABLE.
         "400":
           description: Invalid coordinates or body.
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
         "401":
           description: Missing or invalid customer credentials.
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
         "429":
-          description: Rate limited or temporarily overloaded.
-          headers:
-            Retry-After:
-              $ref: "#/components/headers/RetryAfter"
+          $ref: "#/components/responses/RateLimited"
         "503":
           description: |
             Discovery or the database is unavailable. No reservation is reported
             UNAVAILABLE for this; lines already completed stay as they are, and a
             missing store index changes nothing.
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
   /api/cart/reservations/{id}:
     parameters:
       - in: path
@@ -796,14 +829,21 @@ paths:
                   expires_at: {type: string, format: date-time}
         "400":
           description: Invalid reservation ID, quantity or body. Use DELETE to cancel.
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
         "401":
           description: Missing or invalid customer credentials.
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
         "404":
           description: No reservation with this ID belongs to the customer.
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
         "409":
           description: Insufficient stock or the reservation is no longer editable.
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
+        "429":
+          $ref: "#/components/responses/RateLimited"
         "503":
           description: Required dependency unavailable.
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
     delete:
       tags: [Inventory]
       operationId: cancelReservation
@@ -815,14 +855,21 @@ paths:
           description: Reservation released or expired, including repeat cancellation.
         "400":
           description: Invalid reservation ID.
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
         "401":
           description: Missing or invalid customer credentials.
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
         "404":
           description: No reservation with this ID belongs to the customer.
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
         "409":
           description: Payment-pending and confirmed reservations cannot be cancelled.
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
+        "429":
+          $ref: "#/components/responses/RateLimited"
         "503":
           description: Required dependency unavailable.
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
   /api/cart/reserve:
     post:
       tags: [Inventory]
@@ -882,10 +929,13 @@ paths:
                   expires_at: {type: string, format: date-time}
         "400":
           description: Invalid quantity, coordinates or location selector.
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
         "401":
           description: Missing or invalid customer credentials.
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
         "409":
           description: Insufficient stock, changed price, conflicting hold or idempotency conflict.
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
         "429":
           description: Rate limited, queued for admission or temporarily overloaded.
           headers:
@@ -916,6 +966,7 @@ paths:
             Retry-After:
               description: Seconds to wait when provided; 5 for WAITING_ROOM_UNAVAILABLE.
               schema: {type: integer, minimum: 1}
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
   /api/checkout:
     post:
       tags: [Checkout]
@@ -958,10 +1009,13 @@ paths:
               example: {id: ord_101, status: PENDING}
         "400":
           description: Missing or empty idempotency key, or invalid request.
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
         "401":
           description: Missing or invalid customer credentials.
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
         "404":
           description: The reservation does not exist or belongs to another customer.
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
         "409":
           description: Conflicting key, initiation still in progress or reservation no longer eligible.
           headers:
@@ -989,6 +1043,7 @@ paths:
           $ref: "#/components/responses/RateLimited"
         "503":
           description: Initiation unavailable or uncertain. Retry using the same key.
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
   /api/orders/{id}:
     get:
       tags: [Checkout]
@@ -1027,12 +1082,15 @@ paths:
                 confirmed_at: "2026-12-25T20:01:06Z"
         "401":
           description: Missing or invalid customer credentials.
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
         "404":
           description: The order does not exist or belongs to another customer.
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
         "429":
           $ref: "#/components/responses/RateLimited"
         "503":
           description: Order state temporarily unavailable.
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
   /api/payments/webhook:
     post:
       tags: [Checkout]
@@ -1063,14 +1121,19 @@ paths:
       responses:
         "200":
           description: Inbox receipt committed or already accepted.
+          content: {text/plain: {schema: {type: string}}}
         "400":
           description: Invalid payload or unsupported event type.
+          content: {text/plain: {schema: {type: string}}}
         "401":
           description: Missing or invalid signature, or timestamp outside the permitted window.
+          content: {text/plain: {schema: {type: string}}}
         "413":
           description: Request body exceeds 16 KiB.
+          content: {text/plain: {schema: {type: string}}}
         "415":
           description: Content type must be application/json.
+          content: {text/plain: {schema: {type: string}}}
         "429":
           description: Dedicated webhook capacity exhausted.
           headers:
@@ -1085,6 +1148,7 @@ paths:
                   code: {type: string, enum: [SERVICE_OVERLOADED]}
         "503":
           description: Durable receipt could not be established. Redeliver the same event.
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}, text/plain: {schema: {type: string}}}
 components:
   securitySchemes:
     CustomerBearer:
@@ -1119,7 +1183,7 @@ components:
       schema: {type: integer}
   responses:
     RateLimited:
-      description: Rate limit or admission capacity exceeded.
+      description: The rate limit is spent (RATE_LIMIT_EXCEEDED) or the service sheds load (SERVICE_OVERLOADED).
       headers:
         Retry-After:
           $ref: "#/components/headers/RetryAfter"
@@ -1134,6 +1198,36 @@ components:
           schema:
             $ref: "#/components/schemas/CapacityError"
   schemas:
+    Error:
+      type: object
+      required: [code]
+      properties:
+        code:
+          type: string
+          description: Stable machine-readable reason.
+          enum:
+            - ACCOUNT_DISABLED
+            - CHECKOUT_IN_PROGRESS
+            - FORBIDDEN_ORIGIN
+            - IDEMPOTENCY_CONFLICT
+            - INSUFFICIENT_STOCK
+            - INVALID_OTP
+            - INVALID_PHONE
+            - INVALID_REQUEST
+            - ORDER_NOT_FOUND
+            - ORDER_NOT_RETRYABLE
+            - PRICE_CHANGED
+            - PRICE_SYNC_PENDING
+            - PRODUCT_INACTIVE
+            - PRODUCT_NOT_FOUND
+            - RESERVATION_CONFLICT
+            - RESERVATION_EXPIRED
+            - RESERVATION_NOT_FOUND
+            - RESERVATION_RELEASED
+            - SERVICE_UNAVAILABLE
+            - UNAUTHORIZED
+            - WAITING_ROOM_UNAVAILABLE
+        message: {type: string}
     CapacityError:
       type: object
       required: [code]

@@ -693,6 +693,7 @@ func doJSON(t *testing.T, url, body string) (*http.Response, []byte) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	validateLive(t, resp, b)
 	return resp, b
 }
 

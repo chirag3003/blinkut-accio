@@ -65,6 +65,7 @@ func EvalSetup(t *testing.T, gatewayURL, storeID, productID string, stock int64,
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("eval setup: want 200, got %d: %s", resp.StatusCode, body)
 	}
+	validateOpenAPIMessage(t, "/api/eval/setup", http.MethodPost, resp.StatusCode, resp.Header, string(body))
 	if cc := resp.Header.Get("Cache-Control"); cc != "no-store" {
 		t.Fatalf("eval setup Cache-Control: want no-store, got %q", cc)
 	}

@@ -2,6 +2,7 @@ package integration
 
 import (
 	"fmt"
+	"os"
 	"os/exec"
 	"syscall"
 	"testing"
@@ -40,4 +41,13 @@ func mustRunCommand(t *testing.T, s *Stack, name string, args ...string) string 
 func reserveAtBody(storeID, productID string, qty int, priceVersion int64) string {
 	return fmt.Sprintf(`{"store_id":%q,"product_id":%q,"qty":%d,"price_version":%d}`,
 		storeID, productID, qty, priceVersion)
+}
+
+func readFile(t *testing.T, name string) string {
+	t.Helper()
+	raw, err := os.ReadFile(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return string(raw)
 }

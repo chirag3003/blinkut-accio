@@ -1,6 +1,6 @@
 # RabbitMQ event contracts
 
-[Version 1 JSON Schema](events.schema.json) · [Routing, recovery and notifications](flows/06-rabbitmq-outbox-and-notifications.md) · **Implementation pending**
+[Version 1 JSON Schema](events.schema.json) · [Routing, recovery and notifications](flows/06-rabbitmq-outbox-and-notifications.md)
 
 Each row below specifies a business event or heartbeat, its topic routing key
 and the contents of `data`. The producing service writes the envelope to its

@@ -137,6 +137,7 @@ func Checkout(t *testing.T, gatewayURL, token, key, body string, status int, cod
 	if res.Status != status || res.Code != code {
 		t.Fatalf("checkout %s (key=%q): want %d %q, got %d %s", body, key, status, code, res.Status, res.Body)
 	}
+	validateOpenAPIMessage(t, "/api/checkout", http.MethodPost, res.Status, res.Header, res.Body)
 	return res
 }
 
@@ -173,6 +174,7 @@ func GetOrder(t *testing.T, gatewayURL, token, orderID string, status int, code 
 	if res.Status != status || res.Code != code {
 		t.Fatalf("get order %s: want %d %q, got %d %s", orderID, status, code, res.Status, res.Body)
 	}
+	validateOpenAPIMessage(t, "/api/orders/{id}", http.MethodGet, res.Status, res.Header, res.Body)
 	return res
 }
 

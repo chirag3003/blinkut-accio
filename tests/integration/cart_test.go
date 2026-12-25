@@ -274,7 +274,7 @@ func tryCart(ctx context.Context, gw, token, method, id, body string) (ReserveRe
 	if err != nil {
 		return ReserveResult{}, err
 	}
-	out := ReserveResult{Status: res.StatusCode, Body: string(raw)}
+	out := ReserveResult{Status: res.StatusCode, Header: res.Header, Body: string(raw)}
 	json.Unmarshal(raw, &out)
 	return out, nil
 }

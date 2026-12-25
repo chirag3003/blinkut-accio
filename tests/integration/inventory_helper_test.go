@@ -107,6 +107,7 @@ func Reserve(t *testing.T, gatewayURL, token, key, body string, status int, code
 	if res.Status != status || res.Code != code {
 		t.Fatalf("reserve %s: want %d %q, got %d %s", body, status, code, res.Status, res.Body)
 	}
+	validateOpenAPIMessage(t, "/api/cart/reserve", http.MethodPost, res.Status, res.Header, res.Body)
 	return res
 }
 

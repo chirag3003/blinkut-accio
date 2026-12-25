@@ -873,6 +873,7 @@ func doRefresh(t *testing.T, gwURL string, cookie *http.Cookie, origins []string
 	if err != nil {
 		t.Fatal(err)
 	}
+	validateLive(t, resp, b)
 	return resp, b
 }
 
@@ -896,8 +897,12 @@ func doLogout(t *testing.T, url, token, body string, extraHeaders map[string]str
 	if err != nil {
 		t.Fatal(err)
 	}
-	io.Copy(io.Discard, resp.Body)
+	raw, err := io.ReadAll(resp.Body)
 	resp.Body.Close()
+	if err != nil {
+		t.Fatal(err)
+	}
+	validateLive(t, resp, raw)
 	return resp
 }
 

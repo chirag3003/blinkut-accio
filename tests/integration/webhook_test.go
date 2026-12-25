@@ -6,6 +6,7 @@ import (
 	"crypto/sha256"
 	"encoding/json"
 	"fmt"
+	"io"
 	"net/http"
 	"strings"
 	"testing"
@@ -213,10 +214,12 @@ func postWebhook(t *testing.T, base, body, media, sig string, want int) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	raw, err := io.ReadAll(resp.Body)
 	resp.Body.Close()
-	if resp.StatusCode != want {
-		t.Fatalf("webhook: got %d, want %d", resp.StatusCode, want)
+	if err != nil || resp.StatusCode != want {
+		t.Fatalf("webhook: got %d, want %d (%v)", resp.StatusCode, want, err)
 	}
+	validateLive(t, resp, raw)
 }
 
 func TestWebhookProtection(t *testing.T) {
