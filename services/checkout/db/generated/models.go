@@ -8,6 +8,28 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type CheckoutConsumerCheckpoint struct {
+	ConsumerName        string
+	StreamName          string
+	LastProcessedOffset int64
+	UpdatedAt           pgtype.Timestamptz
+}
+
+type CheckoutDeadLetterEvent struct {
+	ID           pgtype.UUID
+	ConsumerName string
+	StreamName   string
+	StreamOffset int64
+	EventID      pgtype.UUID
+	EventType    pgtype.Text
+	RawPayload   []byte
+	ErrorReason  string
+	RetryCount   int32
+	Status       string
+	CreatedAt    pgtype.Timestamptz
+	ReplayedAt   pgtype.Timestamptz
+}
+
 type CheckoutIdempotencyKey struct {
 	UserID           pgtype.UUID
 	IdempotencyKey   string
@@ -125,6 +147,13 @@ type CheckoutPaymentAttempt struct {
 	RefundedAt        pgtype.Timestamptz
 	CreatedAt         pgtype.Timestamptz
 	UpdatedAt         pgtype.Timestamptz
+}
+
+type CheckoutReservationEnd struct {
+	EventID       pgtype.UUID
+	ReservationID pgtype.UUID
+	EventType     string
+	ConsumedAt    pgtype.Timestamptz
 }
 
 type CheckoutSaga struct {

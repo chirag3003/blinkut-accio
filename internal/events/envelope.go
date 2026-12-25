@@ -19,6 +19,7 @@ const (
 	RoutingOrderConfirmed     = "order.confirmed"
 	RoutingPaymentFailed      = "payment.failed"
 	RoutingOrderExpired       = "order.expired"
+	RoutingOrderCancelled     = "order.cancelled"
 	RoutingRefundInitiated    = "refund.initiated"
 	RoutingRefundCompleted    = "refund.completed"
 )
@@ -150,6 +151,10 @@ func NewPaymentFailed(version int64, data OrderEventData, correlationID string, 
 
 func NewOrderExpired(version int64, data OrderEventData, correlationID string, occurredAt time.Time) (Envelope, error) {
 	return newOrderEvent("OrderExpired", version, data, correlationID, occurredAt)
+}
+
+func NewOrderCancelled(version int64, data OrderEventData, correlationID string, occurredAt time.Time) (Envelope, error) {
+	return newOrderEvent("OrderCancelled", version, data, correlationID, occurredAt)
 }
 
 func NewRefundInitiated(version int64, data OrderEventData, correlationID string, occurredAt time.Time) (Envelope, error) {

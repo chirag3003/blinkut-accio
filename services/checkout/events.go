@@ -63,6 +63,15 @@ func insertRefundCompletedOutbox(ctx context.Context, q *checkoutdb.Queries, o c
 	return insertCheckoutOutbox(ctx, q, env, events.RoutingRefundCompleted)
 }
 
+// orderEventData describes an order that no single attempt closed.
+func orderEventData(o checkoutdb.CheckoutOrder) events.OrderEventData {
+	return events.OrderEventData{
+		OrderID: o.ID.Bytes, UserID: o.UserID.Bytes, ReservationID: o.ReservationID.Bytes,
+		StoreID: o.StoreID.String, ProductID: o.ProductID.String, ProductName: o.ProductName.String,
+		Qty: o.Qty.Int64, UnitPrice: o.UnitPrice.Int64, Amount: o.Amount.Int64, Currency: o.Currency,
+	}
+}
+
 // attemptEventData describes one attempt by its own snapshot, which a retry
 // may have replaced on the order.
 func attemptEventData(o checkoutdb.CheckoutOrder, a checkoutdb.CheckoutPaymentAttempt) events.OrderEventData {

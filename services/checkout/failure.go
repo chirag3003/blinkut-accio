@@ -100,12 +100,16 @@ func (w *outcomeWorker) compensateFailures(ctx context.Context) error {
 
 func (w *outcomeWorker) compensateFailure(ctx context.Context, s checkoutdb.ClaimFailureCompensationsRow) {
 	res, err := w.inventory.failPayment(ctx, s.ReservationID.Bytes, s.OrderID.Bytes, s.PaymentAttemptID.Bytes)
+	if errors.Is(err, errReservationReleased) {
+		// Cancelled after an earlier /fail reopened it, before we saved that.
+		res, err = failInventoryResult{Outcome: "RELEASED"}, nil
+	}
 	if err == nil {
 		now := time.Now().UTC()
 		err = withTx(ctx, w.pool, func(q *checkoutdb.Queries) error {
 			var order checkoutdb.CheckoutOrder
 			var err error
-			if res.Outcome == "RESTORED" {
+			if res.Outcome != "EXPIRED" {
 				order, err = q.FailOrderRetryable(ctx, checkoutdb.FailOrderRetryableParams{
 					ID: s.OrderID, AttemptID: s.PaymentAttemptID,
 				})
@@ -133,8 +137,17 @@ func (w *outcomeWorker) compensateFailure(ctx context.Context, s checkoutdb.Clai
 			if order.ReservationExpiresAt.Valid {
 				expiresAt = order.ReservationExpiresAt.Time.UTC()
 			}
-			if res.Outcome == "RESTORED" {
-				return insertPaymentFailedOutbox(ctx, q, order, attempt, true, order.EventVersion, expiresAt, now)
+			if res.Outcome != "EXPIRED" {
+				end := reservationReleased
+				if res.Outcome == "RESTORED" {
+					if end, err = recordedReservationEnd(ctx, q, order.ReservationID); err != nil {
+						return err
+					}
+				}
+				if err := insertPaymentFailedOutbox(ctx, q, order, attempt, end == "", order.EventVersion, expiresAt, now); err != nil || end == "" {
+					return err
+				}
+				return closeRetryableOrder(ctx, q, order.ID, end)
 			}
 			if err := insertPaymentFailedOutbox(ctx, q, order, attempt, false, order.EventVersion-1, expiresAt, now); err != nil {
 				return err
@@ -172,18 +185,7 @@ func insertPaymentFailedOutbox(ctx context.Context, q *checkoutdb.Queries, o che
 }
 
 func insertOrderExpiredOutbox(ctx context.Context, q *checkoutdb.Queries, o checkoutdb.CheckoutOrder, version int64, now time.Time) error {
-	env, err := events.NewOrderExpired(version, events.OrderEventData{
-		OrderID:       o.ID.Bytes,
-		UserID:        o.UserID.Bytes,
-		ReservationID: o.ReservationID.Bytes,
-		StoreID:       o.StoreID.String,
-		ProductID:     o.ProductID.String,
-		ProductName:   o.ProductName.String,
-		Qty:           o.Qty.Int64,
-		UnitPrice:     o.UnitPrice.Int64,
-		Amount:        o.Amount.Int64,
-		Currency:      o.Currency,
-	}, telemetry.CorrelationID(ctx), now)
+	env, err := events.NewOrderExpired(version, orderEventData(o), telemetry.CorrelationID(ctx), now)
 	if err != nil {
 		return err
 	}
@@ -239,7 +241,7 @@ func claimRetryCheckout(ctx context.Context, q *checkoutdb.Queries, order checko
 
 // abortRetryBind removes an uninitiated retry attempt when Inventory
 // definitively rejects its bind, restoring the previous attempt on the order
-// and expiring the order if the reservation has expired.
+// and closing the order if the reservation has ended.
 func (s *checkoutSaga) abortRetryBind(ctx context.Context, userID, resID uuid.UUID, key string, lease *sagaLease, cause *rejection) error {
 	now := time.Now().UTC()
 	return withTx(ctx, s.pool, func(q *checkoutdb.Queries) error {
@@ -305,11 +307,20 @@ func (s *checkoutSaga) abortRetryBind(ctx context.Context, userID, resID uuid.UU
 			}
 			return insertOrderExpiredOutbox(ctx, q, updated, updated.EventVersion, now)
 		}
-		return requireOne(q.RestoreOrderAfterRetryAbort(ctx, checkoutdb.RestoreOrderAfterRetryAbortParams{
+		if err := requireOne(q.RestoreOrderAfterRetryAbort(ctx, checkoutdb.RestoreOrderAfterRetryAbortParams{
 			ID:                order.ID,
 			AttemptID:         pgUUID(lease.AttemptID),
 			PreviousAttemptID: prevAttemptID,
-		}))
+		})); err != nil {
+			return err
+		}
+		end := reservationReleased
+		if !errors.Is(cause, errReservationReleased) {
+			if end, err = recordedReservationEnd(ctx, q, order.ReservationID); err != nil || end == "" {
+				return err
+			}
+		}
+		return closeRetryableOrder(ctx, q, order.ID, end)
 	})
 }
 

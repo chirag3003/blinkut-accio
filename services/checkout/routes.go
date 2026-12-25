@@ -74,6 +74,11 @@ func registerRoutes(app *fiber.App, r *service.Resources) error {
 		return err
 	}
 
+	reservations, err := newReservationConsumer(r.Config, r.RabbitMQ)
+	if err != nil {
+		return err
+	}
+
 	vCtx, stopVerifier := context.WithCancel(context.Background())
 	verifier := auth.NewJWKSVerifier(vCtx, auth.VerifierConfig{
 		JWKSURL:            r.Config.JWKSURL,
@@ -95,6 +100,7 @@ func registerRoutes(app *fiber.App, r *service.Resources) error {
 	workers.Go(func() { scan(vCtx, worker.interval, refunds.refundPayments) })
 	workers.Go(func() { scan(vCtx, worker.interval, worker.expireTimedOutPayments) })
 	workers.Go(func() { relay.Run(vCtx) })
+	workers.Go(func() { reservations.Run(vCtx) })
 
 	app.Hooks().OnPostShutdown(func(error) error {
 		stopVerifier()

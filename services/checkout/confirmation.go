@@ -15,6 +15,7 @@ import (
 func (w *outcomeWorker) confirmPayment(ctx context.Context, s checkoutdb.ClaimConfirmationsRow) {
 	err := w.inventory.confirm(ctx, s.ReservationID.Bytes, s.OrderID.Bytes, s.PaymentAttemptID.Bytes)
 	if err == nil {
+		var ended string
 		err = withTx(ctx, w.pool, func(q *checkoutdb.Queries) error {
 			order, err := q.ConfirmOrder(ctx, checkoutdb.ConfirmOrderParams{ID: s.OrderID, AttemptID: s.PaymentAttemptID})
 			if err != nil {
@@ -28,8 +29,14 @@ func (w *outcomeWorker) confirmPayment(ctx context.Context, s checkoutdb.ClaimCo
 			if err := requireOne(q.CompleteConfirmation(ctx, checkoutdb.CompleteConfirmationParams{ID: s.ID, Owner: s.LeaseOwner})); err != nil {
 				return err
 			}
+			if ended, err = recordedReservationEnd(ctx, q, order.ReservationID); err != nil {
+				return err
+			}
 			return insertOrderConfirmedOutbox(ctx, q, order)
 		})
+		if err == nil && ended != "" {
+			flagContradiction(ctx, s.OrderID.Bytes, ended)
+		}
 	}
 	if err == nil || ctx.Err() != nil || errors.Is(err, errLeaseLost) {
 		return
