@@ -2,8 +2,8 @@ package main
 
 import (
 	"crypto/rsa"
+	"errors"
 	"fmt"
-	"log/slog"
 	"os"
 
 	"blinkut/internal/auth"
@@ -33,11 +33,8 @@ func loadSigner(cfg config.Config) (*auth.Signer, error) {
 			return nil, fmt.Errorf("parse JWT_SIGNING_KEY_PEM: %w", err)
 		}
 	default:
-		slog.Warn("using ephemeral JWT signing key", "kid", cfg.JWTSigningKeyID)
-		priv, err = auth.GenerateRSAKey()
-		if err != nil {
-			return nil, fmt.Errorf("generate ephemeral RSA key: %w", err)
-		}
+		// Every replica must sign with the same key, so never invent one.
+		return nil, errors.New("JWT signing key is not configured: set JWT_SIGNING_KEY_FILE or JWT_SIGNING_KEY_PEM")
 	}
 
 	extra := make(map[string]*rsa.PublicKey, len(cfg.JWTExtraPublicKeyFiles))

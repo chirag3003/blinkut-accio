@@ -33,6 +33,7 @@ each service terminal. Adjust the URLs if you change the local credentials.
 
 ```sh
 cp -n .env.example .env
+openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out jwt-signing.pem
 set -a
 . ./.env
 set +a
@@ -125,8 +126,11 @@ Add numbered Goose SQL files in `services/<service>/db/migrations/`, edit
 ### Configuration
 
 All services require `DATABASE_URL`. Gateway, Inventory and Catalog require
-`REDIS_URL`; every service except Gateway requires `RABBITMQ_URL`. Override
-`HTTP_ADDR` per process or `CATALOG_URL` on Gateway. Timeouts take Go durations:
+`REDIS_URL`; every service except Gateway requires `RABBITMQ_URL`. Gateway also
+requires a shared RSA signing key (`JWT_SIGNING_KEY_FILE` or `JWT_SIGNING_KEY_PEM`;
+generate a Git-ignored local key with `openssl genpkey -algorithm RSA -pkeyopt rsa_keygen_bits:2048 -out jwt-signing.pem`
+and never commit it) and `OTP_HMAC_SECRET` (at least 32 bytes; set `MOCK_OTP_ENABLED=true`
+to allow demo OTPs locally). Override `HTTP_ADDR` per process or `CATALOG_URL` on Gateway. Timeouts take Go durations:
 `CONNECT_TIMEOUT=5s`, `HTTP_READ_TIMEOUT=5s`, `PROXY_TIMEOUT=3s`,
 `SHUTDOWN_TIMEOUT=10s`. Defaults: `REDIS_POOL_SIZE=10`, `PROXY_MAX_CONNS=256`.
 

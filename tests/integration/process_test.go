@@ -50,10 +50,15 @@ func (p *Process) start(t *testing.T) {
 	cmd := exec.Command(s.dir + "/" + p.name)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pgid: s.group}
 	cmd.Stdout, cmd.Stderr = log, log
-	cmd.Env = append([]string{
+	cmd.Env = []string{
 		"HTTP_ADDR=" + addr, "GOMAXPROCS=2",
 		"DATABASE_URL=" + s.DatabaseURL, "REDIS_URL=" + s.RedisURL, "RABBITMQ_URL=" + s.RabbitMQURL,
-	}, p.env...)
+	}
+	if p.name == "gateway" {
+		cmd.Env = append(cmd.Env, s.gatewayDefaults...)
+	}
+	// For duplicate keys the last value wins, so explicit variables override.
+	cmd.Env = append(cmd.Env, p.env...)
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)
 	}

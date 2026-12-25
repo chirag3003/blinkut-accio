@@ -20,6 +20,8 @@ type Stack struct {
 	DatabaseURL, RedisURL, RabbitMQURL string
 	prefix, dir                        string
 	group                              int
+	// gatewayDefaults come before explicit variables, which override them.
+	gatewayDefaults []string
 }
 
 func NewStack(t *testing.T) *Stack {
@@ -58,6 +60,11 @@ func NewStack(t *testing.T) *Stack {
 	s.DatabaseURL = "postgres://postgres:test@" + line() + "/postgres?sslmode=disable"
 	s.RedisURL = "redis://" + line()
 	s.RabbitMQURL = "amqp://test:test@" + line() + "/"
+	keyPath, _, _ := WriteTestKeyPEM(t, s.dir, "default-signing-key")
+	s.gatewayDefaults = []string{
+		"JWT_SIGNING_KEY_FILE=" + keyPath,
+		"OTP_HMAC_SECRET=" + rand.Text() + rand.Text(),
+	}
 	build := exec.CommandContext(t.Context(), "go", "build", "-p", "2", "-o", s.dir+"/", "./services/...", "./cmd/migrate")
 	build.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pgid: s.group}
 	build.Env = append(os.Environ(), "GOMAXPROCS=2")
