@@ -1,6 +1,7 @@
 package config_test
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -19,6 +20,7 @@ func TestInventoryBudgets(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://localhost/db")
 	t.Setenv("REDIS_URL", "redis://localhost")
 	t.Setenv("RABBITMQ_URL", "amqp://localhost")
+	setInternalSecrets(t)
 	t.Setenv("SHUTDOWN_TIMEOUT", "250ms")
 	t.Setenv("PG_CUSTOMER_MAX", "")
 	t.Setenv("PG_CRITICAL_MAX", "")
@@ -61,4 +63,51 @@ func TestGatewayAuthConfig(t *testing.T) {
 	if _, err := config.Load("gateway"); err == nil {
 		t.Fatal("expected error for invalid EVAL_ENABLED")
 	}
+}
+
+func setInternalSecrets(t *testing.T) {
+	t.Helper()
+	for _, caller := range []string{"GATEWAY", "INVENTORY", "CHECKOUT", "CATALOG"} {
+		t.Setenv("INTERNAL_SECRET_"+caller, "secret-"+caller)
+	}
+}
+
+// A service that could not make or accept its internal calls must not start.
+func TestMissingInternalSecret(t *testing.T) {
+	for service, needed := range map[string][]string{
+		"gateway":      {"GATEWAY"}, // For evaluation setup.
+		"inventory":    {"GATEWAY", "INVENTORY", "CHECKOUT", "CATALOG"},
+		"checkout":     {"CHECKOUT"},
+		"catalog":      {"GATEWAY", "INVENTORY"},
+		"notification": nil,
+	} {
+		for _, caller := range []string{"GATEWAY", "INVENTORY", "CHECKOUT", "CATALOG"} {
+			t.Run(service+" without "+caller, func(t *testing.T) {
+				t.Setenv("DATABASE_URL", "postgres://localhost/db")
+				t.Setenv("REDIS_URL", "redis://localhost")
+				t.Setenv("RABBITMQ_URL", "amqp://localhost")
+				t.Setenv("EVAL_ENABLED", "true")
+				setInternalSecrets(t)
+				key := "INTERNAL_SECRET_" + caller
+				t.Setenv(key, "")
+				_, err := config.Load(service)
+				if !slices.Contains(needed, caller) {
+					if err != nil {
+						t.Fatalf("%s is not needed: %v", key, err)
+					}
+				} else if err == nil || !strings.Contains(err.Error(), key+" is required") {
+					t.Fatalf("expected missing %s, got %v", key, err)
+				}
+			})
+		}
+	}
+	t.Run("gateway without evaluation setup", func(t *testing.T) {
+		t.Setenv("DATABASE_URL", "postgres://localhost/db")
+		t.Setenv("REDIS_URL", "redis://localhost")
+		t.Setenv("EVAL_ENABLED", "false")
+		t.Setenv("INTERNAL_SECRET_GATEWAY", "")
+		if _, err := config.Load("gateway"); err != nil {
+			t.Fatal(err)
+		}
+	})
 }

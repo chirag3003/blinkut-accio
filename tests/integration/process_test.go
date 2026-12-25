@@ -72,6 +72,7 @@ func (p *Process) start(t *testing.T) {
 		"HTTP_ADDR=" + addr, "GOMAXPROCS=2",
 		"DATABASE_URL=" + s.DatabaseURL, "REDIS_URL=" + s.RedisURL, "RABBITMQ_URL=" + s.RabbitMQURL,
 	}
+	cmd.Env = append(cmd.Env, InternalAuthEnv()...)
 	if p.name == "gateway" {
 		cmd.Env = append(cmd.Env, s.gatewayDefaults...)
 	}

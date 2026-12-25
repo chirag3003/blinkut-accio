@@ -101,6 +101,5 @@ func storeSpread(i int) (lat, lng float64) {
 		centerLng + float64((i*61)%100-50)*0.0009
 }
 
-func storeID(i int) string      { return fmt.Sprintf("store-%03d", i+1) }
-func storeName(i int) string    { return fmt.Sprintf("Blinkut Dark Store %03d", i+1) }
-func localityName(i int) string { return seedLocalities[i].name }
+func storeID(i int) string   { return fmt.Sprintf("store-%03d", i+1) }
+func storeName(i int) string { return fmt.Sprintf("Blinkut Dark Store %03d", i+1) }

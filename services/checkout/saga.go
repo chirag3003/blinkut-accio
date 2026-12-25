@@ -22,13 +22,6 @@ const (
 	stepPaymentSucceeded   = "PAYMENT_SUCCEEDED"
 	stepInventoryConfirmed = "INVENTORY_CONFIRMED"
 	stepCompleted          = "COMPLETED"
-
-	sagaStatusInProgress   = "IN_PROGRESS"
-	sagaStatusCompleted    = "COMPLETED"
-	sagaStatusFailed       = "FAILED"
-	sagaStatusCompensating = "COMPENSATING"
-	sagaStatusCompensated  = "COMPENSATED"
-	sagaStatusStuck        = "STUCK"
 )
 
 type sagaLease struct {

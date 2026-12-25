@@ -4,6 +4,7 @@ import (
 	"cmp"
 	"fmt"
 	"os"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -41,6 +42,15 @@ type Config struct {
 }
 
 var knownServices = []string{"gateway", "inventory", "checkout", "catalog", "notification"}
+
+// requiredSecrets names the callers whose INTERNAL_SECRET_<CALLER> a service
+// cannot do without: itself if it calls another service, and everyone that its
+// internal routes accept. Gateway calls them only for evaluation setup.
+var requiredSecrets = map[string][]string{
+	"inventory": {"gateway", "inventory", "checkout", "catalog"},
+	"checkout":  {"checkout"},
+	"catalog":   {"gateway", "inventory"},
+}
 
 func Load(service string) (Config, error) {
 	c := Config{
@@ -122,9 +132,17 @@ func Load(service string) (Config, error) {
 			return Config{}, fmt.Errorf("%s: RABBITMQ_URL is required", service)
 		}
 	}
-	for _, svc := range knownServices {
-		if secret := os.Getenv("INTERNAL_SECRET_" + strings.ToUpper(svc)); secret != "" {
-			c.InternalSecrets[svc] = secret
+	required := requiredSecrets[service]
+	if c.EvalEnabled {
+		required = []string{"gateway"}
+	}
+	for _, caller := range knownServices {
+		key := "INTERNAL_SECRET_" + strings.ToUpper(caller)
+		secret := os.Getenv(key)
+		if secret != "" {
+			c.InternalSecrets[caller] = secret
+		} else if slices.Contains(required, caller) {
+			return Config{}, fmt.Errorf("%s: %s is required", service, key)
 		}
 	}
 	for name, def := range c.Pools {

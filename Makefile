@@ -1,11 +1,17 @@
 SERVICE ?= gateway
-.PHONY: build run test e2e migrate generate seed restock update-product dlq-list dlq-inspect dlq-replay dlq-replay-all projection-rebuild projection-recover up down
+.PHONY: build run lint test e2e migrate generate seed restock update-product dlq-list dlq-inspect dlq-replay dlq-replay-all projection-rebuild projection-recover up down
 
 build:
 	go build -o bin/ ./services/...
 
 run:
 	go run ./services/$(SERVICE)
+
+lint:
+	@unformatted=$$(gofmt -l cmd docs internal services tests); \
+	test -z "$$unformatted" || { echo "gofmt needed: $$unformatted" >&2; exit 1; }
+	go vet ./...
+	go tool staticcheck ./...
 
 test:
 	go test -count=1 -timeout 30m ./...

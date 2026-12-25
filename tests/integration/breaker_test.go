@@ -165,16 +165,22 @@ func TestGatewayBreakers(t *testing.T) {
 }
 
 // Flow 07 §7.9: without Redis, discovery is off and store listings still work.
-// Both are Catalog reads, behind one circuit.
+// Both are Catalog reads, behind one circuit. Work that needs no session goes
+// on: a captured payment is confirmed and an overdue Reservation expires.
 func TestDiscoveryUnavailableKeepsCatalogReadsOpen(t *testing.T) {
 	t.Parallel()
 	s := NewStackWithoutBroker(t)
-	cs := StartCheckout(t, s, 1)
+	cs := StartCheckout(t, s, 1, "MOCK_PAYMENT_PROFILE=manual")
 	gateway := cs.Gateways[0]
 	// The rate limiter also waits for a hung Redis before it falls back.
 	gateway.Restart(t, "RATE_LIMIT_STORE_TIMEOUT=100ms")
 	gw := gateway.URL
-	EvalSetup(t, gw, "s1", "rice", 5, 1)
+	users := EvalSetup(t, gw, "s1", "rice", 5, 2)
+	hold := func(u EvalUser) string {
+		return Reserve(t, gw, u.Token, "", reserveBody("s1", "rice", 2), 200, "").ReservationID
+	}
+	order := Checkout(t, gw, users[0].Token, "rice", checkoutBody(hold(users[0])), 200, "").ID
+	overdue := hold(users[1])
 	get := func(path string) (int, string) {
 		t.Helper()
 		resp, err := reserveClient.Get(gw + path)
@@ -205,13 +211,29 @@ func TestDiscoveryUnavailableKeepsCatalogReadsOpen(t *testing.T) {
 
 	s.KillDependency(t, "redis")
 	listingSurvives()
+	GetOrder(t, gw, users[0].Token, order, 503, "SERVICE_UNAVAILABLE")
+	body := manualSuccess(t, cs, order)
+	postWebhook(t, gw, body, "application/json", signature(body, webhookSecret, time.Now()), 200)
+	sale := &Sale{Pool: cs.Pool}
+	makeOverdue(t, sale, overdue)
+	waitForStatus(t, sale, overdue, "EXPIRED")
+	Eventually(t, 10*time.Second, func() bool {
+		var status string
+		err := cs.Pool.QueryRow(t.Context(), `SELECT status FROM checkout.orders WHERE id = $1`, order).Scan(&status)
+		return err == nil && status == "CONFIRMED"
+	})
+	if stock := CheckStock(t, cs.Pool, "s1", "rice", 5); stock.Sold != 2 || stock.Available != 3 {
+		t.Fatalf("stock: %+v", stock)
+	}
 
 	// A Redis that hangs is answered the same way, within Catalog's own limit.
 	s.RestartDependency(t, "redis")
 	s.docker(t, "pause", "redis")
 	listingSurvives()
 	s.docker(t, "unpause", "redis")
-	if bytes.Contains(gateway.Logs(t), []byte(`"circuit breaker changed state"`)) {
-		t.Fatal("a circuit changed state")
+	for line := range bytes.Lines(gateway.Logs(t)) {
+		if bytes.Contains(line, []byte(`"circuit breaker changed state"`)) && !bytes.Contains(line, []byte(`"dependency":"redis"`)) {
+			t.Fatalf("a circuit to a service changed state: %s", line)
+		}
 	}
 }

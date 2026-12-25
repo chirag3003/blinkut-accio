@@ -25,6 +25,7 @@ var (
 	GatewayOrderReads   = Circuit{"gateway", "checkout", "order_reads"}
 	GatewayWebhooks     = Circuit{"gateway", "checkout", "webhooks"}
 	GatewayCatalogReads = Circuit{"gateway", "catalog", "catalog_reads"}
+	GatewayRateLimits   = Circuit{"gateway", "redis", "rate_limits"}
 
 	CheckoutBind    = Circuit{"checkout", "inventory", "bind"}
 	CheckoutConfirm = Circuit{"checkout", "inventory", "confirm"}

@@ -19,6 +19,7 @@ func TestPoolsFitPostgreSQL(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://localhost/db")
 	t.Setenv("REDIS_URL", "redis://localhost")
 	t.Setenv("RABBITMQ_URL", "amqp://localhost")
+	setInternalSecrets(t)
 
 	total := headroom
 	for service, leaders := range dedicated {

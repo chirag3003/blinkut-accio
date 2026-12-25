@@ -55,7 +55,10 @@ func registerRoutes(app *fiber.App, r *service.Resources) error {
 	if err != nil {
 		return err
 	}
-	limits := newRateLimiter(rateLimitCfg, r.Redis)
+	limits, err := newRateLimiter(rateLimitCfg, r.Redis)
+	if err != nil {
+		return err
+	}
 	internalClient := &http.Client{Timeout: r.Config.ProxyTimeout}
 	revocations := newRevocationStore(
 		r.Redis, r.Pools["auth"], signInCfg.StoreTimeout,

@@ -14,6 +14,7 @@ import (
 
 	"blinkut/internal/auth"
 	"blinkut/internal/config"
+	"blinkut/internal/resilience"
 	"blinkut/internal/telemetry"
 
 	"github.com/gofiber/fiber/v3"
@@ -304,23 +305,31 @@ type rateLimiter struct {
 	policies map[string]routePolicy
 	fallback *memoryBuckets
 	degraded atomic.Bool
+	// circuit keeps the reads that have a fallback from waiting for a failed
+	// store. The others are refused either way.
+	circuit *resilience.Breaker
 }
 
-func newRateLimiter(cfg rateLimitConfig, redis *goredis.Client) *rateLimiter {
+func newRateLimiter(cfg rateLimitConfig, redis *goredis.Client) (*rateLimiter, error) {
 	return newRateLimiterWithStore(cfg, &redisBucketStore{redis: redis, timeout: cfg.StoreTimeout})
 }
 
-func newRateLimiterWithStore(cfg rateLimitConfig, store bucketStore) *rateLimiter {
+func newRateLimiterWithStore(cfg rateLimitConfig, store bucketStore) (*rateLimiter, error) {
 	policies := make(map[string]routePolicy)
 	for _, p := range cfg.policies() {
 		policies[p.name] = p
 	}
+	circuit, err := resilience.NewBreaker(resilience.GatewayRateLimits)
+	if err != nil {
+		return nil, err
+	}
 	return &rateLimiter{
+		circuit:  circuit,
 		store:    store,
 		proxies:  cfg.TrustedProxies,
 		policies: policies,
 		fallback: newMemoryBuckets(cfg.FallbackMaxEntries, nil),
-	}
+	}, nil
 }
 
 func (rl *rateLimiter) middleware(policyName string) fiber.Handler {
@@ -343,7 +352,7 @@ func (rl *rateLimiter) middleware(policyName string) fiber.Handler {
 		}
 
 		bucketKey := "ratelimit:" + p.name + ":" + subject
-		decision, err := rl.store.allow(ctx, bucketKey, p.budget)
+		decision, err := rl.allow(ctx, bucketKey, p)
 		if err != nil {
 			if p.fallback == nil {
 				telemetry.Logger(ctx).Warn("rate limit store unavailable", "policy", p.name, "error", err)
@@ -368,6 +377,17 @@ func (rl *rateLimiter) middleware(policyName string) fiber.Handler {
 		writeRateLimitHeaders(c, decision)
 		return nextErr
 	}
+}
+
+func (rl *rateLimiter) allow(ctx context.Context, key string, p routePolicy) (decision limitDecision, err error) {
+	if p.fallback == nil {
+		return rl.store.allow(ctx, key, p.budget)
+	}
+	err = rl.circuit.Do(ctx, func() (int, error) {
+		decision, err = rl.store.allow(ctx, key, p.budget)
+		return 0, err
+	})
+	return decision, err
 }
 
 func writeRateLimitHeaders(c fiber.Ctx, d limitDecision) {

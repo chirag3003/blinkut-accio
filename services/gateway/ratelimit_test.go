@@ -110,12 +110,15 @@ func TestRateLimiterMiddlewareHeadersAndFallback(t *testing.T) {
 	cfg.CatalogFallback = tokenBudget{rate: 10, burst: 2}
 
 	redisDown := false
-	rl := newRateLimiterWithStore(cfg, stubBucketStore(func(_ context.Context, _ string, b tokenBudget) (limitDecision, error) {
+	rl, err := newRateLimiterWithStore(cfg, stubBucketStore(func(_ context.Context, _ string, b tokenBudget) (limitDecision, error) {
 		if redisDown {
 			return limitDecision{}, errors.New("redis down")
 		}
 		return limitDecision{allowed: true, limit: b.burst, remaining: b.burst - 1, resetAt: time.Now().Unix() + 1}, nil
 	}))
+	if err != nil {
+		t.Fatal(err)
+	}
 
 	app := fiber.New()
 	app.Get("/catalog", rl.middleware("catalog"), func(c fiber.Ctx) error {
@@ -186,5 +189,36 @@ func TestRateLimiterMiddlewareHeadersAndFallback(t *testing.T) {
 	resp.Body.Close()
 	if resp.StatusCode != 200 || resp.Header.Get("X-RateLimit-Limit") != "4000" {
 		t.Fatalf("recovered catalog: status=%d limit=%q", resp.StatusCode, resp.Header.Get("X-RateLimit-Limit"))
+	}
+}
+
+// Guests must not wait for the store's timeout on every listing of an outage.
+func TestCatalogReadsStopAskingAFailedStore(t *testing.T) {
+	cfg, err := loadRateLimitConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	asked := 0
+	rl, err := newRateLimiterWithStore(cfg, stubBucketStore(func(context.Context, string, tokenBudget) (limitDecision, error) {
+		asked++
+		return limitDecision{}, errors.New("redis down")
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := fiber.New()
+	app.Get("/catalog", rl.middleware("catalog"), func(c fiber.Ctx) error { return c.SendStatus(fiber.StatusOK) })
+	for i := range 50 {
+		resp, err := app.Test(httptest.NewRequest("GET", "/catalog", nil))
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != 200 || resp.Header.Get("X-RateLimit-Limit") != "400" {
+			t.Fatalf("request %d: status=%d limit=%q", i, resp.StatusCode, resp.Header.Get("X-RateLimit-Limit"))
+		}
+	}
+	if asked != 10 { // Flow 07 §7.7.2: consecutive failures that open a circuit.
+		t.Fatalf("a failed store was asked %d times in 50 requests, want 10", asked)
 	}
 }
