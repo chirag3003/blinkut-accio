@@ -13,6 +13,18 @@ limits, circuit breakers, and notification delivery.
 
 ## Architecture
 
+![Blinkut system overview showing the client, Gateway, four services, Redis, PostgreSQL with one schema per service, RabbitMQ, mock providers, and the eight steps of one purchase.](docs/architecture/00-system-overview.svg)
+
+Flow diagrams:
+
+- [Authentication](docs/architecture/01-authentication.svg)
+- [Location and store discovery](docs/architecture/02-location-and-store-discovery.svg)
+- [Catalog and CQRS](docs/architecture/03-catalog-and-cqrs.svg)
+- [Inventory and reservations](docs/architecture/04-inventory-and-reservations.svg)
+- [Checkout and payments](docs/architecture/05-checkout-and-payments.svg)
+- [Events, outbox and notifications](docs/architecture/06-rabbitmq-outbox-and-notifications.svg)
+- [Gateway and resilience](docs/architecture/07-gateway-and-resilience.svg)
+
 | Service | Port | Responsibility |
 | --- | ---: | --- |
 | `gateway` | 8080 | Routing, OTP sign-in, RS256 JWT/JWKS, sessions, revocation, route rate limits, circuit breakers, eval setup, webhook guard |
@@ -23,16 +35,6 @@ limits, circuit breakers, and notification delivery.
 
 All four HTTP services expose `GET /healthz`. Gateway also exposes
 `GET /healthz/catalog`.
-
-Architecture diagrams:
-
-- [Authentication](docs/architecture/01-authentication.svg)
-- [Location and store discovery](docs/architecture/02-location-and-store-discovery.svg)
-- [Catalog and CQRS](docs/architecture/03-catalog-and-cqrs.svg)
-- [Inventory and reservations](docs/architecture/04-inventory-and-reservations.svg)
-- [Checkout and payments](docs/architecture/05-checkout-and-payments.svg)
-- [Events, outbox and notifications](docs/architecture/06-rabbitmq-outbox-and-notifications.svg)
-- [Gateway and resilience](docs/architecture/07-gateway-and-resilience.svg)
 
 ## Run locally
 
