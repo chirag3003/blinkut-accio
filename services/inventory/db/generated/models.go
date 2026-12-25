@@ -3,3 +3,68 @@
 //   sqlc v1.31.1
 
 package inventorydb
+
+import (
+	"github.com/jackc/pgx/v5/pgtype"
+)
+
+type InventoryOutboxEvent struct {
+	EventID          pgtype.UUID
+	AggregateType    string
+	AggregateID      []byte
+	AggregateVersion int64
+	EventType        string
+	RoutingKey       string
+	Payload          []byte
+	Status           string
+	AttemptCount     int32
+	NextRetryAt      pgtype.Timestamptz
+	LeaseOwner       pgtype.UUID
+	LeaseExpiresAt   pgtype.Timestamptz
+	LastError        pgtype.Text
+	CreatedAt        pgtype.Timestamptz
+	PublishedAt      pgtype.Timestamptz
+}
+
+type InventoryProductProjection struct {
+	ProductID    string
+	Name         string
+	Brand        pgtype.Text
+	ImageUrl     pgtype.Text
+	Quantity     pgtype.Numeric
+	Unit         string
+	SellingPrice int64
+	IsActive     bool
+	IsFlashSale  bool
+	Version      int64
+	UpdatedAt    pgtype.Timestamptz
+}
+
+type InventoryReservation struct {
+	ID               pgtype.UUID
+	UserID           pgtype.UUID
+	StoreID          string
+	ProductID        string
+	Qty              int64
+	UnitPrice        int64
+	PriceVersion     int64
+	Status           string
+	ExpiresAt        pgtype.Timestamptz
+	PaymentDeadline  pgtype.Timestamptz
+	OrderID          pgtype.UUID
+	PaymentAttemptID pgtype.UUID
+	CreatedAt        pgtype.Timestamptz
+	UpdatedAt        pgtype.Timestamptz
+}
+
+type InventoryStock struct {
+	StoreID      string
+	ProductID    string
+	TotalStocked int64
+	Available    int64
+	Reserved     int64
+	Sold         int64
+	Version      int64
+	CreatedAt    pgtype.Timestamptz
+	UpdatedAt    pgtype.Timestamptz
+}

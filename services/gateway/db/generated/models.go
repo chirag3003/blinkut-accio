@@ -3,3 +3,32 @@
 //   sqlc v1.31.1
 
 package authdb
+
+import (
+	"net/netip"
+
+	"github.com/jackc/pgx/v5/pgtype"
+)
+
+type AuthSession struct {
+	ID               pgtype.UUID
+	UserID           pgtype.UUID
+	RefreshTokenHash []byte
+	UserAgent        pgtype.Text
+	IpAddress        *netip.Addr
+	CreatedAt        pgtype.Timestamptz
+	LastUsedAt       pgtype.Timestamptz
+	ExpiresAt        pgtype.Timestamptz
+	RevokedAt        pgtype.Timestamptz
+}
+
+type AuthUser struct {
+	ID           pgtype.UUID
+	Phone        pgtype.Text
+	Name         pgtype.Text
+	Status       string
+	IsEvaluation bool
+	CreatedAt    pgtype.Timestamptz
+	UpdatedAt    pgtype.Timestamptz
+	LastLoginAt  pgtype.Timestamptz
+}

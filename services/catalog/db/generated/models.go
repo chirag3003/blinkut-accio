@@ -3,3 +3,65 @@
 //   sqlc v1.31.1
 
 package catalogdb
+
+import (
+	"github.com/jackc/pgx/v5/pgtype"
+)
+
+type CatalogCategory struct {
+	ID        pgtype.UUID
+	Name      string
+	ImageUrl  pgtype.Text
+	IsActive  bool
+	CreatedAt pgtype.Timestamptz
+	UpdatedAt pgtype.Timestamptz
+}
+
+type CatalogOutboxEvent struct {
+	EventID          pgtype.UUID
+	AggregateType    string
+	AggregateID      []byte
+	AggregateVersion int64
+	EventType        string
+	RoutingKey       string
+	Payload          []byte
+	Status           string
+	AttemptCount     int32
+	NextRetryAt      pgtype.Timestamptz
+	LeaseOwner       pgtype.UUID
+	LeaseExpiresAt   pgtype.Timestamptz
+	LastError        pgtype.Text
+	CreatedAt        pgtype.Timestamptz
+	PublishedAt      pgtype.Timestamptz
+}
+
+type CatalogProduct struct {
+	ID           string
+	CategoryID   pgtype.UUID
+	Name         string
+	Description  pgtype.Text
+	Brand        pgtype.Text
+	Quantity     pgtype.Numeric
+	Unit         string
+	Mrp          int64
+	SellingPrice int64
+	PriceVersion int64
+	ImageUrl     pgtype.Text
+	IsFlashSale  bool
+	IsActive     bool
+	IsEvaluation bool
+	CreatedAt    pgtype.Timestamptz
+	UpdatedAt    pgtype.Timestamptz
+}
+
+type CatalogStore struct {
+	ID             string
+	Name           string
+	Latitude       float64
+	Longitude      float64
+	ServiceRadiusM int32
+	IsActive       bool
+	IsEvaluation   bool
+	CreatedAt      pgtype.Timestamptz
+	UpdatedAt      pgtype.Timestamptz
+}

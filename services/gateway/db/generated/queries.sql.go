@@ -7,7 +7,83 @@ package authdb
 
 import (
 	"context"
+
+	"github.com/jackc/pgx/v5/pgtype"
 )
+
+const bulkInsertEvaluationSessions = `-- name: BulkInsertEvaluationSessions :exec
+INSERT INTO auth.sessions (id, user_id, created_at, last_used_at, expires_at)
+SELECT
+    unnest($1::uuid[]),
+    unnest($2::uuid[]),
+    $3::timestamptz,
+    $3::timestamptz,
+    $4::timestamptz
+`
+
+type BulkInsertEvaluationSessionsParams struct {
+	SessionIds []pgtype.UUID
+	UserIds    []pgtype.UUID
+	CreatedAt  pgtype.Timestamptz
+	ExpiresAt  pgtype.Timestamptz
+}
+
+func (q *Queries) BulkInsertEvaluationSessions(ctx context.Context, arg BulkInsertEvaluationSessionsParams) error {
+	_, err := q.db.Exec(ctx, bulkInsertEvaluationSessions,
+		arg.SessionIds,
+		arg.UserIds,
+		arg.CreatedAt,
+		arg.ExpiresAt,
+	)
+	return err
+}
+
+const bulkInsertEvaluationUsers = `-- name: BulkInsertEvaluationUsers :exec
+INSERT INTO auth.users (id, status, is_evaluation, created_at, updated_at, last_login_at)
+SELECT unnest($1::uuid[]), 'ACTIVE', TRUE, $2, $2, $2
+`
+
+type BulkInsertEvaluationUsersParams struct {
+	Ids       []pgtype.UUID
+	CreatedAt pgtype.Timestamptz
+}
+
+func (q *Queries) BulkInsertEvaluationUsers(ctx context.Context, arg BulkInsertEvaluationUsersParams) error {
+	_, err := q.db.Exec(ctx, bulkInsertEvaluationUsers, arg.Ids, arg.CreatedAt)
+	return err
+}
+
+const deleteExpiredEvaluationSessions = `-- name: DeleteExpiredEvaluationSessions :execrows
+DELETE FROM auth.sessions s
+USING auth.users u
+WHERE s.user_id = u.id
+  AND u.is_evaluation = TRUE
+  AND s.expires_at <= $1
+`
+
+func (q *Queries) DeleteExpiredEvaluationSessions(ctx context.Context, expiresAt pgtype.Timestamptz) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteExpiredEvaluationSessions, expiresAt)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const deleteOrphanEvaluationUsers = `-- name: DeleteOrphanEvaluationUsers :execrows
+DELETE FROM auth.users u
+WHERE u.is_evaluation = TRUE
+  AND NOT EXISTS (
+      SELECT 1 FROM auth.sessions s WHERE s.user_id = u.id
+  )
+`
+
+func (q *Queries) DeleteOrphanEvaluationUsers(ctx context.Context) (int64, error) {
+	result, err := q.db.Exec(ctx, deleteOrphanEvaluationUsers)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
 
 const schemaExists = `-- name: SchemaExists :one
 SELECT EXISTS (

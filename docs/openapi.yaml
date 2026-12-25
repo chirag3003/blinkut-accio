@@ -3,6 +3,8 @@ info:
   title: Blinkut API
   version: 0.1.0
 tags:
+  - name: Auth
+    description: Flow 01 authentication, JWKS publication and evaluation setup.
   - name: Inventory
     description: Flows 02, 04 and 07 design contract. Implementation pending.
   - name: Checkout
@@ -19,6 +21,90 @@ paths:
               schema:
                 type: string
                 example: ok
+  /.well-known/jwks.json:
+    get:
+      tags: [Auth]
+      operationId: getJWKS
+      summary: Publish active and overlapping RSA public signing keys
+      responses:
+        "200":
+          description: Public JSON Web Key Set for local RS256 token verification.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [keys]
+                properties:
+                  keys:
+                    type: array
+                    items:
+                      type: object
+                      required: [kty, kid, use, alg, n, e]
+                      properties:
+                        kty: {type: string, enum: [RSA]}
+                        kid: {type: string}
+                        use: {type: string, enum: [sig]}
+                        alg: {type: string, enum: [RS256]}
+                        n: {type: string}
+                        e: {type: string}
+  /api/eval/setup:
+    post:
+      tags: [Auth]
+      operationId: evalSetup
+      summary: Seed evaluation stock and issue customer access tokens
+      description: |
+        Registered only when EVAL_ENABLED=true; returns 404 otherwise.
+        Catalog ensures store and product fixtures exist without overwriting
+        existing metadata, Inventory synchronously initializes its product
+        projection and sets exact stock, and Gateway persists evaluation users
+        and sessions before returning RS256 access tokens.
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [store_id, product_id, stock, users]
+              properties:
+                store_id: {type: string, minLength: 1}
+                product_id: {type: string, minLength: 1}
+                stock: {type: integer, format: int64, minimum: 0}
+                users: {type: integer, minimum: 1}
+            example:
+              store_id: store_1
+              product_id: product_1
+              stock: 100
+              users: 2
+      responses:
+        "200":
+          description: Stock seeded and evaluation users created with access tokens.
+          headers:
+            Cache-Control:
+              description: Always no-store for token responses.
+              schema: {type: string, example: no-store}
+          content:
+            application/json:
+              schema:
+                type: object
+                additionalProperties: false
+                required: [users]
+                properties:
+                  users:
+                    type: array
+                    items:
+                      type: object
+                      additionalProperties: false
+                      required: [id, token]
+                      properties:
+                        id: {type: string, format: uuid}
+                        token: {type: string}
+        "400":
+          description: Invalid store/product ID, negative stock, non-positive user count or malformed input.
+        "404":
+          description: Evaluation mode is disabled.
+        "503":
+          description: Downstream seeding or authentication persistence failed.
   /api/cart/reserve:
     post:
       tags: [Inventory]

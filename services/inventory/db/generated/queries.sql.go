@@ -7,7 +7,167 @@ package inventorydb
 
 import (
 	"context"
+
+	"github.com/jackc/pgx/v5/pgtype"
 )
+
+const expireReservation = `-- name: ExpireReservation :execrows
+UPDATE inventory.reservations
+SET status = 'EXPIRED', updated_at = now()
+WHERE id = $1 AND status IN ('ACTIVE', 'PAYMENT_PENDING')
+`
+
+func (q *Queries) ExpireReservation(ctx context.Context, id pgtype.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, expireReservation, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const getStockForUpdate = `-- name: GetStockForUpdate :one
+SELECT store_id, product_id, total_stocked, available, reserved, sold, version
+FROM inventory.stocks
+WHERE store_id = $1 AND product_id = $2
+FOR UPDATE
+`
+
+type GetStockForUpdateParams struct {
+	StoreID   string
+	ProductID string
+}
+
+type GetStockForUpdateRow struct {
+	StoreID      string
+	ProductID    string
+	TotalStocked int64
+	Available    int64
+	Reserved     int64
+	Sold         int64
+	Version      int64
+}
+
+func (q *Queries) GetStockForUpdate(ctx context.Context, arg GetStockForUpdateParams) (GetStockForUpdateRow, error) {
+	row := q.db.QueryRow(ctx, getStockForUpdate, arg.StoreID, arg.ProductID)
+	var i GetStockForUpdateRow
+	err := row.Scan(
+		&i.StoreID,
+		&i.ProductID,
+		&i.TotalStocked,
+		&i.Available,
+		&i.Reserved,
+		&i.Sold,
+		&i.Version,
+	)
+	return i, err
+}
+
+const insertInitialStock = `-- name: InsertInitialStock :one
+INSERT INTO inventory.stocks (store_id, product_id, total_stocked, available, reserved, sold, version)
+VALUES ($1, $2, $3, $3, 0, 0, 1)
+ON CONFLICT (store_id, product_id) DO NOTHING
+RETURNING store_id, product_id, total_stocked, available, reserved, sold, version
+`
+
+type InsertInitialStockParams struct {
+	StoreID      string
+	ProductID    string
+	TotalStocked int64
+}
+
+type InsertInitialStockRow struct {
+	StoreID      string
+	ProductID    string
+	TotalStocked int64
+	Available    int64
+	Reserved     int64
+	Sold         int64
+	Version      int64
+}
+
+func (q *Queries) InsertInitialStock(ctx context.Context, arg InsertInitialStockParams) (InsertInitialStockRow, error) {
+	row := q.db.QueryRow(ctx, insertInitialStock, arg.StoreID, arg.ProductID, arg.TotalStocked)
+	var i InsertInitialStockRow
+	err := row.Scan(
+		&i.StoreID,
+		&i.ProductID,
+		&i.TotalStocked,
+		&i.Available,
+		&i.Reserved,
+		&i.Sold,
+		&i.Version,
+	)
+	return i, err
+}
+
+const insertOutboxEvent = `-- name: InsertOutboxEvent :exec
+INSERT INTO inventory.outbox_events (
+    event_id, aggregate_type, aggregate_id, aggregate_version,
+    event_type, routing_key, payload
+)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
+`
+
+type InsertOutboxEventParams struct {
+	EventID          pgtype.UUID
+	AggregateType    string
+	AggregateID      []byte
+	AggregateVersion int64
+	EventType        string
+	RoutingKey       string
+	Payload          []byte
+}
+
+func (q *Queries) InsertOutboxEvent(ctx context.Context, arg InsertOutboxEventParams) error {
+	_, err := q.db.Exec(ctx, insertOutboxEvent,
+		arg.EventID,
+		arg.AggregateType,
+		arg.AggregateID,
+		arg.AggregateVersion,
+		arg.EventType,
+		arg.RoutingKey,
+		arg.Payload,
+	)
+	return err
+}
+
+const listLiveReservationsForStockForUpdate = `-- name: ListLiveReservationsForStockForUpdate :many
+SELECT id, qty
+FROM inventory.reservations
+WHERE store_id = $1 AND product_id = $2 AND status IN ('ACTIVE', 'PAYMENT_PENDING')
+ORDER BY id
+FOR UPDATE
+`
+
+type ListLiveReservationsForStockForUpdateParams struct {
+	StoreID   string
+	ProductID string
+}
+
+type ListLiveReservationsForStockForUpdateRow struct {
+	ID  pgtype.UUID
+	Qty int64
+}
+
+func (q *Queries) ListLiveReservationsForStockForUpdate(ctx context.Context, arg ListLiveReservationsForStockForUpdateParams) ([]ListLiveReservationsForStockForUpdateRow, error) {
+	rows, err := q.db.Query(ctx, listLiveReservationsForStockForUpdate, arg.StoreID, arg.ProductID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListLiveReservationsForStockForUpdateRow
+	for rows.Next() {
+		var i ListLiveReservationsForStockForUpdateRow
+		if err := rows.Scan(&i.ID, &i.Qty); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
 
 const schemaExists = `-- name: SchemaExists :one
 SELECT EXISTS (
@@ -20,4 +180,82 @@ func (q *Queries) SchemaExists(ctx context.Context) (bool, error) {
 	var exists bool
 	err := row.Scan(&exists)
 	return exists, err
+}
+
+const setResetStock = `-- name: SetResetStock :exec
+UPDATE inventory.stocks
+SET total_stocked = $3,
+    available = $4,
+    reserved = 0,
+    version = $5,
+    updated_at = now()
+WHERE store_id = $1 AND product_id = $2
+`
+
+type SetResetStockParams struct {
+	StoreID      string
+	ProductID    string
+	TotalStocked int64
+	Available    int64
+	Version      int64
+}
+
+func (q *Queries) SetResetStock(ctx context.Context, arg SetResetStockParams) error {
+	_, err := q.db.Exec(ctx, setResetStock,
+		arg.StoreID,
+		arg.ProductID,
+		arg.TotalStocked,
+		arg.Available,
+		arg.Version,
+	)
+	return err
+}
+
+const upsertProductProjection = `-- name: UpsertProductProjection :exec
+INSERT INTO inventory.product_projection (
+    product_id, name, brand, image_url, quantity, unit,
+    selling_price, is_active, is_flash_sale, version, updated_at
+)
+VALUES ($1, $2, $3, $4, $5::double precision, $6, $7, $8, $9, $10, now())
+ON CONFLICT (product_id) DO UPDATE
+SET name = EXCLUDED.name,
+    brand = EXCLUDED.brand,
+    image_url = EXCLUDED.image_url,
+    quantity = EXCLUDED.quantity,
+    unit = EXCLUDED.unit,
+    selling_price = EXCLUDED.selling_price,
+    is_active = EXCLUDED.is_active,
+    is_flash_sale = EXCLUDED.is_flash_sale,
+    version = EXCLUDED.version,
+    updated_at = EXCLUDED.updated_at
+WHERE inventory.product_projection.version < EXCLUDED.version
+`
+
+type UpsertProductProjectionParams struct {
+	ProductID    string
+	Name         string
+	Brand        pgtype.Text
+	ImageUrl     pgtype.Text
+	Quantity     float64
+	Unit         string
+	SellingPrice int64
+	IsActive     bool
+	IsFlashSale  bool
+	Version      int64
+}
+
+func (q *Queries) UpsertProductProjection(ctx context.Context, arg UpsertProductProjectionParams) error {
+	_, err := q.db.Exec(ctx, upsertProductProjection,
+		arg.ProductID,
+		arg.Name,
+		arg.Brand,
+		arg.ImageUrl,
+		arg.Quantity,
+		arg.Unit,
+		arg.SellingPrice,
+		arg.IsActive,
+		arg.IsFlashSale,
+		arg.Version,
+	)
+	return err
 }

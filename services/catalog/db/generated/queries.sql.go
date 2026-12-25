@@ -7,7 +7,117 @@ package catalogdb
 
 import (
 	"context"
+
+	"github.com/jackc/pgx/v5/pgtype"
 )
+
+const ensureEvaluationProduct = `-- name: EnsureEvaluationProduct :execrows
+INSERT INTO catalog.products (
+    id, name, quantity, unit, mrp, selling_price, price_version, is_flash_sale, is_active, is_evaluation
+)
+VALUES ($1, 'Evaluation Product', 1, 'unit', 10000, 10000, 1, FALSE, TRUE, TRUE)
+ON CONFLICT (id) DO NOTHING
+`
+
+func (q *Queries) EnsureEvaluationProduct(ctx context.Context, id string) (int64, error) {
+	result, err := q.db.Exec(ctx, ensureEvaluationProduct, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const ensureEvaluationStore = `-- name: EnsureEvaluationStore :exec
+INSERT INTO catalog.stores (id, name, latitude, longitude, service_radius_m, is_active, is_evaluation)
+VALUES ($1, 'Evaluation Store', 0, 0, 0, TRUE, TRUE)
+ON CONFLICT (id) DO NOTHING
+`
+
+func (q *Queries) EnsureEvaluationStore(ctx context.Context, id string) error {
+	_, err := q.db.Exec(ctx, ensureEvaluationStore, id)
+	return err
+}
+
+const getProduct = `-- name: GetProduct :one
+SELECT
+    id,
+    name,
+    brand,
+    image_url,
+    quantity::double precision AS quantity,
+    unit,
+    mrp,
+    selling_price,
+    price_version,
+    is_active,
+    is_flash_sale
+FROM catalog.products
+WHERE id = $1
+`
+
+type GetProductRow struct {
+	ID           string
+	Name         string
+	Brand        pgtype.Text
+	ImageUrl     pgtype.Text
+	Quantity     float64
+	Unit         string
+	Mrp          int64
+	SellingPrice int64
+	PriceVersion int64
+	IsActive     bool
+	IsFlashSale  bool
+}
+
+func (q *Queries) GetProduct(ctx context.Context, id string) (GetProductRow, error) {
+	row := q.db.QueryRow(ctx, getProduct, id)
+	var i GetProductRow
+	err := row.Scan(
+		&i.ID,
+		&i.Name,
+		&i.Brand,
+		&i.ImageUrl,
+		&i.Quantity,
+		&i.Unit,
+		&i.Mrp,
+		&i.SellingPrice,
+		&i.PriceVersion,
+		&i.IsActive,
+		&i.IsFlashSale,
+	)
+	return i, err
+}
+
+const insertOutboxEvent = `-- name: InsertOutboxEvent :exec
+INSERT INTO catalog.outbox_events (
+    event_id, aggregate_type, aggregate_id, aggregate_version,
+    event_type, routing_key, payload
+)
+VALUES ($1, $2, $3, $4, $5, $6, $7)
+`
+
+type InsertOutboxEventParams struct {
+	EventID          pgtype.UUID
+	AggregateType    string
+	AggregateID      []byte
+	AggregateVersion int64
+	EventType        string
+	RoutingKey       string
+	Payload          []byte
+}
+
+func (q *Queries) InsertOutboxEvent(ctx context.Context, arg InsertOutboxEventParams) error {
+	_, err := q.db.Exec(ctx, insertOutboxEvent,
+		arg.EventID,
+		arg.AggregateType,
+		arg.AggregateID,
+		arg.AggregateVersion,
+		arg.EventType,
+		arg.RoutingKey,
+		arg.Payload,
+	)
+	return err
+}
 
 const schemaExists = `-- name: SchemaExists :one
 SELECT EXISTS (

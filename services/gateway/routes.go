@@ -2,6 +2,7 @@ package main
 
 import (
 	"fmt"
+	"net/http"
 
 	"blinkut/internal/service"
 
@@ -13,10 +14,39 @@ func registerRoutes(app *fiber.App, r *service.Resources) error {
 	if err != nil {
 		return fmt.Errorf("CATALOG_URL: %w", err)
 	}
+	inventory, err := newProxy(r.Config.InventoryURL, r.Config)
+	if err != nil {
+		return fmt.Errorf("INVENTORY_URL: %w", err)
+	}
+	signer, err := loadSigner(r.Config)
+	if err != nil {
+		return err
+	}
+	internalClient := &http.Client{Timeout: r.Config.ProxyTimeout}
+	stopCleanup := startEvalCleanup(r.Pools["auth"], r.Config.EvalCleanupInterval)
+
 	app.Hooks().OnPostShutdown(func(error) error {
+		stopCleanup()
+		internalClient.CloseIdleConnections()
 		catalog.client.CloseIdleConnections()
+		inventory.client.CloseIdleConnections()
 		return nil
 	})
+
 	app.Get("/healthz/catalog", catalog.forward("/healthz"))
+	app.Get("/.well-known/jwks.json", jwksHandler(signer))
+
+	if r.Config.EvalEnabled {
+		eval := &evalHandler{
+			pool:          r.Pools["auth"],
+			signer:        signer,
+			catalogURL:    catalog.origin,
+			inventoryURL:  inventory.origin,
+			gatewaySecret: r.Config.InternalSecrets["gateway"],
+			client:        internalClient,
+			accessTTL:     r.Config.JWTAccessTTL,
+		}
+		app.Post("/api/eval/setup", eval.setup)
+	}
 	return nil
 }
