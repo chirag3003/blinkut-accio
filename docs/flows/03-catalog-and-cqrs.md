@@ -228,14 +228,14 @@ bytes even when JSON decoding fails.
 | --- | --- |
 | `id UUID`, unique `(consumer_name, stream_name, stream_offset)` | `event_id UUID NULL`, `event_type TEXT NULL`, `raw_payload BYTEA`, `error_reason`, `retry_count`, `status`, `created_at`, `replayed_at NULL` |
 
-Use the [planned replay commands](06-rabbitmq-outbox-and-notifications.md#620621-dead-letters-and-targeted-replay),
+Use the [replay commands](06-rabbitmq-outbox-and-notifications.md#620621-dead-letters-and-targeted-replay),
 for example `make dlq-replay SERVICE=catalog SOURCE=consumer ID=<dead-letter-id>`.
 Select by the failed row ID because the source event ID may be unreadable.
 Run the version-guarded local handler without rewinding the live checkpoint.
 
 ## 3.15 Offline projection rebuild
 
-Planned command: `make projection-rebuild SERVICE=catalog`. This rebuilds the
+Command: `make projection-rebuild SERVICE=catalog`. This rebuilds the
 stock projection, not the products, categories or authoritative inventory.
 
 1. Pause the live projector across replicas and acquire its leadership lock.

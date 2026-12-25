@@ -192,8 +192,8 @@ local placeholder:
 
 Internal routes check `INTERNAL_SECRET_GATEWAY`, `INTERNAL_SECRET_INVENTORY`,
 `INTERNAL_SECRET_CHECKOUT`, and `INTERNAL_SECRET_CATALOG`. Set the same values
-in every service (included in `.env.example`); if unset, internal calls return
-`401`.
+in every service (included in `.env.example`). A service refuses to start when
+one it needs is unset, and answers internal calls with a wrong one with `401`.
 
 ### Shared optional settings
 
@@ -417,4 +417,5 @@ Two items from the evaluation brief are out of scope and not in this repo yet:
 - [Feature flows](docs/flows/README.md)
 - [OpenAPI specification](docs/openapi.yaml)
 - [Event contracts](docs/events.md) and [JSON Schema](docs/events.schema.json)
+- [Test coverage of the acceptance checks](docs/test-coverage.md)
 - [Domain glossary](GLOSSARY.md)

@@ -250,7 +250,7 @@ offset. Commit quarantine before advancing or acknowledging.
 | `webhook_inbox` | Checkout | Use the [unified payment outcome processor](05-checkout-and-payments.md#519521-reconciliation-confirmation-and-compensation) |
 | `delivery` | Notification | Recheck eligibility and reschedule the same undelivered, non-superseded job |
 
-Planned Makefile interface, shown for a Catalog consumer failure:
+Makefile interface, shown for a Catalog consumer failure:
 
 ```sh
 make dlq-list SERVICE=catalog SOURCE=consumer
