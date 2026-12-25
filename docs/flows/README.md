@@ -10,7 +10,7 @@ This index tracks finalized Blinkut user flows and their backend designs.
 | [04 — Inventory and reservations](04-inventory-and-reservations.md) ([diagram](../architecture/04-inventory-and-reservations.svg)) | Zero oversell, reservation-based cart, expiry, payment handoff and stock release | Implemented except nearest-store reservation (#21), location changes (#22) and the waiting room (#29) |
 | [05 — Checkout saga, orders and payments](05-checkout-and-payments.md) ([diagram](../architecture/05-checkout-and-payments.svg)) | Idempotent checkout, mock payments, signed webhooks, reconciliation, refunds and order events | Implemented |
 | [06 — RabbitMQ, transactional outbox and notifications](06-rabbitmq-outbox-and-notifications.md) | Ordered publication, replay, snapshot recovery, dead letters, notification delivery and selective degradation | Pending |
-| [07 — API Gateway and resilience](07-gateway-and-resilience.md) | Route limits, flash-sale waiting rooms, load shedding, pool isolation, circuit breakers, retries and Redis degradation | Pending |
+| [07 — API Gateway and resilience](07-gateway-and-resilience.md) ([diagram](../architecture/07-gateway-and-resilience.svg)) | Route limits, flash-sale waiting rooms, load shedding, pool isolation, circuit breakers, retries and Redis degradation | Implemented |
 
 Add one file per agreed flow using `NN-short-name.md` and link it here.
 Include the user journey, API contract, service interactions, data changes,

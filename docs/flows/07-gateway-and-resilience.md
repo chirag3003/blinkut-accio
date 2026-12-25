@@ -1,6 +1,6 @@
 # Flow 07 — API Gateway, rate limiting, waiting room and resilience
 
-[All flows](README.md) · **Design finalized** · Implementation pending
+[All flows](README.md) · **Design finalized** · Implemented
 
 The Gateway limits how often a caller can make requests. A shared waiting
 room controls how many buyers reach a hot stock row. Local concurrency limits
@@ -10,6 +10,8 @@ can reserve stock. Admission creates no hold, order or business event.
 
 The limits below are configurable starting values. Tune them with deployed
 k6 results, including contention on **one product at one store**.
+
+![Flow 07 API Gateway, waiting room and resilience architecture showing ordered reserve gates across Gateway and Inventory, distinct 429 and 503 refusals, circuit breaker states, Redis outage behaviour, and isolated PostgreSQL pools.](../architecture/07-gateway-and-resilience.svg)
 
 ## 7.1–7.2 Route limits
 
