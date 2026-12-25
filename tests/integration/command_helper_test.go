@@ -12,12 +12,17 @@ import (
 // caller wants it to.
 func runCommand(t *testing.T, s *Stack, name string, args ...string) (string, error) {
 	t.Helper()
+	out, err := operatorCommand(t, s, name, args...).CombinedOutput()
+	return string(out), err
+}
+
+func operatorCommand(t *testing.T, s *Stack, name string, args ...string) *exec.Cmd {
+	t.Helper()
 	cmd := exec.CommandContext(t.Context(), s.dir+"/"+name, args...)
 	cmd.SysProcAttr = &syscall.SysProcAttr{Setpgid: true, Pgid: s.group}
 	cmd.Dir = "../.."
 	cmd.Env = []string{"DATABASE_URL=" + s.DatabaseURL}
-	out, err := cmd.CombinedOutput()
-	return string(out), err
+	return cmd
 }
 
 // mustRunCommand runs one operator command and fails the test unless it

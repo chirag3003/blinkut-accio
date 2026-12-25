@@ -16,18 +16,19 @@ type CheckoutConsumerCheckpoint struct {
 }
 
 type CheckoutDeadLetterEvent struct {
-	ID           pgtype.UUID
-	ConsumerName string
-	StreamName   string
-	StreamOffset int64
-	EventID      pgtype.UUID
-	EventType    pgtype.Text
-	RawPayload   []byte
-	ErrorReason  string
-	RetryCount   int32
-	Status       string
-	CreatedAt    pgtype.Timestamptz
-	ReplayedAt   pgtype.Timestamptz
+	ID            pgtype.UUID
+	ConsumerName  string
+	StreamName    string
+	StreamOffset  int64
+	EventID       pgtype.UUID
+	EventType     pgtype.Text
+	RawPayload    []byte
+	ErrorReason   string
+	RetryCount    int32
+	Status        string
+	CreatedAt     pgtype.Timestamptz
+	ReplayedAt    pgtype.Timestamptz
+	ReplayHistory []byte
 }
 
 type CheckoutIdempotencyKey struct {
@@ -82,6 +83,7 @@ type CheckoutMockWebhookDelivery struct {
 	LeaseExpiresAt pgtype.Timestamptz
 	LastError      pgtype.Text
 	DeliveredAt    pgtype.Timestamptz
+	ReplayHistory  []byte
 }
 
 type CheckoutOrder struct {
@@ -122,6 +124,7 @@ type CheckoutOutboxEvent struct {
 	LastError        pgtype.Text
 	CreatedAt        pgtype.Timestamptz
 	PublishedAt      pgtype.Timestamptz
+	ReplayHistory    []byte
 }
 
 type CheckoutPaymentAttempt struct {
@@ -188,4 +191,5 @@ type CheckoutWebhookInbox struct {
 	LastError        pgtype.Text
 	ReceivedAt       pgtype.Timestamptz
 	ProcessedAt      pgtype.Timestamptz
+	ReplayHistory    []byte
 }

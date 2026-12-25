@@ -11,6 +11,16 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const queueStockRefresh = `-- name: QueueStockRefresh :exec
+INSERT INTO catalog.cache_invalidations (cache_name, entry_id)
+VALUES ('stock', $1)
+`
+
+func (q *Queries) QueueStockRefresh(ctx context.Context, entryID string) error {
+	_, err := q.db.Exec(ctx, queueStockRefresh, entryID)
+	return err
+}
+
 const takeCacheInvalidations = `-- name: TakeCacheInvalidations :many
 DELETE FROM catalog.cache_invalidations
 WHERE id IN (

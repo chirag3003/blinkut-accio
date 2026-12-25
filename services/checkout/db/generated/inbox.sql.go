@@ -22,7 +22,7 @@ WITH due AS (
 UPDATE checkout.webhook_inbox i
 SET lease_owner = $1, lease_expires_at = clock_timestamp() + make_interval(secs => $2::float8)
 FROM due WHERE i.event_id = due.event_id
-RETURNING i.event_id, i.event_type, i.order_id, i.payment_attempt_id, i.payment_id, i.payload, i.correlation_id, i.status, i.attempt_count, i.next_retry_at, i.lease_owner, i.lease_expires_at, i.last_error, i.received_at, i.processed_at
+RETURNING i.event_id, i.event_type, i.order_id, i.payment_attempt_id, i.payment_id, i.payload, i.correlation_id, i.status, i.attempt_count, i.next_retry_at, i.lease_owner, i.lease_expires_at, i.last_error, i.received_at, i.processed_at, i.replay_history
 `
 
 type ClaimReceiptsParams struct {
@@ -56,6 +56,7 @@ func (q *Queries) ClaimReceipts(ctx context.Context, arg ClaimReceiptsParams) ([
 			&i.LastError,
 			&i.ReceivedAt,
 			&i.ProcessedAt,
+			&i.ReplayHistory,
 		); err != nil {
 			return nil, err
 		}

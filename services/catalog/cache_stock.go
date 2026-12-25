@@ -55,7 +55,7 @@ func decodeStock(productIDs []string, values []any) (storeStock, bool) {
 // refillStock reads the store's whole projection, so callers that join this
 // flight find their products in the answer whichever ones they asked for.
 func (c *cache) refillStock(ctx context.Context, storeID string, productIDs []string) (storeStock, error) {
-	stock, err := c.loadStock(ctx, storeID)
+	stock, err := loadStock(ctx, catalogdb.New(c.pool), storeID)
 	if err != nil || !stock.Active {
 		return stock, err
 	}
@@ -86,8 +86,8 @@ func (c *cache) writeStock(ctx context.Context, storeID string, entries map[stri
 	})
 }
 
-func (c *cache) loadStock(ctx context.Context, storeID string) (storeStock, error) {
-	rows, err := catalogdb.New(c.pool).StoreStock(ctx, storeID)
+func loadStock(ctx context.Context, q *catalogdb.Queries, storeID string) (storeStock, error) {
+	rows, err := q.StoreStock(ctx, storeID)
 	if err != nil || len(rows) == 0 || !rows[0].IsActive {
 		return storeStock{}, err
 	}

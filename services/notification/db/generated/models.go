@@ -9,18 +9,19 @@ import (
 )
 
 type NotificationDeadLetterEvent struct {
-	ID           pgtype.UUID
-	EventID      pgtype.UUID
-	EventType    pgtype.Text
-	ConsumerName string
-	StreamName   pgtype.Text
-	StreamOffset pgtype.Int8
-	RawPayload   []byte
-	ErrorReason  string
-	RetryCount   int32
-	Status       string
-	CreatedAt    pgtype.Timestamptz
-	ReplayedAt   pgtype.Timestamptz
+	ID            pgtype.UUID
+	EventID       pgtype.UUID
+	EventType     pgtype.Text
+	ConsumerName  string
+	StreamName    pgtype.Text
+	StreamOffset  pgtype.Int8
+	RawPayload    []byte
+	ErrorReason   string
+	RetryCount    int32
+	Status        string
+	CreatedAt     pgtype.Timestamptz
+	ReplayedAt    pgtype.Timestamptz
+	ReplayHistory []byte
 }
 
 type NotificationDelivery struct {
@@ -43,6 +44,7 @@ type NotificationDelivery struct {
 	CreatedAt        pgtype.Timestamptz
 	DeliveredAt      pgtype.Timestamptz
 	SupersededAt     pgtype.Timestamptz
+	ReplayHistory    []byte
 }
 
 type NotificationMockDelivery struct {

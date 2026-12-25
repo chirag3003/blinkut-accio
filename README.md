@@ -188,6 +188,43 @@ make update-product ARGS='-product product-01 -price 2800'
   together. The revision increases only when a replicated field changes.
   Invalid prices and pack sizes are rejected and change nothing.
 
+### Dead letters
+
+Export `DATABASE_URL` and run `make migrate` before operating on dead letters.
+Use the row `id` printed by `dlq-list`:
+
+```sh
+make dlq-list SERVICE=catalog SOURCE=consumer
+make dlq-inspect SERVICE=catalog SOURCE=consumer ID=318da21a-b387-442d-bb94-6997666a4664
+make dlq-replay SERVICE=catalog SOURCE=consumer ID=318da21a-b387-442d-bb94-6997666a4664
+make dlq-replay-all SERVICE=catalog SOURCE=consumer
+```
+
+| `SERVICE` | `SOURCE` |
+| --- | --- |
+| `catalog`, `inventory` | `outbox`, `consumer` |
+| `checkout` | `outbox`, `consumer`, `webhook_dispatch`, `webhook_inbox` |
+| `notification` | `consumer`, `delivery` |
+
+List prints one JSON object per failed row. Inspect prints the full row,
+including `replay_history` and, for byte payloads, the original bytes in
+PostgreSQL's `\x` hex format. It also works after replay, while the row is retained.
+Inbox IDs are provider event IDs; dispatch IDs identify individual deliveries.
+
+Replay applies consumer effects locally with the original bytes and leaves the
+live checkpoint alone. Catalog queues a stock cache refresh with the repair;
+its worker applies the refresh when Redis is available. Still-invalid consumer
+records stay quarantined and make the command exit nonzero. Replay-all
+continues past failed attempts and visits a row at most once per run. It
+pages by `DLQ_BATCH_SIZE` (default 100);
+`DLQ_DB_TIMEOUT` bounds each database operation (default `5s`).
+
+Outbox, webhook and notification jobs return to their normal worker queues;
+`rescheduled` is an acknowledgement that the row is ready, not that it was
+published, processed or delivered. Missing, already processed or currently
+claimed rows are skipped. Superseded notification jobs remain ineligible.
+Replay logs the attempts, outcomes and remaining dead-letter count on stderr.
+
 ## Build and test
 
 ```sh

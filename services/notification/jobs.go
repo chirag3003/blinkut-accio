@@ -111,55 +111,45 @@ func ingestMessage(ctx context.Context, pool *pgxpool.Pool, raw []byte) (ingestR
 		}
 		return ingestResult{}, err
 	}
-	created, jobID, superseded, err := createDeliveryJob(ctx, pool, ev)
+	res := ingestResult{Event: ev, EventType: ev.Envelope.EventType}
+	err = withTx(ctx, pool, func(q *notificationdb.Queries) error {
+		var err error
+		res.Created, res.JobID, res.Superseded, err = createDeliveryJob(ctx, q, ev)
+		return err
+	})
 	if err != nil {
 		return ingestResult{}, err
 	}
-	return ingestResult{
-		Created:    created,
-		JobID:      jobID,
-		Superseded: superseded,
-		Event:      ev,
-		EventType:  ev.Envelope.EventType,
-	}, nil
+	return res, nil
 }
 
-// createDeliveryJob commits one job per (event_id, user_id, channel) and, in
-// the same transaction, supersedes whatever the order's events now make stale:
+// createDeliveryJob inserts one job per (event_id, user_id, channel) and, in the
+// caller's transaction, supersedes whatever the order's events now make stale:
 // older jobs, or this one if it arrived late. Duplicate deliveries recognize the
 // existing job and succeed.
-func createDeliveryJob(ctx context.Context, pool *pgxpool.Pool, ev parsedEvent) (bool, uuid.UUID, []notificationdb.SupersedeJobsRow, error) {
+func createDeliveryJob(ctx context.Context, q *notificationdb.Queries, ev parsedEvent) (bool, uuid.UUID, []notificationdb.SupersedeJobsRow, error) {
 	jobID := uuid.New()
-	var inserted int64
-	var superseded []notificationdb.SupersedeJobsRow
-	err := withTx(ctx, pool, func(q *notificationdb.Queries) error {
-		orderID := pgUUID(ev.Data.OrderID)
-		if err := q.LockOrderDecisions(ctx, orderID); err != nil {
-			return err
-		}
-		var err error
-		inserted, err = q.InsertDeliveryJob(ctx, notificationdb.InsertDeliveryJobParams{
-			ID:               pgUUID(jobID),
-			EventID:          pgUUID(ev.Envelope.EventID),
-			UserID:           pgUUID(ev.Data.UserID),
-			Channel:          defaultChannel,
-			OrderID:          orderID,
-			AggregateVersion: ev.Envelope.AggregateVersion,
-			PaymentAttemptID: pgNullableUUID(ev.Data.PaymentAttemptID),
-			RefundID:         pgNullableText(ev.Data.RefundID),
-			NotificationType: ev.Envelope.EventType,
-			Payload:          ev.Raw,
-		})
-		if err != nil {
-			return err
-		}
-		superseded, err = supersedeStale(ctx, q, orderID)
-		return err
+	orderID := pgUUID(ev.Data.OrderID)
+	if err := q.LockOrderDecisions(ctx, orderID); err != nil {
+		return false, uuid.Nil, nil, err
+	}
+	inserted, err := q.InsertDeliveryJob(ctx, notificationdb.InsertDeliveryJobParams{
+		ID:               pgUUID(jobID),
+		EventID:          pgUUID(ev.Envelope.EventID),
+		UserID:           pgUUID(ev.Data.UserID),
+		Channel:          defaultChannel,
+		OrderID:          orderID,
+		AggregateVersion: ev.Envelope.AggregateVersion,
+		PaymentAttemptID: pgNullableUUID(ev.Data.PaymentAttemptID),
+		RefundID:         pgNullableText(ev.Data.RefundID),
+		NotificationType: ev.Envelope.EventType,
+		Payload:          ev.Raw,
 	})
 	if err != nil {
 		return false, uuid.Nil, nil, err
 	}
-	return inserted == 1, jobID, superseded, nil
+	superseded, err := supersedeStale(ctx, q, orderID)
+	return inserted == 1, jobID, superseded, err
 }
 
 // supersedeStale applies the supersession rules to every job of an order. Every

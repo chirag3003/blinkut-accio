@@ -32,18 +32,19 @@ type CatalogConsumerCheckpoint struct {
 }
 
 type CatalogDeadLetterEvent struct {
-	ID           pgtype.UUID
-	ConsumerName string
-	StreamName   string
-	StreamOffset int64
-	EventID      pgtype.UUID
-	EventType    pgtype.Text
-	RawPayload   []byte
-	ErrorReason  string
-	RetryCount   int32
-	Status       string
-	CreatedAt    pgtype.Timestamptz
-	ReplayedAt   pgtype.Timestamptz
+	ID            pgtype.UUID
+	ConsumerName  string
+	StreamName    string
+	StreamOffset  int64
+	EventID       pgtype.UUID
+	EventType     pgtype.Text
+	RawPayload    []byte
+	ErrorReason   string
+	RetryCount    int32
+	Status        string
+	CreatedAt     pgtype.Timestamptz
+	ReplayedAt    pgtype.Timestamptz
+	ReplayHistory []byte
 }
 
 type CatalogInventoryProjection struct {
@@ -80,6 +81,7 @@ type CatalogOutboxEvent struct {
 	LastError        pgtype.Text
 	CreatedAt        pgtype.Timestamptz
 	PublishedAt      pgtype.Timestamptz
+	ReplayHistory    []byte
 }
 
 type CatalogProduct struct {

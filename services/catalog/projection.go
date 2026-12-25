@@ -28,6 +28,10 @@ type stockBatch struct {
 	changed   []stockSnapshot
 }
 
+func newStockBatch() *stockBatch {
+	return &stockBatch{latest: make(map[events.StockKey]stockSnapshot)}
+}
+
 // Add keeps the highest valid version per stock row. A valid heartbeat
 // folds to nothing and still advances progress.
 func (b *stockBatch) Add(body []byte) (reason string) {

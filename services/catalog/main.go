@@ -4,12 +4,19 @@ import (
 	"context"
 	"sync"
 
+	"blinkut/internal/dlq"
 	"blinkut/internal/service"
 
 	"github.com/gofiber/fiber/v3"
 )
 
 func main() {
+	if dlq.Run("catalog", map[string]dlq.Source{
+		"outbox":   dlq.Outbox("catalog"),
+		"consumer": dlq.Consumer("catalog", stockConsumerName, "DEAD_LETTER", replayStock),
+	}) {
+		return
+	}
 	service.Main("catalog", runCatalog)
 }
 

@@ -5,7 +5,6 @@ import (
 	"time"
 
 	"blinkut/internal/config"
-	"blinkut/internal/events"
 	"blinkut/internal/postgres"
 	"blinkut/internal/projector"
 	"blinkut/internal/rabbitmq"
@@ -62,7 +61,9 @@ func (p *stockProjector) run(ctx context.Context) {
 
 // newBatch starts a batch of inventory stream deliveries.
 func (p *stockProjector) newBatch() projector.Batch {
-	return &stockBatch{projector: p, latest: make(map[events.StockKey]stockSnapshot)}
+	batch := newStockBatch()
+	batch.projector = p
+	return batch
 }
 
 // observe writes a committed batch to the cache and records it. A failed cache
