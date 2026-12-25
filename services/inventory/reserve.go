@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"slices"
 	"time"
 
 	"blinkut/internal/resilience"
@@ -28,12 +29,17 @@ type reserveRequest struct {
 	PriceVersion *int64   `json:"price_version"`
 }
 
+// reserveResponse names the store and the deadline only for automatic
+// allocation, where the customer did not choose the store.
 type reserveResponse struct {
-	ReservationID uuid.UUID `json:"reservation_id"`
+	ReservationID uuid.UUID  `json:"reservation_id"`
+	StoreID       string     `json:"store_id,omitempty"`
+	ExpiresAt     *time.Time `json:"expires_at,omitempty"`
 }
 
 type reserver struct {
 	pool   *pgxpool.Pool
+	stores *storeFinder
 	ttl    time.Duration
 	keyTTL time.Duration
 }
@@ -47,9 +53,33 @@ func (s *reserver) reserve(ctx context.Context, userID uuid.UUID, key string, re
 	if replayed, err := idem.replay(resilience.ReadOnly(ctx), inventorydb.New(s.pool), &res); replayed || err != nil {
 		return res, err
 	}
-	if req.StoreID == nil {
-		return res, errAllocationUnavailable
+	// The stores that may supply the request, nearest first. Resolved before
+	// any stock transaction (Flow 04 §4.9).
+	var stores []string
+	if req.StoreID != nil {
+		stores = []string{*req.StoreID}
+	} else if stores, err = s.stores.serving(ctx, req.location()); err != nil {
+		return res, err
 	}
+	targets := stores
+	if len(targets) == 0 {
+		targets = []string{""} // An existing hold is still judged.
+	}
+	// Each store gets a transaction of its own, so a refusal is fully rolled
+	// back before the next is tried. Only a confirmed shortage moves on.
+	for _, target := range targets {
+		// #29: waiting room admission of a new flash hold at target goes here,
+		// before the transaction (ADR 0001).
+		res, err = s.reserveAt(ctx, userID, target, stores, idem, req)
+		if !errors.Is(err, errInsufficientStock) {
+			break
+		}
+	}
+	return res, err
+}
+
+// reserveAt commits a hold at target, or returns the customer's existing one.
+func (s *reserver) reserveAt(ctx context.Context, userID uuid.UUID, target string, stores []string, idem idempotentRequest, req reserveRequest) (res reserveResponse, err error) {
 	attempt := func(q *inventorydb.Queries) error {
 		if err := idem.lock(ctx, q); err != nil {
 			return err
@@ -57,11 +87,15 @@ func (s *reserver) reserve(ctx context.Context, userID uuid.UUID, key string, re
 		if replayed, err := idem.replay(ctx, q, &res); replayed || err != nil {
 			return err
 		}
-		id, err := s.holdAtStore(ctx, q, userID, *req.StoreID, req)
+		held, err := s.holdAtStore(ctx, q, userID, target, stores, req)
 		if err != nil {
 			return err
 		}
-		res = reserveResponse{ReservationID: id}
+		res = reserveResponse{ReservationID: held.id}
+		if req.StoreID == nil {
+			expiresAt := held.expiresAt.UTC()
+			res.StoreID, res.ExpiresAt = held.storeID, &expiresAt
+		}
 		return idem.save(ctx, q, res, s.keyTTL)
 	}
 	for {
@@ -86,8 +120,15 @@ type overdueHold struct{ id uuid.UUID }
 
 func (*overdueHold) Error() string { return "overdue reservation" }
 
-// holdAtStore returns the customer's matching live hold or creates one.
-func (s *reserver) holdAtStore(ctx context.Context, q *inventorydb.Queries, userID uuid.UUID, storeID string, req reserveRequest) (uuid.UUID, error) {
+type heldReservation struct {
+	id        uuid.UUID
+	storeID   string
+	expiresAt time.Time
+}
+
+// holdAtStore returns the customer's matching live hold, which may be at any of
+// stores, or creates one at target. An empty target has nothing to sell.
+func (s *reserver) holdAtStore(ctx context.Context, q *inventorydb.Queries, userID uuid.UUID, target string, stores []string, req reserveRequest) (held heldReservation, err error) {
 	for {
 		// An existing hold comes first: a retry must find it even when the
 		// stock is gone or the price has moved on.
@@ -96,48 +137,52 @@ func (s *reserver) holdAtStore(ctx context.Context, q *inventorydb.Queries, user
 			// Flow 04 §4.7: an overdue hold is never reusable. Until it is
 			// expired it still occupies the customer's slot.
 			if hold.Overdue {
-				return uuid.Nil, &overdueHold{id: hold.ID.Bytes}
+				return held, &overdueHold{id: hold.ID.Bytes}
 			}
-			if hold.Status != "ACTIVE" || hold.StoreID != storeID || hold.Qty != req.Qty {
-				return uuid.Nil, errReservationConflict
+			if hold.Status != "ACTIVE" || hold.Qty != req.Qty || !slices.Contains(stores, hold.StoreID) {
+				return held, errReservationConflict
 			}
-			return hold.ID.Bytes, nil
+			return heldReservation{id: hold.ID.Bytes, storeID: hold.StoreID, expiresAt: hold.ExpiresAt.Time}, nil
 		}
 		if !errors.Is(err, pgx.ErrNoRows) {
-			return uuid.Nil, err
+			return held, err
+		}
+		if target == "" {
+			return held, errInsufficientStock
 		}
 
 		// Refuses most bad prices before any stock lock is taken.
 		price, err := currentPrice(ctx, q, req.ProductID, req.PriceVersion)
 		if err != nil {
-			return uuid.Nil, err
+			return held, err
 		}
-		id, claimed, err := claimReservation(ctx, q, newReservation{
-			UserID: userID, StoreID: storeID, ProductID: req.ProductID, Qty: req.Qty,
+		id, expiresAt, claimed, err := claimReservation(ctx, q, newReservation{
+			UserID: userID, StoreID: target, ProductID: req.ProductID, Qty: req.Qty,
 			UnitPrice: price.SellingPrice, PriceVersion: price.Version, TTL: s.ttl,
 		})
 		if err != nil {
-			return uuid.Nil, err
+			return held, err
 		}
 		if !claimed {
 			continue // A concurrent request won the slot. Judge its hold.
 		}
-		stock, err := reserveStock(ctx, q, storeID, req.ProductID, req.Qty)
+		stock, err := reserveStock(ctx, q, target, req.ProductID, req.Qty)
 		if err != nil {
-			return uuid.Nil, err
+			return held, err
 		}
 		// Setup may have changed the price and the stock while the debit waited.
 		// It commits both under the stock lock now held, so this read is final.
 		current, err := currentPrice(ctx, q, req.ProductID, req.PriceVersion)
 		if err != nil {
-			return uuid.Nil, err
+			return held, err
 		}
 		if current.Version != price.Version {
 			if err := repriceReservation(ctx, q, id, current); err != nil {
-				return uuid.Nil, err
+				return held, err
 			}
 		}
-		return id, insertStockReservedOutbox(ctx, q, storeID, req.ProductID, stock, id, req.Qty, telemetry.CorrelationID(ctx), time.Now())
+		held = heldReservation{id: id, storeID: target, expiresAt: expiresAt}
+		return held, insertStockReservedOutbox(ctx, q, target, req.ProductID, stock, id, req.Qty, telemetry.CorrelationID(ctx), time.Now())
 	}
 }
 

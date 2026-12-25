@@ -118,7 +118,7 @@ func (q *Queries) ClaimDuePendingReservations(ctx context.Context, batchSize int
 	return items, nil
 }
 
-const claimReservation = `-- name: ClaimReservation :execrows
+const claimReservation = `-- name: ClaimReservation :one
 INSERT INTO inventory.reservations (
     id, user_id, store_id, product_id, qty, unit_price, price_version, status, expires_at
 )
@@ -127,6 +127,7 @@ VALUES (
     now() + make_interval(secs => $8::double precision)
 )
 ON CONFLICT (user_id, product_id) WHERE status IN ('ACTIVE', 'PAYMENT_PENDING') DO NOTHING
+RETURNING expires_at
 `
 
 type ClaimReservationParams struct {
@@ -142,8 +143,8 @@ type ClaimReservationParams struct {
 
 // Waits for a concurrent claim of the same customer and product. No row means
 // that claim won and its reservation is now visible.
-func (q *Queries) ClaimReservation(ctx context.Context, arg ClaimReservationParams) (int64, error) {
-	result, err := q.db.Exec(ctx, claimReservation,
+func (q *Queries) ClaimReservation(ctx context.Context, arg ClaimReservationParams) (pgtype.Timestamptz, error) {
+	row := q.db.QueryRow(ctx, claimReservation,
 		arg.ID,
 		arg.UserID,
 		arg.StoreID,
@@ -153,10 +154,9 @@ func (q *Queries) ClaimReservation(ctx context.Context, arg ClaimReservationPara
 		arg.PriceVersion,
 		arg.TtlSeconds,
 	)
-	if err != nil {
-		return 0, err
-	}
-	return result.RowsAffected(), nil
+	var expires_at pgtype.Timestamptz
+	err := row.Scan(&expires_at)
+	return expires_at, err
 }
 
 const endReservation = `-- name: EndReservation :one
@@ -238,7 +238,7 @@ WITH live AS MATERIALIZED (
     WHERE user_id = $1 AND product_id = $2 AND status IN ('ACTIVE', 'PAYMENT_PENDING')
     FOR UPDATE
 )
-SELECT id, store_id, qty, status,
+SELECT id, store_id, qty, status, expires_at,
     COALESCE(CASE status WHEN 'ACTIVE' THEN expires_at ELSE payment_deadline END <= clock_timestamp(), FALSE)::boolean AS overdue
 FROM live
 `
@@ -249,11 +249,12 @@ type LockLiveReservationParams struct {
 }
 
 type LockLiveReservationRow struct {
-	ID      pgtype.UUID
-	StoreID string
-	Qty     int64
-	Status  string
-	Overdue bool
+	ID        pgtype.UUID
+	StoreID   string
+	Qty       int64
+	Status    string
+	ExpiresAt pgtype.Timestamptz
+	Overdue   bool
 }
 
 // The outer query reads the clock after the row lock is granted. A pending
@@ -266,6 +267,7 @@ func (q *Queries) LockLiveReservation(ctx context.Context, arg LockLiveReservati
 		&i.StoreID,
 		&i.Qty,
 		&i.Status,
+		&i.ExpiresAt,
 		&i.Overdue,
 	)
 	return i, err

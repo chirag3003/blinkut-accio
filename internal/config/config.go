@@ -89,6 +89,7 @@ func Load(service string) (Config, error) {
 	case "inventory":
 		c.HTTPAddr, c.Pools = ":8081", map[string]int32{"customer": 35, "critical": 10, "background": 5}
 		c.JWKSURL = cmp.Or(os.Getenv("JWKS_URL"), "http://127.0.0.1:8080/.well-known/jwks.json")
+		c.CatalogURL = cmp.Or(os.Getenv("CATALOG_URL"), "http://127.0.0.1:8083")
 	case "checkout":
 		c.HTTPAddr, c.Pools = ":8082", map[string]int32{"customer": 20, "payments": 10, "background": 5}
 		c.InventoryURL = cmp.Or(os.Getenv("INVENTORY_URL"), "http://127.0.0.1:8081")

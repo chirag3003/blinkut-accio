@@ -6,6 +6,7 @@ import (
 	"unicode/utf8"
 
 	"blinkut/internal/auth"
+	"blinkut/internal/geodiscovery"
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/google/uuid"
@@ -34,8 +35,13 @@ func (s *reserver) handle(c fiber.Ctx) error {
 
 func (r reserveRequest) valid() bool {
 	byStore := r.StoreID != nil && r.Latitude == nil && r.Longitude == nil && validID(*r.StoreID)
-	byLocation := r.StoreID == nil && r.Latitude != nil && r.Longitude != nil
+	byLocation := r.StoreID == nil && r.Latitude != nil && r.Longitude != nil && r.location().Valid()
 	return (byStore || byLocation) && validID(r.ProductID) && r.Qty > 0
+}
+
+// location is only meaningful for a request with both coordinates.
+func (r reserveRequest) location() geodiscovery.Coordinate {
+	return geodiscovery.Coordinate{Latitude: *r.Latitude, Longitude: *r.Longitude}
 }
 
 // hasNullField catches fields sent as null, which decode as if omitted. The

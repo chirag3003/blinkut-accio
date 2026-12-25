@@ -30,6 +30,7 @@ var roomy = []string{
 // Sale is one Catalog and n Inventory replicas, each behind its own Gateway
 // because a Gateway forwards to a single Inventory address.
 type Sale struct {
+	Catalog               *Process
 	Gateways, Inventories []*Process
 	Pool                  *pgxpool.Pool
 }
@@ -45,9 +46,9 @@ func StartSale(t *testing.T, s *Stack, replicas int, env ...string) *Sale {
 	t.Cleanup(pool.Close)
 	key, _, _ := WriteTestKeyPEM(t, s.dir, "sale-key")
 	catalog := s.Start(t, "catalog", InternalAuthEnv()...)
-	sale := &Sale{Pool: pool}
+	sale := &Sale{Catalog: catalog, Pool: pool}
 	for range replicas {
-		inventory := s.Start(t, "inventory", slices.Concat(InternalAuthEnv(), roomy, env)...)
+		inventory := s.Start(t, "inventory", slices.Concat(InternalAuthEnv(), roomy, []string{"CATALOG_URL=" + catalog.URL}, env)...)
 		gateway := s.Start(t, "gateway", slices.Concat(InternalAuthEnv(), roomy, []string{
 			"CATALOG_URL=" + catalog.URL, "INVENTORY_URL=" + inventory.URL, "EVAL_ENABLED=true",
 			"JWT_SIGNING_KEY_ID=sale-key", "JWT_SIGNING_KEY_FILE=" + key, "PROXY_TIMEOUT=15s",

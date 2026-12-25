@@ -7,11 +7,11 @@ WITH live AS MATERIALIZED (
     WHERE user_id = $1 AND product_id = $2 AND status IN ('ACTIVE', 'PAYMENT_PENDING')
     FOR UPDATE
 )
-SELECT id, store_id, qty, status,
+SELECT id, store_id, qty, status, expires_at,
     COALESCE(CASE status WHEN 'ACTIVE' THEN expires_at ELSE payment_deadline END <= clock_timestamp(), FALSE)::boolean AS overdue
 FROM live;
 
--- name: ClaimReservation :execrows
+-- name: ClaimReservation :one
 -- Waits for a concurrent claim of the same customer and product. No row means
 -- that claim won and its reservation is now visible.
 INSERT INTO inventory.reservations (
@@ -21,7 +21,8 @@ VALUES (
     @id, @user_id, @store_id, @product_id, @qty, @unit_price, @price_version, 'ACTIVE',
     now() + make_interval(secs => @ttl_seconds::double precision)
 )
-ON CONFLICT (user_id, product_id) WHERE status IN ('ACTIVE', 'PAYMENT_PENDING') DO NOTHING;
+ON CONFLICT (user_id, product_id) WHERE status IN ('ACTIVE', 'PAYMENT_PENDING') DO NOTHING
+RETURNING expires_at;
 
 -- name: ListLiveReservationsForStockForUpdate :many
 SELECT id

@@ -38,11 +38,12 @@ type newReservation struct {
 	TTL                time.Duration
 }
 
-// claimReservation takes the customer's live slot for the product. ok is false
-// if another request holds the slot. The caller must then debit the stock.
-func claimReservation(ctx context.Context, q *inventorydb.Queries, r newReservation) (id uuid.UUID, ok bool, err error) {
+// claimReservation takes the customer's live slot for the product and returns
+// the new hold's deadline. ok is false if another request holds the slot. The
+// caller must then debit the stock.
+func claimReservation(ctx context.Context, q *inventorydb.Queries, r newReservation) (id uuid.UUID, expiresAt time.Time, ok bool, err error) {
 	id = uuid.New()
-	rows, err := q.ClaimReservation(ctx, inventorydb.ClaimReservationParams{
+	deadline, err := q.ClaimReservation(ctx, inventorydb.ClaimReservationParams{
 		ID:           pgUUID(id),
 		UserID:       pgUUID(r.UserID),
 		StoreID:      r.StoreID,
@@ -54,9 +55,12 @@ func claimReservation(ctx context.Context, q *inventorydb.Queries, r newReservat
 	})
 	if isPgError(err, "23503") {
 		// No stock row exists for this store and product.
-		return uuid.Nil, false, errInsufficientStock
+		return uuid.Nil, expiresAt, false, errInsufficientStock
 	}
-	return id, rows == 1, err
+	if errors.Is(err, pgx.ErrNoRows) {
+		return id, expiresAt, false, nil
+	}
+	return id, deadline.Time, err == nil, err
 }
 
 // repriceReservation corrects the price of a hold claimed in this transaction.
