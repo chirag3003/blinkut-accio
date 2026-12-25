@@ -11,6 +11,46 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const confirmOrder = `-- name: ConfirmOrder :one
+UPDATE checkout.orders
+SET status = 'CONFIRMED', fulfilling_attempt_id = $1, confirmed_at = clock_timestamp(),
+    event_version = event_version + 1, updated_at = clock_timestamp()
+WHERE id = $2 AND status = 'PENDING' AND current_attempt_id = $1
+RETURNING id, user_id, reservation_id, status, current_attempt_id, fulfilling_attempt_id, store_id, product_id, product_name, qty, unit_price, price_version, amount, currency, reservation_expires_at, event_version, created_at, updated_at, confirmed_at
+`
+
+type ConfirmOrderParams struct {
+	AttemptID pgtype.UUID
+	ID        pgtype.UUID
+}
+
+func (q *Queries) ConfirmOrder(ctx context.Context, arg ConfirmOrderParams) (CheckoutOrder, error) {
+	row := q.db.QueryRow(ctx, confirmOrder, arg.AttemptID, arg.ID)
+	var i CheckoutOrder
+	err := row.Scan(
+		&i.ID,
+		&i.UserID,
+		&i.ReservationID,
+		&i.Status,
+		&i.CurrentAttemptID,
+		&i.FulfillingAttemptID,
+		&i.StoreID,
+		&i.ProductID,
+		&i.ProductName,
+		&i.Qty,
+		&i.UnitPrice,
+		&i.PriceVersion,
+		&i.Amount,
+		&i.Currency,
+		&i.ReservationExpiresAt,
+		&i.EventVersion,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+		&i.ConfirmedAt,
+	)
+	return i, err
+}
+
 const deleteProvisionalOrder = `-- name: DeleteProvisionalOrder :execrows
 DELETE FROM checkout.orders
 WHERE id = $1

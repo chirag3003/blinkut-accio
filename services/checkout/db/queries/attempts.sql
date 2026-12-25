@@ -39,3 +39,11 @@ WHERE id = @id
 -- name: DeleteAttemptsByOrder :exec
 DELETE FROM checkout.payment_attempts
 WHERE order_id = $1;
+
+-- name: LockPaymentAttempt :one
+SELECT * FROM checkout.payment_attempts WHERE id = $1 FOR UPDATE;
+
+-- name: RecordPaymentSuccess :execrows
+UPDATE checkout.payment_attempts
+SET payment_status = 'SUCCEEDED', updated_at = clock_timestamp()
+WHERE id = $1 AND payment_status = 'PENDING';

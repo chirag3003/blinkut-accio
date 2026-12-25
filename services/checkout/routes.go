@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"sync"
 	"time"
 
 	"blinkut/internal/auth"
@@ -28,6 +29,12 @@ func registerRoutes(app *fiber.App, r *service.Resources) error {
 	}
 	app.Post(webhook.Path, receive)
 
+	invClient := newInventoryClient(r.Config.InventoryURL, r.Config.InternalSecrets["checkout"], r.Config.ProxyTimeout)
+	worker, err := newOutcomeWorker(r.Pools["payments"], invClient, leaseTTL)
+	if err != nil {
+		return err
+	}
+
 	vCtx, stopVerifier := context.WithCancel(context.Background())
 	verifier := auth.NewJWKSVerifier(vCtx, auth.VerifierConfig{
 		JWKSURL:            r.Config.JWKSURL,
@@ -37,10 +44,13 @@ func registerRoutes(app *fiber.App, r *service.Resources) error {
 		ClockSkew:          r.Config.JWTClockSkew,
 	})
 
-	invClient := newInventoryClient(r.Config.InventoryURL, r.Config.InternalSecrets["checkout"], r.Config.ProxyTimeout)
+	var workers sync.WaitGroup
+	workers.Go(func() { scan(vCtx, worker.interval, worker.processReceipts) })
+	workers.Go(func() { scan(vCtx, worker.interval, worker.confirmPayments) })
 
 	app.Hooks().OnPostShutdown(func(error) error {
 		stopVerifier()
+		workers.Wait()
 		invClient.closeIdleConnections()
 		return nil
 	})

@@ -169,6 +169,8 @@ UPDATE inventory.reservations r
 SET status = $1, updated_at = clock_timestamp()
 FROM live
 WHERE r.id = live.live_id
+  AND ($1 <> 'CONFIRMED'
+       OR (live.live_status = 'PAYMENT_PENDING' AND live.payment_deadline > clock_timestamp()))
   AND (NOT $2::boolean
        OR CASE live.live_status WHEN 'ACTIVE' THEN live.expires_at ELSE live.payment_deadline END <= clock_timestamp())
 RETURNING r.store_id, r.product_id, r.qty
@@ -186,9 +188,8 @@ type EndReservationRow struct {
 	Qty       int64
 }
 
-// The only way out of a live status. No row means another transition won, or
-// only_if_due was asked of a hold that is not overdue. The clock is read after
-// the row lock is granted.
+// The only way out of a live status. Check both expiry and confirmation
+// deadlines after acquiring the row lock.
 func (q *Queries) EndReservation(ctx context.Context, arg EndReservationParams) (EndReservationRow, error) {
 	row := q.db.QueryRow(ctx, endReservation, arg.Status, arg.OnlyIfDue, arg.ID)
 	var i EndReservationRow

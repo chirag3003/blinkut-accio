@@ -7,7 +7,85 @@ package checkoutdb
 
 import (
 	"context"
+
+	"github.com/jackc/pgx/v5/pgtype"
 )
+
+const claimReceipts = `-- name: ClaimReceipts :many
+WITH due AS (
+    SELECT event_id FROM checkout.webhook_inbox
+    WHERE status = 'RECEIVED' AND next_retry_at <= now()
+      AND (lease_owner IS NULL OR lease_expires_at <= now())
+    ORDER BY next_retry_at, event_id
+    LIMIT $3 FOR UPDATE SKIP LOCKED
+)
+UPDATE checkout.webhook_inbox i
+SET lease_owner = $1, lease_expires_at = clock_timestamp() + make_interval(secs => $2::float8)
+FROM due WHERE i.event_id = due.event_id
+RETURNING i.event_id, i.event_type, i.order_id, i.payment_attempt_id, i.payment_id, i.payload, i.correlation_id, i.status, i.attempt_count, i.next_retry_at, i.lease_owner, i.lease_expires_at, i.last_error, i.received_at, i.processed_at
+`
+
+type ClaimReceiptsParams struct {
+	Owner     pgtype.UUID
+	Ttl       float64
+	BatchSize int32
+}
+
+func (q *Queries) ClaimReceipts(ctx context.Context, arg ClaimReceiptsParams) ([]CheckoutWebhookInbox, error) {
+	rows, err := q.db.Query(ctx, claimReceipts, arg.Owner, arg.Ttl, arg.BatchSize)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []CheckoutWebhookInbox
+	for rows.Next() {
+		var i CheckoutWebhookInbox
+		if err := rows.Scan(
+			&i.EventID,
+			&i.EventType,
+			&i.OrderID,
+			&i.PaymentAttemptID,
+			&i.PaymentID,
+			&i.Payload,
+			&i.CorrelationID,
+			&i.Status,
+			&i.AttemptCount,
+			&i.NextRetryAt,
+			&i.LeaseOwner,
+			&i.LeaseExpiresAt,
+			&i.LastError,
+			&i.ReceivedAt,
+			&i.ProcessedAt,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const markReceiptProcessed = `-- name: MarkReceiptProcessed :execrows
+UPDATE checkout.webhook_inbox
+SET status = 'PROCESSED', processed_at = clock_timestamp(), lease_owner = NULL,
+    lease_expires_at = NULL, last_error = NULL
+WHERE event_id = $1 AND lease_owner = $2 AND status = 'RECEIVED'
+`
+
+type MarkReceiptProcessedParams struct {
+	EventID string
+	Owner   pgtype.UUID
+}
+
+func (q *Queries) MarkReceiptProcessed(ctx context.Context, arg MarkReceiptProcessedParams) (int64, error) {
+	result, err := q.db.Exec(ctx, markReceiptProcessed, arg.EventID, arg.Owner)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
 
 const receiveWebhook = `-- name: ReceiveWebhook :exec
 INSERT INTO checkout.webhook_inbox (
@@ -37,4 +115,36 @@ func (q *Queries) ReceiveWebhook(ctx context.Context, arg ReceiveWebhookParams) 
 		arg.CorrelationID,
 	)
 	return err
+}
+
+const rescheduleReceipt = `-- name: RescheduleReceipt :execrows
+UPDATE checkout.webhook_inbox
+SET status = $1, attempt_count = $2, last_error = $3,
+    lease_owner = NULL, lease_expires_at = NULL,
+    next_retry_at = clock_timestamp() + make_interval(secs => $4::float8)
+WHERE event_id = $5 AND lease_owner = $6 AND status = 'RECEIVED'
+`
+
+type RescheduleReceiptParams struct {
+	Status       string
+	AttemptCount int32
+	LastError    pgtype.Text
+	Delay        float64
+	EventID      string
+	Owner        pgtype.UUID
+}
+
+func (q *Queries) RescheduleReceipt(ctx context.Context, arg RescheduleReceiptParams) (int64, error) {
+	result, err := q.db.Exec(ctx, rescheduleReceipt,
+		arg.Status,
+		arg.AttemptCount,
+		arg.LastError,
+		arg.Delay,
+		arg.EventID,
+		arg.Owner,
+	)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
 }

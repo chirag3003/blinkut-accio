@@ -12,9 +12,11 @@ const (
 
 	RoutingStockInitialized   = "stock.initialized"
 	RoutingStockReserved      = "stock.reserved"
+	RoutingStockConfirmed     = "stock.confirmed"
 	RoutingReservationExpired = "reservation.expired"
 	RoutingProductUpdated     = "product.updated"
 	RoutingOrderCreated       = "order.created"
+	RoutingOrderConfirmed     = "order.confirmed"
 )
 
 type Envelope struct {
@@ -92,6 +94,12 @@ func NewStockReserved(storeID, productID string, version int64, reservationID uu
 	})
 }
 
+func NewStockConfirmed(storeID, productID string, version int64, reservationID uuid.UUID, qty, availableQty int64, correlationID string, occurredAt time.Time) (Envelope, error) {
+	return newStockEvent("StockConfirmed", storeID, productID, version, correlationID, occurredAt, StockReservedData{
+		ReservationID: reservationID, Qty: qty, AvailableQty: availableQty,
+	})
+}
+
 func NewReservationExpired(storeID, productID string, version int64, reservationID uuid.UUID, qty, availableQty int64, correlationID string, occurredAt time.Time) (Envelope, error) {
 	return newStockEvent("ReservationExpired", storeID, productID, version, correlationID, occurredAt, ReservationExpiredData{
 		ReservationID: reservationID,
@@ -126,6 +134,10 @@ func NewProductUpdated(productID string, version int64, data ProductUpdatedData,
 
 func NewOrderCreated(version int64, data OrderEventData, correlationID string, occurredAt time.Time) (Envelope, error) {
 	return newOrderEvent("OrderCreated", version, data, correlationID, occurredAt)
+}
+
+func NewOrderConfirmed(version int64, data OrderEventData, correlationID string, occurredAt time.Time) (Envelope, error) {
+	return newOrderEvent("OrderConfirmed", version, data, correlationID, occurredAt)
 }
 
 func newOrderEvent(eventType string, version int64, data OrderEventData, correlationID string, occurredAt time.Time) (Envelope, error) {

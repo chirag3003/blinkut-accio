@@ -145,6 +145,32 @@ func (q *Queries) ReturnStock(ctx context.Context, arg ReturnStockParams) (Retur
 	return i, err
 }
 
+const sellReservedStock = `-- name: SellReservedStock :one
+UPDATE inventory.stocks
+SET reserved = reserved - $1, sold = sold + $1,
+    version = version + 1, updated_at = clock_timestamp()
+WHERE store_id = $2 AND product_id = $3 AND reserved >= $1 AND $1 > 0
+RETURNING available, version
+`
+
+type SellReservedStockParams struct {
+	Qty       int64
+	StoreID   string
+	ProductID string
+}
+
+type SellReservedStockRow struct {
+	Available int64
+	Version   int64
+}
+
+func (q *Queries) SellReservedStock(ctx context.Context, arg SellReservedStockParams) (SellReservedStockRow, error) {
+	row := q.db.QueryRow(ctx, sellReservedStock, arg.Qty, arg.StoreID, arg.ProductID)
+	var i SellReservedStockRow
+	err := row.Scan(&i.Available, &i.Version)
+	return i, err
+}
+
 const setResetStock = `-- name: SetResetStock :exec
 UPDATE inventory.stocks
 SET total_stocked = $3,

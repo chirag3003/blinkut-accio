@@ -19,5 +19,8 @@ CREATE TABLE checkout.webhook_inbox (
 CREATE INDEX webhook_inbox_due ON checkout.webhook_inbox (next_retry_at, event_id)
     WHERE status = 'RECEIVED';
 
+ALTER TABLE checkout.sagas ADD COLUMN correlation_id TEXT;
+
 -- +goose Down
+ALTER TABLE checkout.sagas DROP COLUMN correlation_id;
 DROP TABLE checkout.webhook_inbox;

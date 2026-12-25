@@ -1,3 +1,10 @@
+-- name: SellReservedStock :one
+UPDATE inventory.stocks
+SET reserved = reserved - @qty, sold = sold + @qty,
+    version = version + 1, updated_at = clock_timestamp()
+WHERE store_id = @store_id AND product_id = @product_id AND reserved >= @qty AND @qty > 0
+RETURNING available, version;
+
 -- NO KEY: reservation inserts hold a foreign key share lock on this row, and
 -- waiting for those would deadlock with the debit that follows them.
 -- name: GetStockForUpdate :one

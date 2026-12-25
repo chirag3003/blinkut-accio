@@ -65,3 +65,36 @@ WHERE id = @id
 -- name: DeleteSagasByOrder :exec
 DELETE FROM checkout.sagas
 WHERE order_id = $1;
+
+-- name: RecordCapturedSaga :execrows
+UPDATE checkout.sagas
+SET current_step = 'PAYMENT_SUCCEEDED', next_retry_at = now(), retry_count = 0, correlation_id = @correlation_id,
+    lease_owner = NULL, lease_expires_at = NULL, last_error = NULL, updated_at = now()
+WHERE payment_attempt_id = @attempt_id AND current_step = 'PAYMENT_INITIATED' AND status = 'IN_PROGRESS';
+
+-- name: ClaimConfirmations :many
+WITH due AS (
+    SELECT id FROM checkout.sagas
+    WHERE status = 'IN_PROGRESS' AND current_step = 'PAYMENT_SUCCEEDED'
+      AND next_retry_at <= now() AND (lease_owner IS NULL OR lease_expires_at <= now())
+    ORDER BY next_retry_at, id
+    LIMIT @batch_size FOR UPDATE SKIP LOCKED
+)
+UPDATE checkout.sagas s
+SET lease_owner = @owner, lease_expires_at = clock_timestamp() + make_interval(secs => @ttl::float8)
+FROM due, checkout.payment_attempts a
+WHERE s.id = due.id AND s.payment_attempt_id = a.id
+RETURNING s.id, s.order_id, s.payment_attempt_id, s.lease_owner, s.retry_count, s.correlation_id, a.reservation_id;
+
+-- name: RetryConfirmation :execrows
+UPDATE checkout.sagas
+SET lease_owner = NULL, lease_expires_at = NULL, last_error = @last_error,
+    retry_count = retry_count + 1, updated_at = now(),
+    next_retry_at = clock_timestamp() + make_interval(secs => @delay::float8)
+WHERE id = @id AND lease_owner = @owner AND current_step = 'PAYMENT_SUCCEEDED';
+
+-- name: CompleteConfirmation :execrows
+UPDATE checkout.sagas
+SET current_step = 'COMPLETED', status = 'COMPLETED', lease_owner = NULL,
+    lease_expires_at = NULL, last_error = NULL, updated_at = now()
+WHERE id = @id AND lease_owner = @owner AND current_step = 'INVENTORY_CONFIRMED';

@@ -31,9 +31,8 @@ ORDER BY id
 FOR UPDATE;
 
 -- name: EndReservation :one
--- The only way out of a live status. No row means another transition won, or
--- only_if_due was asked of a hold that is not overdue. The clock is read after
--- the row lock is granted.
+-- The only way out of a live status. Check both expiry and confirmation
+-- deadlines after acquiring the row lock.
 WITH live AS MATERIALIZED (
     SELECT h.id AS live_id, h.status AS live_status, h.expires_at, h.payment_deadline
     FROM inventory.reservations h
@@ -44,6 +43,8 @@ UPDATE inventory.reservations r
 SET status = @status, updated_at = clock_timestamp()
 FROM live
 WHERE r.id = live.live_id
+  AND (@status <> 'CONFIRMED'
+       OR (live.live_status = 'PAYMENT_PENDING' AND live.payment_deadline > clock_timestamp()))
   AND (NOT @only_if_due::boolean
        OR CASE live.live_status WHEN 'ACTIVE' THEN live.expires_at ELSE live.payment_deadline END <= clock_timestamp())
 RETURNING r.store_id, r.product_id, r.qty;

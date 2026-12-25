@@ -41,6 +41,65 @@ func (q *Queries) AdvanceSagaStep(ctx context.Context, arg AdvanceSagaStepParams
 	return result.RowsAffected(), nil
 }
 
+const claimConfirmations = `-- name: ClaimConfirmations :many
+WITH due AS (
+    SELECT id FROM checkout.sagas
+    WHERE status = 'IN_PROGRESS' AND current_step = 'PAYMENT_SUCCEEDED'
+      AND next_retry_at <= now() AND (lease_owner IS NULL OR lease_expires_at <= now())
+    ORDER BY next_retry_at, id
+    LIMIT $3 FOR UPDATE SKIP LOCKED
+)
+UPDATE checkout.sagas s
+SET lease_owner = $1, lease_expires_at = clock_timestamp() + make_interval(secs => $2::float8)
+FROM due, checkout.payment_attempts a
+WHERE s.id = due.id AND s.payment_attempt_id = a.id
+RETURNING s.id, s.order_id, s.payment_attempt_id, s.lease_owner, s.retry_count, s.correlation_id, a.reservation_id
+`
+
+type ClaimConfirmationsParams struct {
+	Owner     pgtype.UUID
+	Ttl       float64
+	BatchSize int32
+}
+
+type ClaimConfirmationsRow struct {
+	ID               pgtype.UUID
+	OrderID          pgtype.UUID
+	PaymentAttemptID pgtype.UUID
+	LeaseOwner       pgtype.UUID
+	RetryCount       int32
+	CorrelationID    pgtype.Text
+	ReservationID    pgtype.UUID
+}
+
+func (q *Queries) ClaimConfirmations(ctx context.Context, arg ClaimConfirmationsParams) ([]ClaimConfirmationsRow, error) {
+	rows, err := q.db.Query(ctx, claimConfirmations, arg.Owner, arg.Ttl, arg.BatchSize)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ClaimConfirmationsRow
+	for rows.Next() {
+		var i ClaimConfirmationsRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.OrderID,
+			&i.PaymentAttemptID,
+			&i.LeaseOwner,
+			&i.RetryCount,
+			&i.CorrelationID,
+			&i.ReservationID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const claimSagaLease = `-- name: ClaimSagaLease :execrows
 UPDATE checkout.sagas
 SET lease_owner = $1,
@@ -59,6 +118,26 @@ type ClaimSagaLeaseParams struct {
 
 func (q *Queries) ClaimSagaLease(ctx context.Context, arg ClaimSagaLeaseParams) (int64, error) {
 	result, err := q.db.Exec(ctx, claimSagaLease, arg.LeaseOwner, arg.LeaseSeconds, arg.ID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const completeConfirmation = `-- name: CompleteConfirmation :execrows
+UPDATE checkout.sagas
+SET current_step = 'COMPLETED', status = 'COMPLETED', lease_owner = NULL,
+    lease_expires_at = NULL, last_error = NULL, updated_at = now()
+WHERE id = $1 AND lease_owner = $2 AND current_step = 'INVENTORY_CONFIRMED'
+`
+
+type CompleteConfirmationParams struct {
+	ID    pgtype.UUID
+	Owner pgtype.UUID
+}
+
+func (q *Queries) CompleteConfirmation(ctx context.Context, arg CompleteConfirmationParams) (int64, error) {
+	result, err := q.db.Exec(ctx, completeConfirmation, arg.ID, arg.Owner)
 	if err != nil {
 		return 0, err
 	}
@@ -178,6 +257,26 @@ func (q *Queries) LockSagaByAttempt(ctx context.Context, paymentAttemptID pgtype
 	return i, err
 }
 
+const recordCapturedSaga = `-- name: RecordCapturedSaga :execrows
+UPDATE checkout.sagas
+SET current_step = 'PAYMENT_SUCCEEDED', next_retry_at = now(), retry_count = 0, correlation_id = $1,
+    lease_owner = NULL, lease_expires_at = NULL, last_error = NULL, updated_at = now()
+WHERE payment_attempt_id = $2 AND current_step = 'PAYMENT_INITIATED' AND status = 'IN_PROGRESS'
+`
+
+type RecordCapturedSagaParams struct {
+	CorrelationID pgtype.Text
+	AttemptID     pgtype.UUID
+}
+
+func (q *Queries) RecordCapturedSaga(ctx context.Context, arg RecordCapturedSagaParams) (int64, error) {
+	result, err := q.db.Exec(ctx, recordCapturedSaga, arg.CorrelationID, arg.AttemptID)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const releaseSagaLease = `-- name: ReleaseSagaLease :execrows
 UPDATE checkout.sagas
 SET lease_owner = NULL,
@@ -198,6 +297,34 @@ type ReleaseSagaLeaseParams struct {
 
 func (q *Queries) ReleaseSagaLease(ctx context.Context, arg ReleaseSagaLeaseParams) (int64, error) {
 	result, err := q.db.Exec(ctx, releaseSagaLease, arg.LastError, arg.ID, arg.LeaseOwner)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
+const retryConfirmation = `-- name: RetryConfirmation :execrows
+UPDATE checkout.sagas
+SET lease_owner = NULL, lease_expires_at = NULL, last_error = $1,
+    retry_count = retry_count + 1, updated_at = now(),
+    next_retry_at = clock_timestamp() + make_interval(secs => $2::float8)
+WHERE id = $3 AND lease_owner = $4 AND current_step = 'PAYMENT_SUCCEEDED'
+`
+
+type RetryConfirmationParams struct {
+	LastError pgtype.Text
+	Delay     float64
+	ID        pgtype.UUID
+	Owner     pgtype.UUID
+}
+
+func (q *Queries) RetryConfirmation(ctx context.Context, arg RetryConfirmationParams) (int64, error) {
+	result, err := q.db.Exec(ctx, retryConfirmation,
+		arg.LastError,
+		arg.Delay,
+		arg.ID,
+		arg.Owner,
+	)
 	if err != nil {
 		return 0, err
 	}

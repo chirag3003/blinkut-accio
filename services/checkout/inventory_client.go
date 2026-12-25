@@ -65,18 +65,14 @@ func (c *inventoryClient) closeIdleConnections() {
 	c.http.CloseIdleConnections()
 }
 
-func (c *inventoryClient) bindReservation(ctx context.Context, resID, userID, orderID, attemptID uuid.UUID) (orderSnapshot, error) {
-	payload, err := json.Marshal(bindInventoryRequest{
-		UserID:           userID,
-		OrderID:          orderID,
-		PaymentAttemptID: attemptID,
-	})
+func (c *inventoryClient) command(ctx context.Context, resID uuid.UUID, action string, body any) (*http.Response, error) {
+	payload, err := json.Marshal(body)
 	if err != nil {
-		return orderSnapshot{}, err
+		return nil, err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/internal/reservations/"+resID.String()+"/bind", bytes.NewReader(payload))
+	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/internal/reservations/"+resID.String()+"/"+action, bytes.NewReader(payload))
 	if err != nil {
-		return orderSnapshot{}, err
+		return nil, err
 	}
 	req.Header.Set("Content-Type", "application/json")
 	auth.SetInternalHeaders(req, "checkout", c.secret)
@@ -85,7 +81,44 @@ func (c *inventoryClient) bindReservation(ctx context.Context, resID, userID, or
 	}
 	otel.GetTextMapPropagator().Inject(ctx, propagation.HeaderCarrier(req.Header))
 
-	resp, err := c.http.Do(req)
+	return c.http.Do(req)
+}
+
+func (c *inventoryClient) confirm(ctx context.Context, resID, orderID, attemptID uuid.UUID) error {
+	resp, err := c.command(ctx, resID, "confirm", map[string]uuid.UUID{"order_id": orderID, "payment_attempt_id": attemptID})
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	switch resp.StatusCode {
+	case http.StatusOK:
+		_, err := io.Copy(io.Discard, resp.Body)
+		return err
+	case http.StatusConflict:
+		var body struct {
+			Code string `json:"code"`
+		}
+		if err := json.NewDecoder(resp.Body).Decode(&body); err != nil {
+			return err
+		}
+		switch body.Code {
+		case "RESERVATION_EXPIRED":
+			return errReservationExpired
+		case "RESERVATION_RELEASED":
+			return errReservationReleased
+		case "RESERVATION_CONFLICT":
+			return errReservationConflict
+		}
+	}
+	return fmt.Errorf("inventory confirm returned %d", resp.StatusCode)
+}
+
+func (c *inventoryClient) bindReservation(ctx context.Context, resID, userID, orderID, attemptID uuid.UUID) (orderSnapshot, error) {
+	resp, err := c.command(ctx, resID, "bind", bindInventoryRequest{
+		UserID:           userID,
+		OrderID:          orderID,
+		PaymentAttemptID: attemptID,
+	})
 	if err != nil {
 		return orderSnapshot{}, err
 	}

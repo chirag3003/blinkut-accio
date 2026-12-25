@@ -29,6 +29,11 @@ func CorrelationID(ctx context.Context) string {
 	return id
 }
 
+// WithCorrelationID restores the correlation of a request from durable work.
+func WithCorrelationID(ctx context.Context, id string) context.Context {
+	return context.WithValue(ctx, correlationKey{}, id)
+}
+
 func Logger(ctx context.Context) *slog.Logger {
 	return slog.Default().With("correlation_id", CorrelationID(ctx), "trace_id", trace.SpanContextFromContext(ctx).TraceID().String())
 }

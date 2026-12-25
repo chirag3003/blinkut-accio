@@ -77,3 +77,10 @@ FROM checkout.orders o
 JOIN checkout.payment_attempts a
   ON a.id = COALESCE(o.fulfilling_attempt_id, o.current_attempt_id)
 WHERE o.id = $1 AND o.user_id = $2;
+
+-- name: ConfirmOrder :one
+UPDATE checkout.orders
+SET status = 'CONFIRMED', fulfilling_attempt_id = @attempt_id, confirmed_at = clock_timestamp(),
+    event_version = event_version + 1, updated_at = clock_timestamp()
+WHERE id = @id AND status = 'PENDING' AND current_attempt_id = @attempt_id
+RETURNING *;

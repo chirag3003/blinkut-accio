@@ -109,6 +109,7 @@ type CheckoutSaga struct {
 	LastError        pgtype.Text
 	CreatedAt        pgtype.Timestamptz
 	UpdatedAt        pgtype.Timestamptz
+	CorrelationID    pgtype.Text
 }
 
 type CheckoutWebhookInbox struct {

@@ -84,6 +84,54 @@ func (q *Queries) InsertPaymentAttempt(ctx context.Context, arg InsertPaymentAtt
 	return err
 }
 
+const lockPaymentAttempt = `-- name: LockPaymentAttempt :one
+SELECT id, order_id, attempt_number, provider_payment_id, reservation_id, store_id, product_id, product_name, qty, unit_price, price_version, amount, currency, payment_status, refund_status, payment_deadline, refund_id, refund_reason, refund_requested_at, refunded_at, created_at, updated_at FROM checkout.payment_attempts WHERE id = $1 FOR UPDATE
+`
+
+func (q *Queries) LockPaymentAttempt(ctx context.Context, id pgtype.UUID) (CheckoutPaymentAttempt, error) {
+	row := q.db.QueryRow(ctx, lockPaymentAttempt, id)
+	var i CheckoutPaymentAttempt
+	err := row.Scan(
+		&i.ID,
+		&i.OrderID,
+		&i.AttemptNumber,
+		&i.ProviderPaymentID,
+		&i.ReservationID,
+		&i.StoreID,
+		&i.ProductID,
+		&i.ProductName,
+		&i.Qty,
+		&i.UnitPrice,
+		&i.PriceVersion,
+		&i.Amount,
+		&i.Currency,
+		&i.PaymentStatus,
+		&i.RefundStatus,
+		&i.PaymentDeadline,
+		&i.RefundID,
+		&i.RefundReason,
+		&i.RefundRequestedAt,
+		&i.RefundedAt,
+		&i.CreatedAt,
+		&i.UpdatedAt,
+	)
+	return i, err
+}
+
+const recordPaymentSuccess = `-- name: RecordPaymentSuccess :execrows
+UPDATE checkout.payment_attempts
+SET payment_status = 'SUCCEEDED', updated_at = clock_timestamp()
+WHERE id = $1 AND payment_status = 'PENDING'
+`
+
+func (q *Queries) RecordPaymentSuccess(ctx context.Context, id pgtype.UUID) (int64, error) {
+	result, err := q.db.Exec(ctx, recordPaymentSuccess, id)
+	if err != nil {
+		return 0, err
+	}
+	return result.RowsAffected(), nil
+}
+
 const saveAttemptSnapshot = `-- name: SaveAttemptSnapshot :execrows
 UPDATE checkout.payment_attempts
 SET store_id = $1,
