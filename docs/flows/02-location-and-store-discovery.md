@@ -126,7 +126,7 @@ The client sends coordinates instead of copying Catalog's suggested `store_id`.
 It passes the product's `id` as `product_id` and its observed `price_version`
 for [price validation](03-catalog-and-cqrs.md#reservation-price).
 Inventory resolves candidates at reservation time. No separate availability
-endpoint or client-side retry loop is needed.
+endpoint or client-side store selection loop is needed.
 
 ```mermaid
 sequenceDiagram
@@ -157,7 +157,9 @@ sequenceDiagram
 Both modes share the same reservation engine. Check authoritative stock in
 PostgreSQL, trying eligible candidates in order if a nearer store loses a race.
 Never split a line, reserve from a stale projection or return success before
-commit. Load shedding returns `429` with `Retry-After`.
+commit. For a new flash-sale hold, check [admission](07-gateway-and-resilience.md)
+after identifying the candidate and before its stock transaction. A queue
+or overload response (`429` with `Retry-After`) never triggers rerouting.
 
 ## 2.5 Shared Redis read model
 

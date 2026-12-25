@@ -2,6 +2,11 @@ openapi: 3.0.3
 info:
   title: Blinkut API
   version: 0.1.0
+tags:
+  - name: Inventory
+    description: Flows 02, 04 and 07 design contract. Implementation pending.
+  - name: Checkout
+    description: Flow 05 design contract. Implementation pending.
 paths:
   /healthz:
     get:
@@ -14,3 +19,400 @@ paths:
               schema:
                 type: string
                 example: ok
+  /api/cart/reserve:
+    post:
+      tags: [Inventory]
+      x-implementation-status: planned
+      operationId: reserve
+      summary: Reserve a product at one store or retry waiting room admission
+      description: |
+        Specify a store or coordinates. An explicit store never reroutes.
+        On WAITING_ROOM, retry the same request after Retry-After seconds.
+        Queue membership is not a hold and does not guarantee stock.
+      security:
+        - CustomerBearer: []
+      parameters:
+        - in: header
+          name: Idempotency-Key
+          description: Reuse the same key and body for retries.
+          schema: {type: string, minLength: 1}
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [product_id, qty]
+              properties:
+                product_id: {type: string, minLength: 1}
+                qty: {type: integer, format: int64, minimum: 1}
+                price_version: {type: integer, format: int64}
+                store_id: {type: string, minLength: 1}
+                latitude: {type: number, minimum: -85.05112878, maximum: 85.05112878}
+                longitude: {type: number, minimum: -180, maximum: 180}
+              oneOf:
+                - required: [store_id]
+                  not:
+                    anyOf:
+                      - required: [latitude]
+                      - required: [longitude]
+                - required: [latitude, longitude]
+                  not:
+                    required: [store_id]
+            examples:
+              explicit:
+                value: {store_id: s1, product_id: milk, qty: 1}
+              automatic:
+                value: {latitude: 12.9716, longitude: 77.5946, product_id: milk, qty: 5, price_version: 4}
+      responses:
+        "200":
+          description: Reservation committed or existing result returned.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [reservation_id]
+                properties:
+                  reservation_id: {type: string, example: r1}
+                  store_id: {type: string}
+                  expires_at: {type: string, format: date-time}
+        "400":
+          description: Invalid quantity, coordinates or location selector.
+        "401":
+          description: Missing or invalid customer credentials.
+        "409":
+          description: Insufficient stock, changed price, conflicting hold or idempotency conflict.
+        "429":
+          description: Rate limited, queued for admission or temporarily overloaded.
+          headers:
+            Retry-After:
+              $ref: "#/components/headers/RetryAfter"
+            X-RateLimit-Limit:
+              $ref: "#/components/headers/Limit"
+            X-RateLimit-Remaining:
+              $ref: "#/components/headers/Remaining"
+            X-RateLimit-Reset:
+              $ref: "#/components/headers/Reset"
+          content:
+            application/json:
+              schema:
+                oneOf:
+                  - $ref: "#/components/schemas/CapacityError"
+                  - type: object
+                    required: [code, position, retry_after]
+                    properties:
+                      code: {type: string, enum: [WAITING_ROOM]}
+                      position: {type: integer, minimum: 1}
+                      retry_after: {type: integer, minimum: 1}
+                      message: {type: string}
+              example: {code: WAITING_ROOM, position: 145, retry_after: 1}
+        "503":
+          description: Required dependency unavailable, waiting room unavailable or price sync pending.
+          headers:
+            Retry-After:
+              description: Seconds to wait when provided; 5 for WAITING_ROOM_UNAVAILABLE.
+              schema: {type: integer, minimum: 1}
+  /api/checkout:
+    post:
+      tags: [Checkout]
+      x-implementation-status: planned
+      operationId: checkout
+      summary: Initiate payment for one reservation
+      description: |
+        Reuse the key for a request retry. A completed key returns the current
+        order, not a second payment. Only a new key after a failed attempt
+        with an active hold can initiate another payment on that order.
+      security:
+        - CustomerBearer: []
+      parameters:
+        - in: header
+          name: Idempotency-Key
+          required: true
+          description: Scoped to the authenticated customer and retained for the order's lifetime.
+          schema:
+            type: string
+            minLength: 1
+          example: checkout-101-attempt-1
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [reservation_id]
+              properties:
+                reservation_id:
+                  type: string
+                  minLength: 1
+                  example: r1
+      responses:
+        "200":
+          description: Payment initiated or current order returned on retry.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/CheckoutResult"
+              example: {id: ord_101, status: PENDING}
+        "400":
+          description: Missing or empty idempotency key, or invalid request.
+        "401":
+          description: Missing or invalid customer credentials.
+        "404":
+          description: The reservation does not exist or belongs to another customer.
+        "409":
+          description: Conflicting key, initiation still in progress or reservation no longer eligible.
+          headers:
+            Retry-After:
+              description: Seconds before retrying CHECKOUT_IN_PROGRESS with the same key.
+              schema:
+                type: integer
+                example: 1
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code]
+                properties:
+                  code:
+                    type: string
+              examples:
+                inProgress:
+                  value: {code: CHECKOUT_IN_PROGRESS}
+                conflict:
+                  value: {code: IDEMPOTENCY_CONFLICT}
+                expired:
+                  value: {code: RESERVATION_EXPIRED}
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "503":
+          description: Initiation unavailable or uncertain. Retry using the same key.
+  /api/orders/{id}:
+    get:
+      tags: [Checkout]
+      x-implementation-status: planned
+      operationId: getOrder
+      summary: Read the authenticated customer's current order status
+      description: Poll about every two seconds while pending. A capture alone does not confirm an order.
+      security:
+        - CustomerBearer: []
+      parameters:
+        - in: path
+          name: id
+          required: true
+          schema:
+            type: string
+          example: ord_101
+      responses:
+        "200":
+          description: Committed order and current or fulfilling payment attempt.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/Order"
+              example:
+                id: ord_101
+                status: CONFIRMED
+                reservation_id: r1
+                store_id: s1
+                product_id: milk
+                qty: 3
+                unit_price: 3000
+                amount: 9000
+                currency: INR
+                payment_status: SUCCEEDED
+                refund_status: NONE
+                created_at: "2026-12-25T20:01:00Z"
+                confirmed_at: "2026-12-25T20:01:06Z"
+        "401":
+          description: Missing or invalid customer credentials.
+        "404":
+          description: The order does not exist or belongs to another customer.
+        "429":
+          $ref: "#/components/responses/RateLimited"
+        "503":
+          description: Order state temporarily unavailable.
+  /api/payments/webhook:
+    post:
+      tags: [Checkout]
+      x-implementation-status: planned
+      operationId: receivePaymentWebhook
+      summary: Accept a signed payment or refund outcome for asynchronous processing
+      description: |
+        Gateway checks the 16 KiB limit, media type, signature format and timestamp.
+        Preserve the raw body through the Gateway. Checkout verifies the signature before
+        decoding JSON. Redeliveries keep the event ID and body but are signed
+        at delivery time. Acknowledgement does not imply order confirmation.
+      security:
+        - WebhookSignature: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              $ref: "#/components/schemas/PaymentWebhook"
+            example:
+              event_id: evt_123
+              event_type: payment.succeeded
+              order_id: ord_101
+              payment_id: pay_456
+              payment_attempt_id: attempt_789
+              amount: 9000
+              currency: INR
+              occurred_at: "2026-12-25T20:01:05Z"
+      responses:
+        "200":
+          description: Inbox receipt committed or already accepted.
+        "400":
+          description: Invalid payload or unsupported event type.
+        "401":
+          description: Missing or invalid signature, or timestamp outside the permitted window.
+        "413":
+          description: Request body exceeds 16 KiB.
+        "415":
+          description: Content type must be application/json.
+        "429":
+          description: Dedicated webhook capacity exhausted.
+          headers:
+            Retry-After:
+              $ref: "#/components/headers/RetryAfter"
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [code]
+                properties:
+                  code: {type: string, enum: [SERVICE_OVERLOADED]}
+        "503":
+          description: Durable receipt could not be established. Redeliver the same event.
+components:
+  securitySchemes:
+    CustomerBearer:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+    WebhookSignature:
+      type: apiKey
+      in: header
+      name: X-Signature
+      description: |
+        t=<unix_seconds>,v1=<hex_digest>
+        Compute hex(HMAC-SHA256(secret, ASCII(t) + "." + raw_body)).
+        Compare in constant time. Allow up to five minutes of skew in either direction.
+  headers:
+    RetryAfter:
+      required: true
+      description: Seconds before retrying.
+      schema: {type: integer, minimum: 1}
+    Limit:
+      description: Configured request rate per second.
+      schema: {type: integer}
+    Remaining:
+      description: Whole tokens left in the applicable bucket.
+      schema: {type: integer, minimum: 0}
+    Reset:
+      description: Bucket reset time.
+      schema: {type: integer}
+  responses:
+    RateLimited:
+      description: Rate limit or admission capacity exceeded.
+      headers:
+        Retry-After:
+          $ref: "#/components/headers/RetryAfter"
+        X-RateLimit-Limit:
+          $ref: "#/components/headers/Limit"
+        X-RateLimit-Remaining:
+          $ref: "#/components/headers/Remaining"
+        X-RateLimit-Reset:
+          $ref: "#/components/headers/Reset"
+      content:
+        application/json:
+          schema:
+            $ref: "#/components/schemas/CapacityError"
+  schemas:
+    CapacityError:
+      type: object
+      required: [code]
+      properties:
+        code: {type: string, enum: [RATE_LIMIT_EXCEEDED, SERVICE_OVERLOADED]}
+        message: {type: string}
+    CheckoutResult:
+      type: object
+      required: [id, status]
+      properties:
+        id:
+          type: string
+        status:
+          type: string
+          enum: [PROCESSING, PENDING, PAYMENT_FAILED, CONFIRMED, EXPIRED, CANCELLED, REFUND_PENDING, REFUNDED]
+    Order:
+      allOf:
+        - $ref: "#/components/schemas/CheckoutResult"
+        - type: object
+          required: [reservation_id, created_at]
+          properties:
+            reservation_id:
+              type: string
+            store_id:
+              type: string
+            product_id:
+              type: string
+            qty:
+              type: integer
+              format: int64
+              minimum: 1
+            unit_price:
+              $ref: "#/components/schemas/Paise"
+            amount:
+              $ref: "#/components/schemas/Paise"
+            currency:
+              type: string
+              enum: [INR]
+            payment_status:
+              type: string
+              enum: [CREATED, PENDING, SUCCEEDED, FAILED, TIMED_OUT]
+            refund_status:
+              type: string
+              enum: [NONE, PENDING, REFUNDED, FAILED]
+            created_at:
+              type: string
+              format: date-time
+            confirmed_at:
+              type: string
+              format: date-time
+    Paise:
+      description: Amount in integer paise.
+      type: integer
+      format: int64
+      minimum: 0
+    PaymentWebhook:
+      type: object
+      required: [event_id, event_type, order_id, payment_id, payment_attempt_id, amount, currency, occurred_at]
+      properties:
+        event_id:
+          type: string
+          minLength: 1
+          description: Provider event ID, stable across redeliveries of one outcome.
+        event_type:
+          type: string
+          enum: [payment.succeeded, payment.failed, refund.succeeded, refund.failed]
+        order_id:
+          type: string
+          minLength: 1
+        payment_id:
+          type: string
+          minLength: 1
+          description: Provider identifier for the affected payment.
+        payment_attempt_id:
+          type: string
+          minLength: 1
+          description: Checkout's immutable payment attempt reference.
+        amount:
+          $ref: "#/components/schemas/Paise"
+        currency:
+          type: string
+          enum: [INR]
+        occurred_at:
+          type: string
+          format: date-time
+          description: Original UTC event time, independent of the delivery signature timestamp.

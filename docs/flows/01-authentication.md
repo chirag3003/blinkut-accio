@@ -181,16 +181,19 @@ sequenceDiagram
     end
 ```
 
-**Gateway order:** correlation ID and tracing → IP limit → route credentials →
-session blacklist → user limit → flash waiting room where applicable →
-dependency circuit breaker → proxy.
+**Gateway order:** correlation ID and tracing → route-specific checks below →
+bounded capacity and dependency breaker for proxied calls → one downstream
+attempt. No blanket IP limit. [Flow 07](07-gateway-and-resilience.md) defines
+limits and flash-sale admission once the candidate store is known.
 
 | Route class | Enforcement |
 | --- | --- |
-| Public catalog reads | No user session or blacklist lookup |
-| Reserve, checkout, order status | Gateway checks JWT and blacklist. Service verifies JWT again and scopes resources to `sub`. |
-| Internal confirm/release and evaluation seeding | Private network, caller-specific service credentials and an allowlist per operation. A customer JWT alone is insufficient. |
-| `POST /api/payments/webhook` | Checkout verifies `X-Signature` over the timestamp and original raw body using HMAC-SHA256. Gateway preserves both. |
+| Public catalog reads | IP bucket only; no user session or blacklist lookup. |
+| OTP | Phone, IP and challenge controls in §§1.1–1.2. |
+| Cart, reserve, checkout, order status | Gateway checks JWT, blacklist, then the bucket for `sub`. Order polling has its own bucket. Service verifies JWT again and scopes resources to `sub`. |
+| `POST /api/eval/setup` | Evaluation mode only; no IP bucket. |
+| Internal inventory commands, evaluation seeding and [recovery snapshots](06-rabbitmq-outbox-and-notifications.md#612-recovery-after-stream-history-expires) | Private network, caller-specific service credentials and an allowlist per operation. A customer JWT alone is insufficient. |
+| `POST /api/payments/webhook` | Gateway checks body size, media type, signature format and timestamp without JWT, IP limits or Redis. Checkout verifies HMAC-SHA256 over the timestamp and original raw body. |
 
 Pin RS256, validate signature, issuer, audience, expiry and required identity
 claims. Strip client-supplied identity headers. Only the Gateway is publicly

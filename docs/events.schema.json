@@ -1,0 +1,204 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "title": "Blinkut RabbitMQ event envelope v1",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "event_id", "event_type", "schema_version", "producer", "aggregate_type",
+    "aggregate_id", "aggregate_version", "correlation_id", "causation_id",
+    "occurred_at", "data"
+  ],
+  "properties": {
+    "event_id": {"$ref": "#/$defs/uuid"},
+    "event_type": {"type": "string"},
+    "schema_version": {"const": 1},
+    "producer": {"type": "string"},
+    "aggregate_type": {"type": "string"},
+    "aggregate_id": {"type": ["string", "object"]},
+    "aggregate_version": {"$ref": "#/$defs/version"},
+    "correlation_id": {"$ref": "#/$defs/text"},
+    "causation_id": {"type": ["string", "null"], "format": "uuid"},
+    "occurred_at": {"$ref": "#/$defs/utc"},
+    "data": {"type": "object"}
+  },
+  "oneOf": [
+    {"$ref": "#/$defs/stock"},
+    {"$ref": "#/$defs/heartbeat"},
+    {"$ref": "#/$defs/product"},
+    {"$ref": "#/$defs/order"}
+  ],
+  "$defs": {
+    "text": {"type": "string", "minLength": 1},
+    "uuid": {"type": "string", "format": "uuid"},
+    "utc": {"type": "string", "format": "date-time", "pattern": "Z$"},
+    "version": {"type": "integer", "minimum": 1},
+    "count": {"type": "integer", "minimum": 0},
+    "stockKey": {
+      "type": "object",
+      "required": ["store_id", "product_id"],
+      "properties": {
+        "store_id": {"$ref": "#/$defs/text"},
+        "product_id": {"$ref": "#/$defs/text"}
+      }
+    },
+    "stock": {
+      "properties": {
+        "producer": {"const": "inventory"},
+        "aggregate_type": {"const": "stock"},
+        "aggregate_id": {"$ref": "#/$defs/stockKey", "unevaluatedProperties": false},
+        "data": {
+          "required": ["available_qty"],
+          "properties": {"available_qty": {"$ref": "#/$defs/count"}}
+        }
+      },
+      "oneOf": [
+        {
+          "properties": {
+            "event_type": {"enum": ["StockInitialized", "StockReplenished"]},
+            "data": {"maxProperties": 1}
+          }
+        },
+        {
+          "properties": {
+            "event_type": {"enum": ["StockReserved", "StockConfirmed", "ReservationReleased", "ReservationExpired"]},
+            "data": {
+              "required": ["reservation_id", "qty"],
+              "properties": {
+                "reservation_id": {"$ref": "#/$defs/uuid"},
+                "qty": {"type": "integer", "minimum": 1}
+              },
+              "maxProperties": 3
+            }
+          }
+        },
+        {
+          "properties": {
+            "event_type": {"const": "StockAdjusted"},
+            "data": {
+              "required": ["reservation_id", "reason", "quantity_delta"],
+              "properties": {"reservation_id": {"$ref": "#/$defs/uuid"}},
+              "maxProperties": 4,
+              "oneOf": [
+                {
+                  "properties": {
+                    "reason": {"enum": ["QUANTITY_INCREASED", "MIGRATION_DESTINATION"]},
+                    "quantity_delta": {"type": "integer", "maximum": -1}
+                  }
+                },
+                {
+                  "properties": {
+                    "reason": {"enum": ["QUANTITY_DECREASED", "MIGRATION_SOURCE"]},
+                    "quantity_delta": {"type": "integer", "minimum": 1}
+                  }
+                }
+              ]
+            }
+          }
+        }
+      ]
+    },
+    "heartbeat": {
+      "properties": {
+        "producer": {"const": "inventory"},
+        "aggregate_type": {"const": "heartbeat"},
+        "aggregate_id": {"const": "inventory"},
+        "event_type": {"const": "InventoryHeartbeat"},
+        "data": {
+          "additionalProperties": false,
+          "required": ["oldest_unpublished_age_ms", "blocked_aggregates", "overflow"],
+          "properties": {
+            "oldest_unpublished_age_ms": {"$ref": "#/$defs/count"},
+            "overflow": {"type": "boolean"},
+            "blocked_aggregates": {
+              "type": "array",
+              "maxItems": 100,
+              "items": {
+                "$ref": "#/$defs/stockKey",
+                "required": ["required_version"],
+                "properties": {"required_version": {"$ref": "#/$defs/version"}},
+                "unevaluatedProperties": false
+              }
+            }
+          }
+        }
+      }
+    },
+    "product": {
+      "properties": {
+        "producer": {"const": "catalog"},
+        "aggregate_type": {"const": "product"},
+        "aggregate_id": {"$ref": "#/$defs/text"},
+        "event_type": {"const": "ProductUpdated"},
+        "data": {
+          "additionalProperties": false,
+          "required": ["name", "brand", "image_url", "quantity", "unit", "selling_price", "is_active", "is_flash_sale"],
+          "properties": {
+            "name": {"$ref": "#/$defs/text"},
+            "brand": {"type": ["string", "null"]},
+            "image_url": {"type": ["string", "null"]},
+            "quantity": {"type": "number", "exclusiveMinimum": 0},
+            "unit": {"$ref": "#/$defs/text"},
+            "selling_price": {"$ref": "#/$defs/count"},
+            "is_active": {"type": "boolean"},
+            "is_flash_sale": {"type": "boolean"}
+          }
+        }
+      }
+    },
+    "order": {
+      "properties": {
+        "producer": {"const": "checkout"},
+        "aggregate_type": {"const": "order"},
+        "aggregate_id": {"$ref": "#/$defs/uuid"},
+        "data": {
+          "additionalProperties": false,
+          "required": [
+            "order_id", "user_id", "reservation_id", "store_id", "product_id",
+            "product_name", "qty", "unit_price", "amount", "currency"
+          ],
+          "properties": {
+            "order_id": {"$ref": "#/$defs/uuid"},
+            "user_id": {"$ref": "#/$defs/uuid"},
+            "reservation_id": {"$ref": "#/$defs/uuid"},
+            "store_id": {"$ref": "#/$defs/text"},
+            "product_id": {"$ref": "#/$defs/text"},
+            "product_name": {"$ref": "#/$defs/text"},
+            "qty": {"type": "integer", "minimum": 1},
+            "unit_price": {"$ref": "#/$defs/count"},
+            "amount": {"$ref": "#/$defs/count"},
+            "currency": {"const": "INR"},
+            "payment_attempt_id": {"$ref": "#/$defs/uuid"},
+            "retry_eligible": {"type": "boolean"},
+            "expires_at": {"$ref": "#/$defs/utc"},
+            "refund_id": {"$ref": "#/$defs/text"}
+          }
+        }
+      },
+      "oneOf": [
+        {
+          "properties": {
+            "event_type": {"enum": ["OrderCreated", "OrderExpired", "OrderCancelled"]}
+          }
+        },
+        {
+          "properties": {
+            "event_type": {"enum": ["OrderConfirmed", "RefundInitiated"]},
+            "data": {"required": ["payment_attempt_id"]}
+          }
+        },
+        {
+          "properties": {
+            "event_type": {"const": "PaymentFailed"},
+            "data": {"required": ["payment_attempt_id", "retry_eligible", "expires_at"]}
+          }
+        },
+        {
+          "properties": {
+            "event_type": {"const": "RefundCompleted"},
+            "data": {"required": ["payment_attempt_id", "refund_id"]}
+          }
+        }
+      ]
+    }
+  }
+}

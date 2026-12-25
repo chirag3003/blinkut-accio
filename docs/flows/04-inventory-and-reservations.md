@@ -36,7 +36,7 @@ counters. No separate movement ledger.
 | `stocks` | `(store_id TEXT, product_id TEXT)` | `total_stocked`, `available`, `reserved`, `sold`, `version` as `BIGINT NOT NULL`; `created_at`, `updated_at` |
 | `reservations` | `id UUID` | `user_id UUID`, `store_id TEXT`, `product_id TEXT`, `qty BIGINT`, `unit_price BIGINT`, `price_version BIGINT`, `status`, `expires_at`, `payment_deadline`, `order_id`, `payment_attempt_id`, `created_at`, `updated_at` |
 | `product_projection` | `product_id TEXT` | [Locally replicated product metadata and pricing](03-catalog-and-cqrs.md#36-event-contracts-and-version-checks) |
-| `outbox_events` | `id UUID` | Event type, aggregate key and version, payload, correlation and publication state |
+| `outbox_events` | `event_id UUID` | [Shared outbox fields](06-rabbitmq-outbox-and-notifications.md#64-service-owned-outboxes), including the immutable envelope and stock version |
 
 Use `TIMESTAMPTZ` for deadlines and timestamps. Payment references and
 `payment_deadline` are nullable before checkout. Use a local composite foreign
@@ -133,7 +133,10 @@ can reserve it. Never use a prior availability read as permission to deduct.
    `409 IDEMPOTENCY_CONFLICT` for a different payload. Fingerprint the submitted
    selector, not a store chosen later by automatic allocation.
 2. Resolve geographical candidates outside the stock transaction if needed.
-   A discovery failure is `503`, not sold out.
+   A discovery failure is `503`, not sold out. For new flash-sale holds,
+   check [Flow 07 admission](07-gateway-and-resilience.md) for the selected
+   candidate before opening its stock transaction. Repeat admission for a
+   different candidate only after rolling back for confirmed shortage.
 3. In a short transaction, serialize competing uses of the same key. Resolve
    any existing live hold **before** rejecting for insufficient stock. Lock
    existing reservations before changing them. Expire overdue holds once.
@@ -165,9 +168,11 @@ validate the owner's unexpired `ACTIVE` row, then compute `new_qty - old_qty`.
 | 5 → 5 | No stock mutation, new version or event. |
 | 5 → 0 | `400`; use `DELETE` to cancel. |
 
-Commit the quantity, counters and matching outbox snapshot atomically. Preserve
-the locked unit price and original `expires_at`. Consecutive identical updates
-are safe to retry; absolute quantities alone do not order delayed requests.
+Commit the quantity, counters and [StockAdjusted](../events.md#inventory-events)
+snapshot atomically. Its signed `quantity_delta` is the change in **available**
+stock (`old_qty - new_qty`). The hold stays `ACTIVE`. Preserve the locked unit
+price and original `expires_at`. Consecutive identical updates are safe to
+retry; absolute quantities alone do not order delayed requests.
 
 ## 4.7 Expiry
 
@@ -216,12 +221,16 @@ stateDiagram-v2
 ```
 
 `CONFIRMED`, `RELEASED` and `EXPIRED` are terminal. Inventory owns the
-transition and stock counters. Checkout owns the order, payment attempts,
-signed webhooks, provider reconciliation and refunds.
+transition and stock counters. [Checkout](05-checkout-and-payments.md) owns
+the order, payment attempts, signed webhooks, provider reconciliation and refunds.
+See [Inventory commands](05-checkout-and-payments.md#inventory-commands) for
+retry behaviour when the caller cannot tell whether a command committed.
 
 - Start checkout only on an unexpired `ACTIVE` hold. Bind the order and
-  payment attempt before contacting the provider. While pending, use the
-  **payment deadline**, not the original cart TTL. Block edits and migration.
+  payment attempt and return the locked reservation snapshot, including
+  `product_name` from the local product projection, before contacting the
+  provider. While pending, use the **payment deadline**, not the original
+  cart TTL. Block edits and migration.
 - Keep the original `expires_at`. Set `payment_deadline` to **10 minutes**
   after payment initiation. Retries of the same attempt never extend it.
   After **30 seconds** without resolution, Checkout queries provider status
@@ -252,6 +261,11 @@ stock lock during an HTTP call, broker publish or Redis lookup.
 Example: expiring a five-unit hold restores availability from 95 to 100 at
 version 3. Reserving three units next produces 97 at version 4. Publish both
 events in order. Catalog may coalesce them to version 4 in a single batch.
+
+`ReservationExpired` and `ReservationReleased` also identify the reservation
+by `reservation_id`. [Checkout processes each terminal transition](05-checkout-and-payments.md#523-reservation-events)
+independently of Catalog's stock projection. Moving a hold between stores is
+not a terminal release.
 
 ## 4.13–4.16 Cancellation and reservation-based cart
 
@@ -301,8 +315,11 @@ Follow [Flow 02's per-line outcomes](02-location-and-store-discovery.md#28-reval
 Resolve candidates first. For each hold, lock the reservation, then lock the
 affected stock rows in stable `(store_id, product_id)` order. Choose the
 destination by distance, not lock order. Recheck quantity, state and expiry.
-Commit source release, destination debit, reservation update and both outbox
-records together. Preserve the ID, quantity, price snapshot and expiry.
+Commit source release, destination debit, reservation update and both
+`StockAdjusted` events together. The source reports `+qty` available and the
+destination `−qty`, each with its own resulting count and version. Preserve
+the ID, quantity, price snapshot and expiry. Do not emit `ReservationReleased`
+for a successful migration.
 
 Use the reservation ID and expected source store as the transfer guard. A
 retry finding the hold already eligible keeps it unchanged; a terminal hold

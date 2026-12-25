@@ -39,7 +39,7 @@ Override the bind address with `HTTP_ADDR`, e.g. `HTTP_ADDR=:9000 make run SERVI
 | `inventory` | 8081 | Authoritative stock per store and product, reservations, expiry, confirmation and release |
 | `checkout` | 8082 | Idempotent orders, mock payments, signed webhooks and compensation |
 | `catalog` | 8083 | Product listings and a cached inventory read model |
-| `notification` | — | Consume order events and deliver notifications |
+| `notification` | — | Persist notification jobs, suppress obsolete messages and deliver through a mock provider |
 
 ## Planned architecture
 
@@ -53,9 +53,12 @@ flowchart LR
     Gateway -->|Admission| Redis
     Catalog -->|Cache| Redis
     Inventory -->|Transactional outbox| RabbitMQ
+    Catalog -->|Transactional outbox| RabbitMQ
     Checkout -->|Transactional outbox| RabbitMQ
     RabbitMQ -->|Stock events| Catalog
-    RabbitMQ -->|Order events| Notification
+    RabbitMQ -->|Product events| Inventory
+    RabbitMQ -->|Reservation events| Checkout
+    RabbitMQ -->|Notification queue| Notification
 ```
 
 - **Stock:** Inventory checks and reserves available units in one PostgreSQL
@@ -63,8 +66,12 @@ flowchart LR
   catch up after an outage.
 - **Checkout:** A payment saga confirms or releases the reservation. Retries
   and duplicate callbacks must not double-charge or double-confirm an order.
-- **Spike protection:** Redis Lua token buckets limit admission. Bounded
-  concurrency and GoBreaker protect downstream services.
+- **Messaging:** [Flow 06](docs/flows/06-rabbitmq-outbox-and-notifications.md)
+  defines ordered outbox publication, projection recovery, dead-letter replay
+  and notification delivery. [Event schema](docs/events.schema.json).
+- **Spike protection:** [Flow 07](docs/flows/07-gateway-and-resilience.md)
+  defines route limits, per-store-product waiting rooms, bounded concurrency,
+  dedicated pools, circuit breakers and Redis failure behaviour.
 - **Verification:** Use k6 to measure throughput, p95 latency, error rate and
   oversell count. Correlate logs, metrics and traces in SigNoz via OpenTelemetry.
 

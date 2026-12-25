@@ -22,7 +22,7 @@ flowchart LR
     S --> CP[Catalog projector]
     CP -->|Availability| CDB
     CP -->|After commit| Cache
-    CDB -->|Product outbox| P[Product stream]
+    CDB -->|Product outbox| P[catalog.stream]
     P --> IP[Inventory projector]
     IP -->|Product and price| IDB
 ```
@@ -62,41 +62,60 @@ the owning service writes each schema. No cross-service foreign keys.
 ## 3.6 Event contracts and version checks
 
 Use **absolute state** so a newer event can replace an older projection.
-The examples show the fields relevant to each projection. Carry the event ID,
-schema version, occurrence time and correlation ID across the outbox and broker.
+Map the [event envelope](../events.md#common-envelope) `aggregate_id` to the
+projection key and `aggregate_version` to the local `version` column.
 
 **Inventory → Catalog** — order and version by `(store_id, product_id)`.
 
 ```json
 {
+  "event_id": "ce6bb4ec-5242-41c0-a007-7a5786de155f",
   "event_type": "StockReserved",
-  "store_id": "s1",
-  "product_id": "milk",
-  "available_qty": 95,
-  "version": 12
+  "schema_version": 1,
+  "producer": "inventory",
+  "aggregate_type": "stock",
+  "aggregate_id": {"store_id":"s1","product_id":"milk"},
+  "aggregate_version": 12,
+  "correlation_id": "corr_122",
+  "causation_id": null,
+  "occurred_at": "2026-12-25T20:00:00Z",
+  "data": {
+    "reservation_id": "b725fd40-52d6-4bc7-8f59-ee9b39205db7",
+    "qty": 5,
+    "available_qty": 95
+  }
 }
 ```
 
-`StockInitialized`, `StockReserved`, `ReservationReleased`, `ReservationExpired`,
-`StockConfirmed` and `StockReplenished` carry the resulting availability.
-Confirmation does not deduct the held quantity again. A store migration emits
-the resulting state for each affected store.
+All [stock events](../events.md#inventory-events) carry the resulting
+`data.available_qty`. Confirmation does not deduct the held quantity again.
+Apply `StockAdjusted` for edits and both sides of a migration using that
+absolute value, never the delta.
 
 **Catalog → Inventory** — order and version by `product_id`.
 
 ```json
 {
+  "event_id": "b75f52b7-fc97-4807-94f2-f806ef2ae7de",
   "event_type": "ProductUpdated",
-  "product_id": "milk",
-  "name": "Amul Taaza Milk",
-  "brand": "Amul",
-  "image_url": "/images/milk.webp",
-  "quantity": 500,
-  "unit": "ml",
-  "selling_price": 3000,
-  "is_active": true,
-  "is_flash_sale": true,
-  "version": 4
+  "schema_version": 1,
+  "producer": "catalog",
+  "aggregate_type": "product",
+  "aggregate_id": "milk",
+  "aggregate_version": 4,
+  "correlation_id": "corr_121",
+  "causation_id": null,
+  "occurred_at": "2026-12-25T19:59:00Z",
+  "data": {
+    "name": "Amul Taaza Milk",
+    "brand": "Amul",
+    "image_url": "/images/milk.webp",
+    "quantity": 500,
+    "unit": "ml",
+    "selling_price": 3000,
+    "is_active": true,
+    "is_flash_sale": true
+  }
 }
 ```
 
@@ -169,8 +188,9 @@ The TTL repairs missed **cache** writes. It cannot fix a lagging projection.
 
 ## 3.11–3.13 Checkpoints, batching and failover
 
-Every Catalog replica serves HTTP. One projector owns `inventory.stream` at
-a time. Use the same pattern for Inventory's product projector with a distinct
+Every Catalog replica serves HTTP. One active Catalog projector reads
+`inventory.stream`, independently of Checkout's subscription. Use the same
+pattern for Inventory's product projector on `catalog.stream` with a distinct
 lock key and its own checkpoint table.
 
 | State | Contract |
@@ -226,13 +246,12 @@ bytes even when JSON decoding fails.
 
 | Key | Fields |
 | --- | --- |
-| `id UUID`, unique `(stream_name, stream_offset)` per projector | `event_id UUID NULL`, `raw_payload BYTEA`, `error_reason`, `retry_count`, `status`, `created_at`, `replayed_at NULL` |
+| `id UUID`, unique `(consumer_name, stream_name, stream_offset)` | `event_id UUID NULL`, `event_type TEXT NULL`, `raw_payload BYTEA`, `error_reason`, `retry_count`, `status`, `created_at`, `replayed_at NULL` |
 
-Planned CLI targets: `make dlq-list`, `make dlq-replay EVENT_ID=<dead-letter-id>`
-and `make dlq-replay-all`. Select by the dead-letter row ID because the source
-event ID may be unreadable. After fixing the cause, rerun validation and the
-version-guarded handler. Mark successful repairs as replayed without moving
-the live checkpoint backwards. Preserve the original bytes for diagnosis.
+Use the [planned replay commands](06-rabbitmq-outbox-and-notifications.md#620621-dead-letters-and-targeted-replay),
+for example `make dlq-replay SERVICE=catalog SOURCE=consumer ID=<dead-letter-id>`.
+Select by the failed row ID because the source event ID may be unreadable.
+Run the version-guarded local handler without rewinding the live checkpoint.
 
 ## 3.15 Offline projection rebuild
 
@@ -240,14 +259,14 @@ Planned command: `make projection-rebuild SERVICE=catalog`. This rebuilds the
 stock projection, not the products, categories or authoritative inventory.
 
 1. Pause the live projector across replicas and acquire its leadership lock.
-2. **Before clearing anything**, verify retained history covers the initial
-   stock baseline and subsequent changes. The proposed retention is 7 days.
-   Abort if coverage cannot be established; `first` means earliest retained.
-3. Mark stock availability `UNKNOWN` across replicas. Clear the projection and
-   reset its checkpoint together. Keep product metadata readable.
+2. Verify retained history covers the initial stock baseline and later changes.
+   Age or size limits can remove history. If coverage cannot be established,
+   stop replay and use [snapshot recovery](06-rabbitmq-outbox-and-notifications.md#612-recovery-after-stream-history-expires).
+3. Mark stock availability `UNKNOWN` across replicas. Keep product metadata
+   readable. Build in staging without clearing the current projection.
 4. Replay from the baseline through a recorded stream boundary using normal
-   version checks. Keep incomplete state out of customer responses.
-5. Invalidate Catalog stock cache entries, resume live consumption at the next
+   version checks. Atomically replace the projection and checkpoint.
+5. Invalidate Catalog stock cache entries, resume consumption at the next
    offset and restore availability once caught up and healthy. If interrupted,
    keep the rebuild flag set until recovery completes.
 
@@ -258,6 +277,11 @@ through the same outbox and stream. Share projector progress across HTTP
 replicas. Track heartbeat source time, broker connectivity, consumer lag,
 oldest unpublished event age and failures. Replaying an old heartbeat must
 not make the pipeline appear current.
+
+Follow [Flow 06's selective degradation rules](06-rabbitmq-outbox-and-notifications.md#622-selective-availability-degradation).
+A healthy heartbeat can still report a blocked stock key. Combine those
+reports with local dead letters, check health before serving cached quantities
+and require the reported version before recovery.
 
 | Condition | Customer-visible behaviour |
 | --- | --- |
@@ -353,6 +377,6 @@ even if asynchronous product propagation is delayed.
 | One malformed delivery in a valid batch | Dead letter, valid rows and progress commit together; replay cannot overwrite newer state |
 | Redis fails after a projection commit | Consumption continues; expired cache entries refill from the current projection |
 | Healthy idle stream vs. broken heartbeat | Old but valid stock stays visible; prolonged pipeline failure yields `UNKNOWN` |
-| Full replay vs. insufficient retention | Rebuilt rows match the source state; insufficient history aborts before truncation |
+| Full replay vs. insufficient retention | Rebuilt rows match the source state; insufficient history triggers snapshot recovery before replacing any data |
 | Filtered results span multiple pages | Availability filtering precedes totals and slicing; equal sort values have stable order |
 | New non-UUID evaluator IDs; product consumer paused | Setup returns usable tokens; immediate explicit reservation succeeds while stock remains |
