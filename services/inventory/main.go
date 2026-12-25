@@ -17,6 +17,9 @@ func main() {
 	}) {
 		return
 	}
+	if projector.Command("inventory", map[string]func(context.Context, projector.Operator) error{"recover": recoverProducts}) {
+		return
+	}
 	service.Main("inventory", service.HTTP(registerRoutes))
 }
 

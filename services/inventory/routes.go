@@ -11,9 +11,14 @@ import (
 	"blinkut/internal/rabbitmq"
 	"blinkut/internal/resilience"
 	"blinkut/internal/service"
+	"blinkut/internal/snapshot"
 
 	"github.com/gofiber/fiber/v3"
 )
+
+// stockSnapshotRows has every stock row, idle and sold-out ones included.
+const stockSnapshotRows = `SELECT store_id, product_id, available AS available_qty, version
+	FROM inventory.stocks ORDER BY store_id, product_id`
 
 func registerRoutes(app *fiber.App, r *service.Resources) error {
 	reservationTTL, err := config.Duration("RESERVATION_TTL", 5*time.Minute)
@@ -60,6 +65,10 @@ func registerRoutes(app *fiber.App, r *service.Resources) error {
 	if err != nil {
 		return err
 	}
+	stocks, err := snapshot.NewServer(r.Pools["background"], "inventory", stockSnapshotRows)
+	if err != nil {
+		return err
+	}
 	ctx, stop := context.WithCancel(context.Background())
 	verifier := auth.NewJWKSVerifier(ctx, auth.VerifierConfig{
 		JWKSURL:            r.Config.JWKSURL,
@@ -84,6 +93,7 @@ func registerRoutes(app *fiber.App, r *service.Resources) error {
 	internalAuth := auth.NewInternalAuth(r.Config.InternalSecrets)
 	h := &inventoryHandler{svc: &inventoryService{pool: r.Pools["customer"]}}
 	app.Post("/internal/eval/seed", internalAuth.Allow("gateway"), h.evalSeed)
+	app.Get("/internal/inventory/snapshot", internalAuth.Allow("catalog"), stocks.Handle)
 
 	handoff := &handoffHandler{pool: r.Pools["critical"], paymentDeadline: paymentDeadline}
 	app.Post("/internal/reservations/:id/bind", internalAuth.Allow("checkout"), handoff.bind)

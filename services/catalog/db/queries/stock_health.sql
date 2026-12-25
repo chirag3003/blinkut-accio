@@ -22,7 +22,7 @@ SET required_version = GREATEST(m.required_version, EXCLUDED.required_version),
 UPDATE catalog.stock_markers SET source_blocked = FALSE WHERE source_blocked;
 
 -- name: GetStockHeartbeat :one
-SELECT unbounded, extract(epoch FROM now() - occurred_at)::float8 AS age_seconds
+SELECT version, unbounded, extract(epoch FROM now() - occurred_at)::float8 AS age_seconds
 FROM catalog.stock_heartbeat;
 
 -- name: ListStockMarkers :many

@@ -98,23 +98,31 @@ func (q *Queries) ListActiveProducts(ctx context.Context) ([]ListActiveProductsR
 }
 
 const storeStock = `-- name: StoreStock :many
-SELECT s.is_active, i.product_id, i.available_qty, i.version
+SELECT s.is_active, i.product_id, i.available_qty, i.version,
+    (SELECT COALESCE(max(g.generation), 0) FROM catalog.projection_states AS g
+     WHERE g.consumer_name = $1)::bigint AS generation
 FROM catalog.stores AS s
 LEFT JOIN catalog.inventory_projection AS i ON i.store_id = s.id
-WHERE s.id = $1
+WHERE s.id = $2
 `
+
+type StoreStockParams struct {
+	ConsumerName string
+	StoreID      string
+}
 
 type StoreStockRow struct {
 	IsActive     bool
 	ProductID    pgtype.Text
 	AvailableQty pgtype.Int8
 	Version      pgtype.Int8
+	Generation   int64
 }
 
 // One statement, so the store's state and rows are one snapshot. No row means
 // no such store; a NULL product_id means the store sells nothing yet.
-func (q *Queries) StoreStock(ctx context.Context, id string) ([]StoreStockRow, error) {
-	rows, err := q.db.Query(ctx, storeStock, id)
+func (q *Queries) StoreStock(ctx context.Context, arg StoreStockParams) ([]StoreStockRow, error) {
+	rows, err := q.db.Query(ctx, storeStock, arg.ConsumerName, arg.StoreID)
 	if err != nil {
 		return nil, err
 	}
@@ -127,6 +135,7 @@ func (q *Queries) StoreStock(ctx context.Context, id string) ([]StoreStockRow, e
 			&i.ProductID,
 			&i.AvailableQty,
 			&i.Version,
+			&i.Generation,
 		); err != nil {
 			return nil, err
 		}

@@ -63,7 +63,9 @@ func (r *Runner) advanceCheckpoint(ctx context.Context, tx pgx.Tx, end int64) er
 
 // quarantine stores one undeliverable payload with whatever metadata can
 // still be decoded from it. The raw bytes stay authoritative even when no
-// metadata can be recovered.
+// metadata can be recovered. An offset already on record is the same event
+// and keeps its record, unless a rebuild resolved that one. A stream that was
+// lost and declared again holds another event there.
 func (r *Runner) quarantine(ctx context.Context, tx pgx.Tx, l deadLetter) error {
 	id := uuid.New()
 	var metadata struct {
@@ -72,10 +74,13 @@ func (r *Runner) quarantine(ctx context.Context, tx pgx.Tx, l deadLetter) error 
 	}
 	_ = json.Unmarshal(l.body, &metadata)
 	eventID, parseErr := uuid.Parse(metadata.EventID)
-	_, err := tx.Exec(ctx, `INSERT INTO `+r.deadLetters+` (
+	_, err := tx.Exec(ctx, `INSERT INTO `+r.deadLetters+` AS d (
 		id, consumer_name, stream_name, stream_offset, event_id, event_type, raw_payload, error_reason)
 		VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-		ON CONFLICT (consumer_name, stream_name, stream_offset) DO NOTHING`,
+		ON CONFLICT (consumer_name, stream_name, stream_offset) DO UPDATE
+		SET event_id = EXCLUDED.event_id, event_type = EXCLUDED.event_type, raw_payload = EXCLUDED.raw_payload,
+		    error_reason = EXCLUDED.error_reason, status = DEFAULT
+		WHERE d.status = 'RESOLVED' OR d.raw_payload <> EXCLUDED.raw_payload`,
 		id, r.consumerName, r.stream, l.offset,
 		pgtype.UUID{Bytes: eventID, Valid: parseErr == nil},
 		pgtype.Text{String: metadata.EventType,

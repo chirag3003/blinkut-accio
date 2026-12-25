@@ -237,6 +237,50 @@ published, processed or delivered. Missing, already processed or currently
 claimed rows are skipped. Superseded notification jobs remain ineligible.
 Replay logs the attempts, outcomes and remaining dead-letter count on stderr.
 
+### Projection rebuild and recovery
+
+Two commands replace a damaged read model as a whole:
+
+```sh
+make projection-rebuild SERVICE=catalog     # stock, by replaying inventory.stream from its first event
+make projection-recover SERVICE=catalog     # stock, from a snapshot of Inventory's current stock
+make projection-recover SERVICE=inventory   # products, from a snapshot of Catalog's current products
+```
+
+Export `DATABASE_URL` and `RABBITMQ_URL`, and run `make migrate` first. Recovery
+also calls the other service: Catalog's needs `INVENTORY_URL` and
+`INTERNAL_SECRET_CATALOG`, Inventory's `CATALOG_URL` and
+`INTERNAL_SECRET_INVENTORY`. The services keep running throughout.
+
+- **Which one:** use rebuild while the stream still holds its first event. It
+  refuses, and names recover instead, if history is missing. Recover always
+  works as long as the other service answers.
+- **When:** a projector that finds that its stream lost events it had not read
+  logs `stream history lost` at error level, counts it in
+  `<name>.projector.history_lost`, sets `<name>.projector.paused` and stops on
+  every replica. It resumes only after a recovery.
+- **Meanwhile:** the projector is paused and all of Catalog's stock is `UNKNOWN`,
+  without a quantity. Products, prices and reservations stay available, and the
+  old rows stay in place until the new ones replace them in one transaction.
+  Inventory goes on reserving at the prices it already has.
+- **Afterwards:** stock is shown again once a new heartbeat proves that Catalog
+  caught up, normally within 5 seconds. Dead letters that the new rows make
+  obsolete become `RESOLVED`.
+- **If it fails or is killed:** the projection stays marked unhealthy and its
+  projector paused. Run either command again; it starts from nothing. Only one
+  can run per projection.
+
+A recovery restores current state only. It does not repeat reservation
+endings, refunds or notifications that a consumer missed; reconcile those
+against the owning service's records.
+
+Settings, with `CATALOG` or `INVENTORY_PRODUCT` as the prefix:
+`<PREFIX>_PROJECTOR_HISTORY_TIMEOUT=5s` (silence after which a stream is taken to
+have ended), `_PAUSE_TIMEOUT=1m` (wait for the live projector),
+`_SWAP_TIMEOUT=1m` and `_REBUILD_ATTEMPTS=3`. The service that provides the
+snapshot reads `SNAPSHOT_LIFETIME=5m`, `SNAPSHOT_PAGE_SIZE=1000` and
+`SNAPSHOT_TIMEOUT=10s`; the command reads `SNAPSHOT_FETCH_TIMEOUT=15s` per page.
+
 ## Build and test
 
 ```sh

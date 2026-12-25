@@ -63,5 +63,5 @@ func (c *cache) refreshStock(ctx context.Context, q *catalogdb.Queries, storeID 
 	if err != nil || len(stock.Levels) == 0 {
 		return err
 	}
-	return c.WriteStock(ctx, storeID, stock.Levels)
+	return c.WriteStock(ctx, storeID, stock.Generation, stock.Levels)
 }

@@ -5,6 +5,7 @@ import (
 	"sync"
 
 	"blinkut/internal/dlq"
+	"blinkut/internal/projector"
 	"blinkut/internal/service"
 
 	"github.com/gofiber/fiber/v3"
@@ -14,6 +15,11 @@ func main() {
 	if dlq.Run("catalog", map[string]dlq.Source{
 		"outbox":   dlq.Outbox("catalog"),
 		"consumer": dlq.Consumer("catalog", stockConsumerName, "DEAD_LETTER", replayStock),
+	}) {
+		return
+	}
+	if projector.Command("catalog", map[string]func(context.Context, projector.Operator) error{
+		"rebuild": rebuildStock, "recover": recoverStock,
 	}) {
 		return
 	}
@@ -34,13 +40,13 @@ func runCatalog(ctx context.Context, r *service.Resources) error {
 	}
 	// Serve from a known state; run retries a failed first load.
 	_ = cache.health.load(ctx)
-	projector, err := newStockProjector(r.Config, r.RabbitMQ, cache)
+	stock, err := newStockProjector(r.Config, r.RabbitMQ, cache)
 	if err != nil {
 		return err
 	}
 	ctx, cancel := context.WithCancel(ctx)
 	var workers sync.WaitGroup
-	workers.Go(func() { projector.run(ctx) })
+	workers.Go(func() { stock.run(ctx) })
 	workers.Go(func() { cache.health.run(ctx) })
 	workers.Go(func() { cache.runInvalidations(ctx, r.Pools["background"]) })
 	defer func() {

@@ -51,6 +51,12 @@ func (c *Client) Run(ctx context.Context, fn func(context.Context, *amqp.Connect
 	}
 }
 
+// Do calls fn once, with a connection as Run gives it.
+func (c *Client) Do(ctx context.Context, fn func(context.Context, *amqp.Connection) error) error {
+	_, err := c.connect(ctx, fn)
+	return err
+}
+
 // connect also reports how long the connection was in use.
 func (c *Client) connect(ctx context.Context, fn func(context.Context, *amqp.Connection) error) (time.Duration, error) {
 	conn, err := Open(c.url, c.timeout)

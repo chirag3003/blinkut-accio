@@ -44,7 +44,7 @@ func newProductProjector(cfg config.Config, broker *rabbitmq.Client) (*productPr
 	p.runner, err = projector.New(projector.Options{
 		Name: "inventory.product", Label: "inventory product", Stream: rabbitmq.CatalogStream,
 		ConsumerName: productConsumerName, Checkpoints: "inventory.consumer_checkpoints",
-		DeadLetters: "inventory.dead_letter_events", NewBatch: p.newBatch,
+		DeadLetters: "inventory.dead_letter_events", States: "inventory.projection_states", NewBatch: p.newBatch,
 		Broker: broker, Leader: leader, Settings: settings,
 	})
 	if err != nil {

@@ -39,3 +39,12 @@ SELECT (EXISTS (
       AND r.status IN ('ACTIVE', 'PAYMENT_PENDING')
       AND CASE r.status WHEN 'ACTIVE' THEN r.expires_at ELSE r.payment_deadline END > clock_timestamp()
 ))::boolean;
+
+-- name: LockProductProjection :exec
+-- Keeps evaluation setup from writing between the delete and the inserts.
+LOCK TABLE inventory.product_projection IN SHARE ROW EXCLUSIVE MODE;
+
+-- name: ClearProductProjection :exec
+-- Evaluation setup copies products straight from Catalog. What it wrote since
+-- the recovery began may be missing from the snapshot, and is kept.
+DELETE FROM inventory.product_projection WHERE updated_at < $1;

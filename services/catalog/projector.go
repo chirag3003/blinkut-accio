@@ -46,7 +46,7 @@ func newStockProjector(cfg config.Config, broker *rabbitmq.Client, cache *cache)
 	p.runner, err = projector.New(projector.Options{
 		Name: "catalog", Label: "catalog", Stream: rabbitmq.InventoryStream,
 		ConsumerName: stockConsumerName, Checkpoints: "catalog.consumer_checkpoints",
-		DeadLetters: "catalog.dead_letter_events", NewBatch: p.newBatch,
+		DeadLetters: "catalog.dead_letter_events", States: "catalog.projection_states", NewBatch: p.newBatch,
 		Broker: broker, Leader: leader, Settings: settings,
 	})
 	if err != nil {
@@ -83,7 +83,7 @@ func (p *stockProjector) observe(ctx context.Context, b *stockBatch) {
 	}
 	written := make(map[string]bool, len(stores))
 	for storeID, levels := range stores {
-		written[storeID] = p.cache.WriteStock(ctx, storeID, levels) == nil
+		written[storeID] = p.cache.WriteStock(ctx, storeID, b.generation, levels) == nil
 	}
 	var uncached []stockSnapshot
 	for _, snapshot := range b.changed {

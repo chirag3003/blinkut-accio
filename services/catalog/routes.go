@@ -10,9 +10,16 @@ import (
 	"blinkut/internal/rabbitmq"
 	"blinkut/internal/resilience"
 	"blinkut/internal/service"
+	"blinkut/internal/snapshot"
 
 	"github.com/gofiber/fiber/v3"
 )
+
+// productSnapshotRows has what a ProductUpdated event replicates, for every
+// product, inactive ones included.
+const productSnapshotRows = `SELECT id AS product_id, name, brand, image_url, quantity, unit,
+	selling_price, is_active, is_flash_sale, price_version AS version
+	FROM catalog.products ORDER BY id`
 
 func registerRoutes(app *fiber.App, r *service.Resources, cache *cache) error {
 	threshold, err := config.PositiveInt("LOW_STOCK_THRESHOLD", 5)
@@ -39,6 +46,10 @@ func registerRoutes(app *fiber.App, r *service.Resources, cache *cache) error {
 	if err != nil {
 		return err
 	}
+	products, err := snapshot.NewServer(r.Pools["background"], "catalog", productSnapshotRows)
+	if err != nil {
+		return err
+	}
 	ctx, stop := context.WithCancel(context.Background())
 	index.refresh(ctx, false)
 	var workers sync.WaitGroup
@@ -53,6 +64,7 @@ func registerRoutes(app *fiber.App, r *service.Resources, cache *cache) error {
 	internalAuth := auth.NewInternalAuth(r.Config.InternalSecrets)
 	h := &catalogHandler{svc: &catalogService{pool: r.Pools["customer"], cache: cache}}
 	app.Post("/internal/eval/setup", internalAuth.Allow("gateway"), h.evalSetup)
+	app.Get("/internal/products/snapshot", internalAuth.Allow("inventory"), products.Handle)
 	app.Post("/internal/geo/rebuild", internalAuth.Allow("inventory"), func(c fiber.Ctx) error {
 		index.requestRecovery()
 		return c.SendStatus(fiber.StatusAccepted)

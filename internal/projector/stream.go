@@ -22,6 +22,10 @@ type deadLetter struct {
 // consume runs one stream subscription on the lock-owning connection. It
 // returns when the delivery channel closes, the session fails or ctx ends.
 func (r *Runner) consume(ctx context.Context, broker *amqp.Connection, db *pgx.Conn, stepDown context.CancelCauseFunc) error {
+	if err := r.checkState(ctx, db); err != nil {
+		stepDown(err)
+		return err
+	}
 	queryCtx, cancel := context.WithTimeout(ctx, r.settings.DBTimeout)
 	checkpoint, err := r.loadCheckpoint(queryCtx, db)
 	cancel()
@@ -31,8 +35,11 @@ func (r *Runner) consume(ctx context.Context, broker *amqp.Connection, db *pgx.C
 	}
 	var offset any = "first"
 	if checkpoint >= 0 {
-		offset = checkpoint + 1
+		// Read the last handled event again. While the stream still has it,
+		// nothing after it is gone, however many offsets are skipped.
+		offset = checkpoint
 	}
+	resumed, verified := checkpoint, false
 	ch, err := broker.Channel()
 	if err != nil {
 		return err
@@ -47,23 +54,64 @@ func (r *Runner) consume(ctx context.Context, broker *amqp.Connection, db *pgx.C
 	}
 	ping := time.NewTicker(r.settings.PingInterval)
 	defer ping.Stop()
+	silence := time.NewTicker(r.settings.HistoryTimeout)
+	defer silence.Stop()
 	for ctx.Err() == nil {
 		select {
 		case <-ctx.Done():
 			return nil
 		case <-ping.C:
-			queryCtx, cancel := context.WithTimeout(ctx, r.settings.DBTimeout)
-			err := db.Ping(queryCtx)
-			cancel()
-			if err != nil {
+			if err := r.checkState(ctx, db); err != nil {
 				stepDown(err)
 				return err
+			}
+		case <-silence.C:
+			if verified || resumed < 0 {
+				continue
+			}
+			// A stream that was lost and declared again ends before the
+			// checkpoint, and delivers nothing until it has grown past it.
+			tail, found, err := r.probe(ctx, broker, "last", resumed)
+			if err != nil {
+				return err
+			}
+			if found && tail < resumed {
+				if err := r.historyLost(ctx, db, resumed, tail); err != nil {
+					stepDown(err)
+					return err
+				}
+				verified = true
 			}
 		case first, ok := <-deliveries:
 			if !ok {
 				return errors.New(r.stream + " subscription closed")
 			}
+			if !verified {
+				offset, err := r.streamOffset(first)
+				if err != nil {
+					return err
+				}
+				if offset > resumed+1 {
+					if err := r.historyLost(ctx, db, resumed, offset); err != nil {
+						stepDown(err)
+						return err
+					}
+				}
+				verified = offset >= resumed
+				if offset <= resumed {
+					if err := first.Ack(false); err != nil {
+						return err
+					}
+					continue
+				}
+			}
 			batch := r.collect(ctx, first, deliveries)
+			if err := r.checkGaps(ctx, broker, db, checkpoint, batch); err != nil {
+				if errors.Is(err, errPaused) || db.IsClosed() {
+					stepDown(err)
+				}
+				return err
+			}
 			next, err := r.flush(ctx, db, checkpoint, batch)
 			if err != nil {
 				if db.IsClosed() {
@@ -113,9 +161,9 @@ func (r *Runner) flush(ctx context.Context, db *pgx.Conn, checkpoint int64, deli
 	end := checkpoint
 	var letters []deadLetter
 	for _, d := range deliveries {
-		offset, ok := d.Headers["x-stream-offset"].(int64)
-		if !ok || offset < 0 {
-			return checkpoint, errors.New("missing or invalid " + r.stream + " offset")
+		offset, err := r.streamOffset(d)
+		if err != nil {
+			return checkpoint, err
 		}
 		if offset <= checkpoint {
 			continue // The broker can resume from an earlier chunk.

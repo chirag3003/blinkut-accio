@@ -78,7 +78,9 @@ type stockLevel struct {
 // store sells: absence is never zero stock.
 type storeStock struct {
 	Active bool
-	Levels map[string]stockLevel
+	// Generation is the oldest one of the projection that any of it is from.
+	Generation int64
+	Levels     map[string]stockLevel
 }
 
 // Stock returns the availability of productIDs at each store, refilling what
@@ -118,11 +120,11 @@ func (c *cache) Stock(ctx context.Context, storeIDs, productIDs []string) (map[s
 	return out, nil
 }
 
-// WriteStock caches committed projection rows of one store.
-func (c *cache) WriteStock(ctx context.Context, storeID string, levels map[string]stockLevel) error {
+// WriteStock caches committed projection rows of one store, as of a generation.
+func (c *cache) WriteStock(ctx context.Context, storeID string, generation int64, levels map[string]stockLevel) error {
 	entries := make(map[string]stockEntry, len(levels))
 	for id, level := range levels {
 		entries[id] = stockEntry{Available: &level.Available, Version: level.Version}
 	}
-	return c.writeStock(ctx, storeID, entries)
+	return c.writeStock(ctx, storeID, generation, entries)
 }

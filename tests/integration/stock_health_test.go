@@ -386,4 +386,10 @@ func TestNearbyProductsAndUnknownStock(t *testing.T) {
 	// in_stock=true keeps only verified stock; false is everything else.
 	want("&in_stock=true", map[string]string{})
 	want("&in_stock=false", map[string]string{"product-01": "s1 UNKNOWN", "product-02": "s1 UNKNOWN"})
+
+	// A projection that awaits a rebuild cannot even tell what is not sold.
+	details("product-03", "- OUT_OF_STOCK")
+	pgExec(t, testPool(t, s), `INSERT INTO catalog.projection_states (consumer_name, stream_name, status)
+		VALUES ('catalog-stock', 'inventory.stream', 'HISTORY_LOST')`)
+	details("product-03", "s1 UNKNOWN")
 }

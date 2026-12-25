@@ -40,6 +40,11 @@ type healthView struct {
 	// lostAt is when the newest heartbeat grows too old, zero before the first.
 	lostAt time.Time
 	keys   map[events.StockKey]keyHealth
+	// replacing means that the projection awaits, or is only just catching up
+	// after, a rebuild. Not even a key it lacks is known to be unsold.
+	replacing bool
+	// generation is the projection's. Stock of an older one is not shown.
+	generation int64
 }
 
 type keyHealth struct {
@@ -51,7 +56,7 @@ type keyHealth struct {
 
 // broad reports that every key is UNKNOWN.
 func (v *healthView) broad() bool {
-	return v.unbounded || (!v.lostAt.IsZero() && time.Now().After(v.lostAt))
+	return v.unbounded || v.replacing || (!v.lostAt.IsZero() && time.Now().After(v.lostAt))
 }
 
 // newStockHealth reads CATALOG_UNKNOWN_AFTER and CATALOG_HEALTH_REFRESH.
@@ -126,6 +131,12 @@ func (h *stockHealth) load(ctx context.Context) error {
 	case !errors.Is(err, pgx.ErrNoRows):
 		return err
 	}
+	state, err := q.GetProjectionState(ctx, stockConsumerName)
+	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
+		return err
+	}
+	v.generation = state.Generation
+	v.replacing = err == nil && (state.Status != "READY" || beat.Version < state.RequiredHeartbeat)
 	markers, err := q.ListStockMarkers(ctx)
 	if err != nil {
 		return err
@@ -178,7 +189,7 @@ func (c *cache) markUnknown(ctx context.Context, v *healthView, storeID string, 
 		level, sold := levels[id]
 		// A blocked key with no row yet is listed too: Inventory sells it.
 		blocked := v.keys[events.StockKey{StoreID: storeID, ProductID: id}].blocked
-		if blocked || (sold && v.unknown(storeID, id, level.Version)) {
+		if blocked || (sold && (v.unknown(storeID, id, level.Version) || stock.Generation < v.generation)) {
 			level.Unknown = true
 			levels[id] = level
 		}
@@ -189,6 +200,9 @@ func (c *cache) markUnknown(ctx context.Context, v *healthView, storeID string, 
 
 // stale reports that an entry is older than a key's recovery requires.
 func (c *cache) stale(v *healthView, storeID string, productIDs []string, stock storeStock) bool {
+	if stock.Generation < v.generation {
+		return true
+	}
 	for _, id := range productIDs {
 		k := v.keys[events.StockKey{StoreID: storeID, ProductID: id}]
 		if !k.blocked && k.floor > 0 && stock.Levels[id].Version < k.floor {

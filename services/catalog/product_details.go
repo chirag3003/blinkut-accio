@@ -95,5 +95,9 @@ func (s *catalogService) locateProduct(ctx context.Context, candidates []geodisc
 			out.Availability, out.RemainingQty, out.StoreID = state, remaining, &id
 		}
 	}
+	if out.StoreID == nil && s.cache.health.view().replacing {
+		// The projection may lack a row for the nearest store.
+		out.Availability, out.StoreID = stockUnknown, &ids[0]
+	}
 	return out, nil
 }

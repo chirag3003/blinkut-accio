@@ -80,6 +80,14 @@ type InventoryProductProjection struct {
 	UpdatedAt    pgtype.Timestamptz
 }
 
+type InventoryProjectionState struct {
+	ConsumerName string
+	StreamName   string
+	Status       string
+	Generation   int64
+	UpdatedAt    pgtype.Timestamptz
+}
+
 type InventoryReservation struct {
 	ID               pgtype.UUID
 	UserID           pgtype.UUID
@@ -95,6 +103,17 @@ type InventoryReservation struct {
 	PaymentAttemptID pgtype.UUID
 	CreatedAt        pgtype.Timestamptz
 	UpdatedAt        pgtype.Timestamptz
+}
+
+type InventorySnapshot struct {
+	ID        pgtype.UUID
+	ExpiresAt pgtype.Timestamptz
+}
+
+type InventorySnapshotItem struct {
+	SnapshotID pgtype.UUID
+	Position   int64
+	Item       []byte
 }
 
 type InventoryStock struct {

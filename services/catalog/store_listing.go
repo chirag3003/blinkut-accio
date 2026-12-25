@@ -94,11 +94,13 @@ func (s *catalogService) listStoreProducts(ctx context.Context, storeID string, 
 	return out, nil
 }
 
+const stockUnknown = "UNKNOWN"
+
 func stockAvailability(level stockLevel, threshold int64) (string, *int64) {
 	qty := level.Available
 	switch {
 	case level.Unknown:
-		return "UNKNOWN", nil
+		return stockUnknown, nil
 	case qty <= 0:
 		return "OUT_OF_STOCK", nil
 	case qty <= threshold:

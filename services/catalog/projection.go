@@ -29,6 +29,8 @@ type stockBatch struct {
 	latest    map[events.StockKey]stockSnapshot
 	changed   []stockSnapshot
 	beats     []stockHeartbeat // In stream order.
+	// generation is the projection's at the time of the commit.
+	generation int64
 }
 
 func newStockBatch() *stockBatch {
@@ -114,7 +116,9 @@ func (b *stockBatch) Apply(ctx context.Context, tx pgx.Tx) error {
 		}
 	}
 	b.changed = changed
-	return nil
+	var err error
+	b.generation, err = q.StockGeneration(ctx, stockConsumerName)
+	return err
 }
 
 func (b *stockBatch) Observe(ctx context.Context) {

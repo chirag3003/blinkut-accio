@@ -83,11 +83,12 @@ func (q *Queries) GetDeadLetterPayloads(ctx context.Context, ids []pgtype.UUID) 
 }
 
 const getStockHeartbeat = `-- name: GetStockHeartbeat :one
-SELECT unbounded, extract(epoch FROM now() - occurred_at)::float8 AS age_seconds
+SELECT version, unbounded, extract(epoch FROM now() - occurred_at)::float8 AS age_seconds
 FROM catalog.stock_heartbeat
 `
 
 type GetStockHeartbeatRow struct {
+	Version    int64
 	Unbounded  bool
 	AgeSeconds float64
 }
@@ -95,7 +96,7 @@ type GetStockHeartbeatRow struct {
 func (q *Queries) GetStockHeartbeat(ctx context.Context) (GetStockHeartbeatRow, error) {
 	row := q.db.QueryRow(ctx, getStockHeartbeat)
 	var i GetStockHeartbeatRow
-	err := row.Scan(&i.Unbounded, &i.AgeSeconds)
+	err := row.Scan(&i.Version, &i.Unbounded, &i.AgeSeconds)
 	return i, err
 }
 

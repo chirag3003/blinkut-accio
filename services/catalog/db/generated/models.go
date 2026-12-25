@@ -103,6 +103,26 @@ type CatalogProduct struct {
 	UpdatedAt    pgtype.Timestamptz
 }
 
+type CatalogProjectionState struct {
+	ConsumerName      string
+	StreamName        string
+	Status            string
+	Generation        int64
+	RequiredHeartbeat int64
+	UpdatedAt         pgtype.Timestamptz
+}
+
+type CatalogSnapshot struct {
+	ID        pgtype.UUID
+	ExpiresAt pgtype.Timestamptz
+}
+
+type CatalogSnapshotItem struct {
+	SnapshotID pgtype.UUID
+	Position   int64
+	Item       []byte
+}
+
 type CatalogStockHeartbeat struct {
 	OnlyRow    bool
 	Version    int64

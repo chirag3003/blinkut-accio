@@ -11,6 +11,17 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+const clearProductProjection = `-- name: ClearProductProjection :exec
+DELETE FROM inventory.product_projection WHERE updated_at < $1
+`
+
+// Evaluation setup copies products straight from Catalog. What it wrote since
+// the recovery began may be missing from the snapshot, and is kept.
+func (q *Queries) ClearProductProjection(ctx context.Context, updatedAt pgtype.Timestamptz) error {
+	_, err := q.db.Exec(ctx, clearProductProjection, updatedAt)
+	return err
+}
+
 const getProductName = `-- name: GetProductName :one
 SELECT name
 FROM inventory.product_projection
@@ -47,6 +58,16 @@ func (q *Queries) GetReservationPrice(ctx context.Context, productID string) (Ge
 		&i.IsFlashSale,
 	)
 	return i, err
+}
+
+const lockProductProjection = `-- name: LockProductProjection :exec
+LOCK TABLE inventory.product_projection IN SHARE ROW EXCLUSIVE MODE
+`
+
+// Keeps evaluation setup from writing between the delete and the inserts.
+func (q *Queries) LockProductProjection(ctx context.Context) error {
+	_, err := q.db.Exec(ctx, lockProductProjection)
+	return err
 }
 
 const needsAdmission = `-- name: NeedsAdmission :one

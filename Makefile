@@ -1,5 +1,5 @@
 SERVICE ?= gateway
-.PHONY: build run test e2e migrate generate seed restock update-product dlq-list dlq-inspect dlq-replay dlq-replay-all up down
+.PHONY: build run test e2e migrate generate seed restock update-product dlq-list dlq-inspect dlq-replay dlq-replay-all projection-rebuild projection-recover up down
 
 build:
 	go build -o bin/ ./services/...
@@ -37,6 +37,14 @@ dlq-list dlq-inspect dlq-replay dlq-replay-all:
 		*) echo "SERVICE must be catalog, inventory, checkout, or notification" >&2; exit 1 ;; \
 	esac
 	@go run "./services/$$DLQ_SERVICE" dlq "$(@:dlq-%=%)" -source "$$DLQ_SOURCE" -id "$$DLQ_ID"
+
+projection-rebuild projection-recover: export PROJECTION_SERVICE = $(SERVICE)
+projection-rebuild projection-recover:
+	@case "$$PROJECTION_SERVICE" in \
+		catalog|inventory) ;; \
+		*) echo "SERVICE must be catalog or inventory" >&2; exit 1 ;; \
+	esac
+	@go run "./services/$$PROJECTION_SERVICE" projection "$(@:projection-%=%)"
 
 up:
 	docker compose up -d --wait
