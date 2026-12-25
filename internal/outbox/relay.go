@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"blinkut/internal/postgres"
 	"blinkut/internal/rabbitmq"
 
 	"github.com/jackc/pgx/v5"
@@ -22,7 +23,7 @@ import (
 // table's advisory lock is active and the others stand by.
 type Relay struct {
 	broker          *rabbitmq.Client
-	db              *pgx.ConnConfig
+	leader          *postgres.Leader
 	table, exchange string
 	settings        settings
 	results         metric.Int64Counter
@@ -35,32 +36,21 @@ func New(databaseURL string, broker *rabbitmq.Client, table, exchange string) (*
 	if err != nil {
 		return nil, err
 	}
-	db, err := pgx.ParseConfig(databaseURL)
+	leader, err := postgres.NewLeader(databaseURL, "outbox-relay", "outbox-relay:"+table, cfg.lease, cfg.leaderRetry)
 	if err != nil {
-		return nil, errors.New("invalid DATABASE_URL")
-	}
-	// The lock lasts as long as PostgreSQL believes in the session. Make it
-	// notice within seconds that the relay's process or host is gone.
-	for key, value := range map[string]string{
-		"application_name":                 "outbox-relay",
-		"client_connection_check_interval": "1s",
-		"tcp_keepalives_idle":              "5",
-		"tcp_keepalives_interval":          "2",
-		"tcp_keepalives_count":             "3",
-	} {
-		db.RuntimeParams[key] = value
+		return nil, err
 	}
 	results, err := otel.Meter("blinkut").Int64Counter("outbox.publications")
 	if err != nil {
 		return nil, err
 	}
-	return &Relay{broker: broker, db: db, table: table, exchange: exchange, settings: cfg, results: results}, nil
+	return &Relay{broker: broker, leader: leader, table: table, exchange: exchange, settings: cfg, results: results}, nil
 }
 
 // Run publishes until ctx ends, then finishes the batch in flight.
 func (r *Relay) Run(ctx context.Context) {
 	for ctx.Err() == nil {
-		if err := r.lead(ctx); err != nil && ctx.Err() == nil {
+		if err := r.leader.Run(ctx, func(conn *pgx.Conn) error { return r.lead(ctx, conn) }); err != nil && ctx.Err() == nil {
 			slog.Error("outbox relay stopped, competing for leadership again", "exchange", r.exchange, "error", err)
 		}
 		r.waitForTurn(ctx)
@@ -72,29 +62,9 @@ func (r *Relay) waitForTurn(ctx context.Context) {
 	sleep(ctx, r.settings.leaderRetry/2+rand.N(r.settings.leaderRetry))
 }
 
-// lead waits for leadership and publishes until ctx ends or the database
-// session, and the lock with it, is lost.
-func (r *Relay) lead(ctx context.Context) error {
-	connect, cancel := context.WithTimeout(ctx, r.settings.lease)
-	defer cancel()
-	conn, err := pgx.ConnectConfig(connect, r.db)
-	if err != nil {
-		return errors.New("cannot connect using DATABASE_URL")
-	}
+// lead publishes until ctx ends or the database session is lost.
+func (r *Relay) lead(ctx context.Context, conn *pgx.Conn) error {
 	s := &store{conn: conn, table: pgx.Identifier(strings.Split(r.table, ".")).Sanitize(), settings: r.settings}
-	defer s.close()
-	for {
-		locked, err := s.tryLock(ctx, "outbox-relay:"+r.table)
-		if err != nil {
-			return err
-		}
-		if locked {
-			break
-		}
-		if r.waitForTurn(ctx); ctx.Err() != nil {
-			return nil
-		}
-	}
 	slog.Info("outbox relay active", "exchange", r.exchange)
 
 	leading, stepDown := context.WithCancelCause(ctx)

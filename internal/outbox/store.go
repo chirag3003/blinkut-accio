@@ -37,19 +37,6 @@ func storeFailure(err error) error {
 	return &storeError{err}
 }
 
-func (s *store) close() {
-	ctx, cancel := context.WithTimeout(context.Background(), time.Second)
-	defer cancel()
-	s.conn.Close(ctx)
-}
-
-func (s *store) tryLock(ctx context.Context, name string) (locked bool, err error) {
-	ctx, cancel := context.WithTimeout(ctx, s.settings.lease)
-	defer cancel()
-	err = s.conn.QueryRow(ctx, `SELECT pg_try_advisory_lock(hashtextextended($1, 0))`, name).Scan(&locked)
-	return locked, storeFailure(err)
-}
-
 // stillLeading asks PostgreSQL, because a relay that was paused can hold a claim
 // from a session that has ended since.
 func (s *store) stillLeading(ctx context.Context) error {
