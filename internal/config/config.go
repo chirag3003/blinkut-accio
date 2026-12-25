@@ -15,6 +15,9 @@ type Config struct {
 	RedisURL        string
 	RabbitMQURL     string
 	CatalogURL      string
+	InventoryURL    string
+	CheckoutURL     string
+	JWKSURL         string
 	ProxyMaxConns   int
 	Pools           map[string]int32
 	RedisPoolSize   int
@@ -22,13 +25,39 @@ type Config struct {
 	ShutdownTimeout time.Duration
 	ReadTimeout     time.Duration
 	ProxyTimeout    time.Duration
+
+	EvalEnabled            bool
+	EvalCleanupInterval    time.Duration
+	JWTSigningKeyID        string
+	JWTSigningKeyFile      string
+	JWTSigningKeyPEM       string
+	JWTExtraPublicKeyFiles map[string]string
+	JWTAccessTTL           time.Duration
+	JWTClockSkew           time.Duration
+	JWKSRefreshInterval    time.Duration
+	JWKSUnknownKeyCooldown time.Duration
+	InternalSecrets        map[string]string
 }
+
+var knownServices = []string{"gateway", "inventory", "checkout", "catalog", "notification"}
 
 func Load(service string) (Config, error) {
 	c := Config{
-		DatabaseURL:    os.Getenv("DATABASE_URL"),
-		ConnectTimeout: 5 * time.Second, ShutdownTimeout: 10 * time.Second,
-		ReadTimeout: 5 * time.Second, ProxyTimeout: 3 * time.Second,
+		DatabaseURL:            os.Getenv("DATABASE_URL"),
+		ConnectTimeout:         5 * time.Second,
+		ShutdownTimeout:        10 * time.Second,
+		ReadTimeout:            5 * time.Second,
+		ProxyTimeout:           3 * time.Second,
+		EvalCleanupInterval:    time.Minute,
+		JWTSigningKeyID:        cmp.Or(os.Getenv("JWT_SIGNING_KEY_ID"), "blinkut-key-01"),
+		JWTSigningKeyFile:      os.Getenv("JWT_SIGNING_KEY_FILE"),
+		JWTSigningKeyPEM:       os.Getenv("JWT_SIGNING_KEY_PEM"),
+		JWTAccessTTL:           15 * time.Minute,
+		JWTClockSkew:           30 * time.Second,
+		JWKSRefreshInterval:    5 * time.Minute,
+		JWKSUnknownKeyCooldown: 10 * time.Second,
+		InternalSecrets:        make(map[string]string),
+		JWTExtraPublicKeyFiles: make(map[string]string),
 	}
 	if c.DatabaseURL == "" {
 		return Config{}, fmt.Errorf("%s: DATABASE_URL is required", service)
@@ -37,17 +66,32 @@ func Load(service string) (Config, error) {
 	case "gateway":
 		c.HTTPAddr, c.Pools = ":8080", map[string]int32{"auth": 10}
 		c.CatalogURL = cmp.Or(os.Getenv("CATALOG_URL"), "http://127.0.0.1:8083")
+		c.InventoryURL = cmp.Or(os.Getenv("INVENTORY_URL"), "http://127.0.0.1:8081")
+		c.CheckoutURL = cmp.Or(os.Getenv("CHECKOUT_URL"), "http://127.0.0.1:8082")
 		max, err := PositiveInt("PROXY_MAX_CONNS", 256)
 		if err != nil {
 			return Config{}, err
 		}
 		c.ProxyMaxConns = max
+		evalEnabled, err := Bool("EVAL_ENABLED", false)
+		if err != nil {
+			return Config{}, err
+		}
+		c.EvalEnabled = evalEnabled
+		extraKeys, err := parseKeyMap(os.Getenv("JWT_EXTRA_PUBLIC_KEYS"))
+		if err != nil {
+			return Config{}, fmt.Errorf("JWT_EXTRA_PUBLIC_KEYS: %w", err)
+		}
+		c.JWTExtraPublicKeyFiles = extraKeys
 	case "inventory":
 		c.HTTPAddr, c.Pools = ":8081", map[string]int32{"customer": 35, "critical": 10, "background": 5}
+		c.JWKSURL = cmp.Or(os.Getenv("JWKS_URL"), "http://127.0.0.1:8080/.well-known/jwks.json")
 	case "checkout":
 		c.HTTPAddr, c.Pools = ":8082", map[string]int32{"customer": 20, "payments": 10, "background": 5}
+		c.JWKSURL = cmp.Or(os.Getenv("JWKS_URL"), "http://127.0.0.1:8080/.well-known/jwks.json")
 	case "catalog":
 		c.HTTPAddr, c.Pools = ":8083", map[string]int32{"customer": 15, "background": 5}
+		c.JWKSURL = cmp.Or(os.Getenv("JWKS_URL"), "http://127.0.0.1:8080/.well-known/jwks.json")
 	case "notification":
 		c.Pools = map[string]int32{"ingestion": 5, "delivery": 5}
 	default:
@@ -73,6 +117,11 @@ func Load(service string) (Config, error) {
 			return Config{}, fmt.Errorf("%s: RABBITMQ_URL is required", service)
 		}
 	}
+	for _, svc := range knownServices {
+		if secret := os.Getenv("INTERNAL_SECRET_" + strings.ToUpper(svc)); secret != "" {
+			c.InternalSecrets[svc] = secret
+		}
+	}
 	for name, def := range c.Pools {
 		size, err := PositiveInt("PG_"+strings.ToUpper(name)+"_MAX", int(def))
 		if err != nil {
@@ -81,8 +130,15 @@ func Load(service string) (Config, error) {
 		c.Pools[name] = int32(size)
 	}
 	for key, dst := range map[string]*time.Duration{
-		"CONNECT_TIMEOUT": &c.ConnectTimeout, "SHUTDOWN_TIMEOUT": &c.ShutdownTimeout,
-		"HTTP_READ_TIMEOUT": &c.ReadTimeout, "PROXY_TIMEOUT": &c.ProxyTimeout,
+		"CONNECT_TIMEOUT":           &c.ConnectTimeout,
+		"SHUTDOWN_TIMEOUT":          &c.ShutdownTimeout,
+		"HTTP_READ_TIMEOUT":         &c.ReadTimeout,
+		"PROXY_TIMEOUT":             &c.ProxyTimeout,
+		"JWT_ACCESS_TTL":            &c.JWTAccessTTL,
+		"JWT_CLOCK_SKEW":            &c.JWTClockSkew,
+		"EVAL_CLEANUP_INTERVAL":     &c.EvalCleanupInterval,
+		"JWKS_REFRESH_INTERVAL":     &c.JWKSRefreshInterval,
+		"JWKS_UNKNOWN_KEY_COOLDOWN": &c.JWKSUnknownKeyCooldown,
 	} {
 		d, err := Duration(key, *dst)
 		if err != nil {
@@ -115,4 +171,39 @@ func Duration(key string, fallback time.Duration) (time.Duration, error) {
 		return 0, fmt.Errorf("%s must be a positive duration", key)
 	}
 	return d, nil
+}
+
+func Bool(key string, fallback bool) (bool, error) {
+	s := os.Getenv(key)
+	if s == "" {
+		return fallback, nil
+	}
+	switch s {
+	case "true":
+		return true, nil
+	case "false":
+		return false, nil
+	default:
+		return false, fmt.Errorf("%s must be true or false", key)
+	}
+}
+
+func parseKeyMap(raw string) (map[string]string, error) {
+	out := make(map[string]string)
+	if strings.TrimSpace(raw) == "" {
+		return out, nil
+	}
+	for _, entry := range strings.Split(raw, ",") {
+		entry = strings.TrimSpace(entry)
+		if entry == "" {
+			continue
+		}
+		kid, path, ok := strings.Cut(entry, "=")
+		kid, path = strings.TrimSpace(kid), strings.TrimSpace(path)
+		if !ok || kid == "" || path == "" {
+			return nil, fmt.Errorf("expected kid=path pairs")
+		}
+		out[kid] = path
+	}
+	return out, nil
 }

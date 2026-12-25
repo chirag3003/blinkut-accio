@@ -38,3 +38,27 @@ func TestInventoryBudgets(t *testing.T) {
 		t.Fatalf("expected invalid pool budget, got %v", err)
 	}
 }
+
+func TestGatewayAuthConfig(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://localhost/db")
+	t.Setenv("REDIS_URL", "redis://localhost")
+	t.Setenv("EVAL_ENABLED", "true")
+	t.Setenv("INTERNAL_SECRET_GATEWAY", "s1")
+	t.Setenv("JWT_EXTRA_PUBLIC_KEYS", "k1=/tmp/a.pem,k2=/tmp/b.pem")
+	t.Setenv("JWT_ACCESS_TTL", "10m")
+
+	c, err := config.Load("gateway")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.EvalEnabled || c.InternalSecrets["gateway"] != "s1" || c.JWTAccessTTL != 10*time.Minute {
+		t.Fatalf("unexpected gateway config: %+v", c)
+	}
+	if c.JWTExtraPublicKeyFiles["k1"] != "/tmp/a.pem" || c.JWTExtraPublicKeyFiles["k2"] != "/tmp/b.pem" {
+		t.Fatalf("unexpected extra keys: %+v", c.JWTExtraPublicKeyFiles)
+	}
+	t.Setenv("EVAL_ENABLED", "yes")
+	if _, err := config.Load("gateway"); err == nil {
+		t.Fatal("expected error for invalid EVAL_ENABLED")
+	}
+}

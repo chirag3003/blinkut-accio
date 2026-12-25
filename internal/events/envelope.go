@@ -1,0 +1,115 @@
+package events
+
+import (
+	"encoding/json"
+	"time"
+
+	"github.com/google/uuid"
+)
+
+const (
+	SchemaVersion = 1
+
+	RoutingStockInitialized   = "stock.initialized"
+	RoutingReservationExpired = "reservation.expired"
+	RoutingProductUpdated     = "product.updated"
+)
+
+type Envelope struct {
+	EventID          uuid.UUID       `json:"event_id"`
+	EventType        string          `json:"event_type"`
+	SchemaVersion    int             `json:"schema_version"`
+	Producer         string          `json:"producer"`
+	AggregateType    string          `json:"aggregate_type"`
+	AggregateID      json.RawMessage `json:"aggregate_id"`
+	AggregateVersion int64           `json:"aggregate_version"`
+	CorrelationID    string          `json:"correlation_id"`
+	CausationID      *uuid.UUID      `json:"causation_id"`
+	OccurredAt       string          `json:"occurred_at"`
+	Data             json.RawMessage `json:"data"`
+}
+
+type StockKey struct {
+	StoreID   string `json:"store_id"`
+	ProductID string `json:"product_id"`
+}
+
+type StockInitializedData struct {
+	AvailableQty int64 `json:"available_qty"`
+}
+
+type ReservationExpiredData struct {
+	ReservationID uuid.UUID `json:"reservation_id"`
+	Qty           int64     `json:"qty"`
+	AvailableQty  int64     `json:"available_qty"`
+}
+
+type ProductUpdatedData struct {
+	Name         string  `json:"name"`
+	Brand        *string `json:"brand"`
+	ImageURL     *string `json:"image_url"`
+	Quantity     float64 `json:"quantity"`
+	Unit         string  `json:"unit"`
+	SellingPrice int64   `json:"selling_price"`
+	IsActive     bool    `json:"is_active"`
+	IsFlashSale  bool    `json:"is_flash_sale"`
+}
+
+func NewStockInitialized(storeID, productID string, version, availableQty int64, correlationID string, occurredAt time.Time) (Envelope, error) {
+	aggID, err := json.Marshal(StockKey{StoreID: storeID, ProductID: productID})
+	if err != nil {
+		return Envelope{}, err
+	}
+	data, err := json.Marshal(StockInitializedData{AvailableQty: availableQty})
+	if err != nil {
+		return Envelope{}, err
+	}
+	return newEnvelope("StockInitialized", "inventory", "stock", aggID, version, correlationID, nil, occurredAt, data), nil
+}
+
+func NewReservationExpired(storeID, productID string, version int64, reservationID uuid.UUID, qty, availableQty int64, correlationID string, occurredAt time.Time) (Envelope, error) {
+	aggID, err := json.Marshal(StockKey{StoreID: storeID, ProductID: productID})
+	if err != nil {
+		return Envelope{}, err
+	}
+	data, err := json.Marshal(ReservationExpiredData{
+		ReservationID: reservationID,
+		Qty:           qty,
+		AvailableQty:  availableQty,
+	})
+	if err != nil {
+		return Envelope{}, err
+	}
+	return newEnvelope("ReservationExpired", "inventory", "stock", aggID, version, correlationID, nil, occurredAt, data), nil
+}
+
+func NewProductUpdated(productID string, version int64, data ProductUpdatedData, correlationID string, occurredAt time.Time) (Envelope, error) {
+	aggID, err := json.Marshal(productID)
+	if err != nil {
+		return Envelope{}, err
+	}
+	rawData, err := json.Marshal(data)
+	if err != nil {
+		return Envelope{}, err
+	}
+	return newEnvelope("ProductUpdated", "catalog", "product", aggID, version, correlationID, nil, occurredAt, rawData), nil
+}
+
+func newEnvelope(eventType, producer, aggregateType string, aggregateID json.RawMessage, version int64, correlationID string, causationID *uuid.UUID, occurredAt time.Time, data json.RawMessage) Envelope {
+	if correlationID == "" {
+		correlationID = uuid.NewString()
+	}
+	return Envelope{
+		EventID:          uuid.New(),
+		EventType:        eventType,
+		SchemaVersion:    SchemaVersion,
+		Producer:         producer,
+		AggregateType:    aggregateType,
+		AggregateID:      aggregateID,
+		AggregateVersion: version,
+		CorrelationID:    correlationID,
+		CausationID:      causationID,
+		OccurredAt:       occurredAt.UTC().Format(time.RFC3339Nano),
+		Data:             data,
+	}
+}
