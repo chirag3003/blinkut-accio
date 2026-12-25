@@ -41,7 +41,8 @@ func StartSale(t *testing.T, s *Stack, replicas int, env ...string) *Sale {
 		inventory := s.Start(t, "inventory", append(InternalAuthEnv(), env...)...)
 		gateway := s.Start(t, "gateway", append(InternalAuthEnv(),
 			"CATALOG_URL="+catalog.URL, "INVENTORY_URL="+inventory.URL, "EVAL_ENABLED=true",
-			"JWT_SIGNING_KEY_ID=sale-key", "JWT_SIGNING_KEY_FILE="+key, "PROXY_TIMEOUT=15s")...)
+			"JWT_SIGNING_KEY_ID=sale-key", "JWT_SIGNING_KEY_FILE="+key, "PROXY_TIMEOUT=15s",
+			"RATE_LIMIT_CART_CHECKOUT_RATE=1000", "RATE_LIMIT_CART_CHECKOUT_BURST=1000")...)
 		inventory.Restart(t, "JWKS_URL="+gateway.URL+"/.well-known/jwks.json")
 		sale.Inventories = append(sale.Inventories, inventory)
 		sale.Gateways = append(sale.Gateways, gateway)

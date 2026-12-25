@@ -50,6 +50,10 @@ func StartCheckout(t *testing.T, s *Stack, replicas int, checkoutEnv ...string) 
 			"JWT_SIGNING_KEY_ID=checkout-key",
 			"JWT_SIGNING_KEY_FILE="+key,
 			"PROXY_TIMEOUT=15s",
+			"RATE_LIMIT_CART_CHECKOUT_RATE=1000",
+			"RATE_LIMIT_CART_CHECKOUT_BURST=1000",
+			"RATE_LIMIT_ORDERS_RATE=1000",
+			"RATE_LIMIT_ORDERS_BURST=1000",
 		)...)
 		jwks := "JWKS_URL=" + gateway.URL + "/.well-known/jwks.json"
 		checkout.Restart(t, jwks, "GATEWAY_URL="+gateway.URL)
