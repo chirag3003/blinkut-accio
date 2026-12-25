@@ -165,6 +165,12 @@ Each replica also bounds its in-flight requests per operation group (Flow 07
 `RESERVATION` (100, 200, 200ms), `CHECKOUT` (50, 100, 200ms), `CATALOG`
 (500, 500, 100ms), `ORDERS` (200, 200, 100ms) and `WEBHOOK` (100, 100, 200ms).
 
+Inventory admits new flash-product reservations at a rate shared by its replicas
+(Flow 07 §7.3), per store and product: `WAITING_ROOM_ADMISSIONS=200` per
+`WAITING_ROOM_INTERVAL=1s`. A place unused for `WAITING_ROOM_INACTIVITY=10s` is
+dropped; idle queues go after `WAITING_ROOM_IDLE_TTL=60s`, which must be longer.
+`WAITING_ROOM_TIMEOUT=1s` bounds each check.
+
 ## Operator commands
 
 Seeding, restocking and product updates are commands, not public endpoints.

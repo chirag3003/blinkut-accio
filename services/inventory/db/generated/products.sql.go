@@ -25,7 +25,7 @@ func (q *Queries) GetProductName(ctx context.Context, productID string) (string,
 }
 
 const getReservationPrice = `-- name: GetReservationPrice :one
-SELECT selling_price, version, is_active
+SELECT selling_price, version, is_active, is_flash_sale
 FROM inventory.product_projection
 WHERE product_id = $1
 `
@@ -34,13 +34,45 @@ type GetReservationPriceRow struct {
 	SellingPrice int64
 	Version      int64
 	IsActive     bool
+	IsFlashSale  bool
 }
 
 func (q *Queries) GetReservationPrice(ctx context.Context, productID string) (GetReservationPriceRow, error) {
 	row := q.db.QueryRow(ctx, getReservationPrice, productID)
 	var i GetReservationPriceRow
-	err := row.Scan(&i.SellingPrice, &i.Version, &i.IsActive)
+	err := row.Scan(
+		&i.SellingPrice,
+		&i.Version,
+		&i.IsActive,
+		&i.IsFlashSale,
+	)
 	return i, err
+}
+
+const needsAdmission = `-- name: NeedsAdmission :one
+SELECT (EXISTS (
+    SELECT 1 FROM inventory.product_projection p
+    WHERE p.product_id = $1 AND p.is_flash_sale
+) AND NOT EXISTS (
+    SELECT 1 FROM inventory.reservations r
+    WHERE r.user_id = $2 AND r.product_id = $1
+      AND r.status IN ('ACTIVE', 'PAYMENT_PENDING')
+      AND CASE r.status WHEN 'ACTIVE' THEN r.expires_at ELSE r.payment_deadline END > clock_timestamp()
+))::boolean
+`
+
+type NeedsAdmissionParams struct {
+	ProductID string
+	UserID    pgtype.UUID
+}
+
+// Whether a reserve would be a new hold on a flash product. An overdue hold is
+// not reusable, so the customer who has one starts over.
+func (q *Queries) NeedsAdmission(ctx context.Context, arg NeedsAdmissionParams) (bool, error) {
+	row := q.db.QueryRow(ctx, needsAdmission, arg.ProductID, arg.UserID)
+	var column_1 bool
+	err := row.Scan(&column_1)
+	return column_1, err
 }
 
 const upsertProductProjection = `-- name: UpsertProductProjection :exec

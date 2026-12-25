@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"strings"
 	"unicode/utf8"
 
@@ -27,6 +28,10 @@ func (s *reserver) handle(c fiber.Ctx) error {
 		return respondError(c, errInvalidRequest)
 	}
 	res, err := s.reserve(c.Context(), userID, key, req)
+	var wait *queued
+	if errors.As(err, &wait) {
+		return wait.respond(c)
+	}
 	if err != nil {
 		return respondError(c, err)
 	}

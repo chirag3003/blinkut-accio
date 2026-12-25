@@ -36,6 +36,10 @@ func registerRoutes(app *fiber.App, r *service.Resources) error {
 	if err != nil {
 		return err
 	}
+	room, err := newWaitingRoom(r.Redis)
+	if err != nil {
+		return err
+	}
 	expiry, err := newSweeper(r.Pools["background"])
 	if err != nil {
 		return err
@@ -74,7 +78,7 @@ func registerRoutes(app *fiber.App, r *service.Resources) error {
 		stop()
 		workers.Wait()
 		stores.close()
-		return nil
+		return room.close()
 	})
 
 	internalAuth := auth.NewInternalAuth(r.Config.InternalSecrets)
@@ -87,7 +91,7 @@ func registerRoutes(app *fiber.App, r *service.Resources) error {
 	app.Post("/internal/reservations/:id/fail", internalAuth.Allow("checkout"), handoff.fail)
 	app.Post("/internal/reservations/:id/expire", internalAuth.Allow("checkout"), handoff.expire)
 
-	reserve := &reserver{pool: r.Pools["customer"], stores: stores, ttl: reservationTTL, keyTTL: keyTTL}
+	reserve := &reserver{pool: r.Pools["customer"], stores: stores, room: room, ttl: reservationTTL, keyTTL: keyTTL}
 	app.Post("/api/cart/reserve", auth.RequireCustomer(verifier), reservations.Handler, reserve.handle)
 	// A cancel is a Reservation Release, so it keeps the critical pool.
 	cart := &cartHandler{pool: r.Pools["customer"], critical: r.Pools["critical"]}

@@ -8,12 +8,13 @@ import (
 	"testing"
 )
 
-// RedisProxy forwards clients to the stack's Redis and can hold one of their
-// script calls back while everything else passes.
+// RedisProxy forwards clients to the stack's Redis. It can hold one of their
+// script calls back while everything else passes, or drop them all.
 type RedisProxy struct {
 	URL string
 
 	mu            sync.Mutex
+	cut           bool
 	held, release chan struct{}
 }
 
@@ -36,7 +37,10 @@ func NewRedisProxy(t *testing.T, s *Stack) *RedisProxy {
 				return
 			}
 			server, err := net.Dial("tcp", target.Host)
-			if err != nil {
+			if err != nil || p.isCut() {
+				if err == nil {
+					server.Close()
+				}
 				client.Close()
 				continue
 			}
@@ -52,6 +56,9 @@ func (p *RedisProxy) copy(dst, src net.Conn, fromClient bool) {
 	buf := make([]byte, 64<<10)
 	for {
 		n, err := src.Read(buf)
+		if p.isCut() {
+			return
+		}
 		if fromClient && bytes.Contains(buf[:n], []byte("evalsha")) {
 			p.mu.Lock()
 			held, release := p.held, p.release
@@ -66,6 +73,22 @@ func (p *RedisProxy) copy(dst, src net.Conn, fromClient bool) {
 			return
 		}
 	}
+}
+
+// Cut drops every request and connection until Restore.
+func (p *RedisProxy) Cut()     { p.setCut(true) }
+func (p *RedisProxy) Restore() { p.setCut(false) }
+
+func (p *RedisProxy) setCut(cut bool) {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	p.cut = cut
+}
+
+func (p *RedisProxy) isCut() bool {
+	p.mu.Lock()
+	defer p.mu.Unlock()
+	return p.cut
 }
 
 // HoldNextScript holds the next script call. held closes when it arrives;

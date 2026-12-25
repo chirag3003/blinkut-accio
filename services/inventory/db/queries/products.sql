@@ -18,7 +18,7 @@ SET name = EXCLUDED.name,
 WHERE inventory.product_projection.version < EXCLUDED.version;
 
 -- name: GetReservationPrice :one
-SELECT selling_price, version, is_active
+SELECT selling_price, version, is_active, is_flash_sale
 FROM inventory.product_projection
 WHERE product_id = $1;
 
@@ -26,3 +26,16 @@ WHERE product_id = $1;
 SELECT name
 FROM inventory.product_projection
 WHERE product_id = $1;
+
+-- name: NeedsAdmission :one
+-- Whether a reserve would be a new hold on a flash product. An overdue hold is
+-- not reusable, so the customer who has one starts over.
+SELECT (EXISTS (
+    SELECT 1 FROM inventory.product_projection p
+    WHERE p.product_id = @product_id AND p.is_flash_sale
+) AND NOT EXISTS (
+    SELECT 1 FROM inventory.reservations r
+    WHERE r.user_id = @user_id AND r.product_id = @product_id
+      AND r.status IN ('ACTIVE', 'PAYMENT_PENDING')
+      AND CASE r.status WHEN 'ACTIVE' THEN r.expires_at ELSE r.payment_deadline END > clock_timestamp()
+))::boolean;
