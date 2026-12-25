@@ -1,13 +1,13 @@
 # Flow 04 — Inventory, reservations and the cart
 
-[All flows](README.md) · **Design finalized** · Implemented except nearest-store reservation (#21), location changes (#22) and the waiting room (#29)
+[All flows](README.md) · **Design finalized** · Implemented
 
 **The cart is a view of the customer's live reservations.** A hold reserves
 stock immediately. Expired, released and confirmed holds disappear from the
 cart. Keep the reservation records for retries and reconciliation. There is
 no `cart_items` table, abandoned-cart cleanup job or automatic re-reservation.
 
-![Flow 04 inventory and reservations architecture showing atomic reservation with idempotency and outbox, quantity changes and cancellation, Checkout bind and confirm handoff, background expiry sweeper, and reservation states.](../architecture/04-inventory-and-reservations.svg)
+![Flow 04 inventory and reservations architecture showing nearest-store and flash waiting-room reservation, quantity edits, cancellation and location revalidation, Checkout bind and confirm handoff, background expiry sweeper, outbox relay to RabbitMQ, and reservation states.](../architecture/04-inventory-and-reservations.svg)
 
 ## HTTP contract
 
