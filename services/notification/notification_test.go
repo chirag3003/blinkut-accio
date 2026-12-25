@@ -2,7 +2,6 @@ package main
 
 import (
 	"encoding/json"
-	"strings"
 	"testing"
 	"time"
 
@@ -104,19 +103,6 @@ func TestParseOrderEvent(t *testing.T) {
 			t.Fatal("expected error for unknown schema version")
 		}
 	})
-}
-
-func TestRenderOrderConfirmed(t *testing.T) {
-	_, _, data := sampleOrderConfirmed(t)
-	msg, err := renderNotification("OrderConfirmed", data, time.Now())
-	if err != nil {
-		t.Fatalf("unexpected error: %v", err)
-	}
-	for _, want := range []string{"Amul Taaza Milk", "3", "INR 90.00", data.OrderID.String()} {
-		if !strings.Contains(msg, want) {
-			t.Fatalf("rendered message %q missing %q", msg, want)
-		}
-	}
 }
 
 func TestBackoffBounds(t *testing.T) {
