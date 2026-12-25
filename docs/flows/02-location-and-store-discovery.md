@@ -1,10 +1,12 @@
 # Flow 02 — Location and store discovery
 
-[All flows](README.md) · [Authentication](01-authentication.md) · **Design finalized** · Implementation pending
+[All flows](README.md) · [Authentication](01-authentication.md) · **Design finalized** · Implemented
 
 **Catalog suggests a store. Inventory allocates stock.** Different products can
 come from different stores, but a single reservation never spans stores.
 When the caller supplies `store_id`, Inventory checks only that store.
+
+![Flow 02 location and store discovery architecture showing device or locality coordinates, shared Redis geo index lookup, nearby product browsing, store-by-store reservation, cart revalidation outcomes, per-store radius filtering, and rebuild recovery.](../architecture/02-location-and-store-discovery.svg)
 
 ## HTTP contract
 
@@ -127,32 +129,6 @@ It passes the product's `id` as `product_id` and its observed `price_version`
 for [price validation](03-catalog-and-cqrs.md#reservation-price).
 Inventory resolves candidates at reservation time. No separate availability
 endpoint or client-side store selection loop is needed.
-
-```mermaid
-sequenceDiagram
-    participant C as Client
-    participant G as Gateway
-    participant I as Inventory
-    participant R as Redis
-    participant P as Inventory PostgreSQL
-    C->>G: Reserve product and quantity
-    G->>I: Forward authenticated request
-    alt Explicit store
-        I->>I: Use only the supplied store
-    else Coordinates
-        I->>R: GEOSEARCH then HMGET
-        R-->>I: Distances and serviceability metadata
-        I->>I: Filter and rank candidates
-    end
-    I->>P: Conditionally reserve full quantity at one candidate
-    alt Stock secured
-        P-->>I: Commit stock, reservation and outbox together
-        I-->>G: Reservation
-    else No candidate can supply the quantity
-        I-->>G: 409, no inventory change
-    end
-    G-->>C: Result
-```
 
 Both modes share the same reservation engine. Check authoritative stock in
 PostgreSQL, trying eligible candidates in order if a nearer store loses a race.
