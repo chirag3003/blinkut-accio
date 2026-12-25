@@ -11,31 +11,48 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-const activeStoreExists = `-- name: ActiveStoreExists :one
-SELECT EXISTS (SELECT 1 FROM catalog.stores WHERE id = $1 AND is_active)
+const listActiveCategories = `-- name: ListActiveCategories :many
+SELECT id, name, image_url FROM catalog.categories WHERE is_active
 `
 
-func (q *Queries) ActiveStoreExists(ctx context.Context, id string) (bool, error) {
-	row := q.db.QueryRow(ctx, activeStoreExists, id)
-	var exists bool
-	err := row.Scan(&exists)
-	return exists, err
+type ListActiveCategoriesRow struct {
+	ID       pgtype.UUID
+	Name     string
+	ImageUrl pgtype.Text
 }
 
-const listStoreProducts = `-- name: ListStoreProducts :many
+func (q *Queries) ListActiveCategories(ctx context.Context) ([]ListActiveCategoriesRow, error) {
+	rows, err := q.db.Query(ctx, listActiveCategories)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListActiveCategoriesRow
+	for rows.Next() {
+		var i ListActiveCategoriesRow
+		if err := rows.Scan(&i.ID, &i.Name, &i.ImageUrl); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const listActiveProducts = `-- name: ListActiveProducts :many
 SELECT
-    p.id, p.name, p.brand, p.quantity::double precision AS quantity, p.unit,
-    p.mrp, p.selling_price, p.price_version, p.category_id, p.image_url,
-    p.is_flash_sale, i.available_qty
-FROM catalog.inventory_projection AS i
-JOIN catalog.stores AS s ON s.id = i.store_id AND s.is_active
-JOIN catalog.products AS p ON p.id = i.product_id AND p.is_active
-WHERE i.store_id = $1
+    id, name, description, brand, quantity::double precision AS quantity, unit,
+    mrp, selling_price, price_version, category_id, image_url, is_flash_sale
+FROM catalog.products
+WHERE is_active
 `
 
-type ListStoreProductsRow struct {
+type ListActiveProductsRow struct {
 	ID           string
 	Name         string
+	Description  pgtype.Text
 	Brand        pgtype.Text
 	Quantity     float64
 	Unit         string
@@ -45,21 +62,21 @@ type ListStoreProductsRow struct {
 	CategoryID   pgtype.UUID
 	ImageUrl     pgtype.Text
 	IsFlashSale  bool
-	AvailableQty int64
 }
 
-func (q *Queries) ListStoreProducts(ctx context.Context, storeID string) ([]ListStoreProductsRow, error) {
-	rows, err := q.db.Query(ctx, listStoreProducts, storeID)
+func (q *Queries) ListActiveProducts(ctx context.Context) ([]ListActiveProductsRow, error) {
+	rows, err := q.db.Query(ctx, listActiveProducts)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []ListStoreProductsRow
+	var items []ListActiveProductsRow
 	for rows.Next() {
-		var i ListStoreProductsRow
+		var i ListActiveProductsRow
 		if err := rows.Scan(
 			&i.ID,
 			&i.Name,
+			&i.Description,
 			&i.Brand,
 			&i.Quantity,
 			&i.Unit,
@@ -69,7 +86,47 @@ func (q *Queries) ListStoreProducts(ctx context.Context, storeID string) ([]List
 			&i.CategoryID,
 			&i.ImageUrl,
 			&i.IsFlashSale,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const storeStock = `-- name: StoreStock :many
+SELECT s.is_active, i.product_id, i.available_qty, i.version
+FROM catalog.stores AS s
+LEFT JOIN catalog.inventory_projection AS i ON i.store_id = s.id
+WHERE s.id = $1
+`
+
+type StoreStockRow struct {
+	IsActive     bool
+	ProductID    pgtype.Text
+	AvailableQty pgtype.Int8
+	Version      pgtype.Int8
+}
+
+// One statement, so the store's state and rows are one snapshot. No row means
+// no such store; a NULL product_id means the store sells nothing yet.
+func (q *Queries) StoreStock(ctx context.Context, id string) ([]StoreStockRow, error) {
+	rows, err := q.db.Query(ctx, storeStock, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []StoreStockRow
+	for rows.Next() {
+		var i StoreStockRow
+		if err := rows.Scan(
+			&i.IsActive,
+			&i.ProductID,
 			&i.AvailableQty,
+			&i.Version,
 		); err != nil {
 			return nil, err
 		}

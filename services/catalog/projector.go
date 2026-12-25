@@ -21,11 +21,12 @@ import (
 type stockProjector struct {
 	runner *projector.Runner
 	lag    metric.Float64Histogram
+	cache  *cache
 }
 
 const stockConsumerName = "catalog-stock"
 
-func newStockProjector(cfg config.Config, broker *rabbitmq.Client) (*stockProjector, error) {
+func newStockProjector(cfg config.Config, broker *rabbitmq.Client, cache *cache) (*stockProjector, error) {
 	settings, err := projector.LoadSettings("CATALOG")
 	if err != nil {
 		return nil, err
@@ -41,7 +42,7 @@ func newStockProjector(cfg config.Config, broker *rabbitmq.Client) (*stockProjec
 	if err != nil {
 		return nil, err
 	}
-	p := &stockProjector{lag: lag}
+	p := &stockProjector{lag: lag, cache: cache}
 	p.runner, err = projector.New(projector.Options{
 		Name: "catalog", Label: "catalog", Stream: rabbitmq.InventoryStream,
 		ConsumerName: stockConsumerName, Checkpoints: "catalog.consumer_checkpoints",
@@ -64,9 +65,26 @@ func (p *stockProjector) newBatch() projector.Batch {
 	return &stockBatch{projector: p, latest: make(map[events.StockKey]stockSnapshot)}
 }
 
-// observe records a committed batch.
+// observe writes a committed batch to the cache and records it. A failed cache
+// write is counted and left to the entry's lifetime; consumption continues.
 func (p *stockProjector) observe(ctx context.Context, b *stockBatch) {
+	stores := make(map[string]map[string]stockLevel)
 	for _, snapshot := range b.changed {
 		p.lag.Record(ctx, max(0, time.Since(snapshot.occurredAt).Seconds()))
+		levels := stores[snapshot.key.StoreID]
+		if levels == nil {
+			levels = make(map[string]stockLevel)
+			stores[snapshot.key.StoreID] = levels
+		}
+		levels[snapshot.key.ProductID] = stockLevel{Available: snapshot.available, Version: snapshot.version}
+	}
+	written := make(map[string]bool, len(stores))
+	for storeID, levels := range stores {
+		written[storeID] = p.cache.WriteStock(ctx, storeID, levels) == nil
+	}
+	for _, snapshot := range b.changed {
+		if written[snapshot.key.StoreID] {
+			p.cache.lag.Record(ctx, max(0, time.Since(snapshot.occurredAt).Seconds()))
+		}
 	}
 }

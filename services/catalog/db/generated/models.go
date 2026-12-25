@@ -8,6 +8,13 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type CatalogCacheInvalidation struct {
+	ID        int64
+	CacheName string
+	EntryID   string
+	CreatedAt pgtype.Timestamptz
+}
+
 type CatalogCategory struct {
 	ID        pgtype.UUID
 	Name      string

@@ -13,7 +13,7 @@ import (
 	"github.com/gofiber/fiber/v3"
 )
 
-func registerRoutes(app *fiber.App, r *service.Resources) error {
+func registerRoutes(app *fiber.App, r *service.Resources, cache *cache) error {
 	threshold, err := config.PositiveInt("LOW_STOCK_THRESHOLD", 5)
 	if err != nil {
 		return err
@@ -40,8 +40,9 @@ func registerRoutes(app *fiber.App, r *service.Resources) error {
 	})
 
 	internalAuth := auth.NewInternalAuth(r.Config.InternalSecrets)
-	h := &catalogHandler{svc: &catalogService{pool: r.Pools["customer"]}}
+	h := &catalogHandler{svc: &catalogService{pool: r.Pools["customer"], cache: cache}}
 	app.Post("/internal/eval/setup", internalAuth.Allow("gateway"), h.evalSetup)
 	app.Get("/api/stores/:storeId/products", h.storeProducts(int64(threshold), min(pageSize, maxPageSize), maxPageSize, r.Config.ProxyTimeout))
+	app.Get("/api/categories", h.categories(r.Config.ProxyTimeout))
 	return nil
 }

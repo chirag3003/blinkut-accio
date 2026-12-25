@@ -2,8 +2,11 @@ package main
 
 import (
 	"context"
+	"sync"
 
 	"blinkut/internal/service"
+
+	"github.com/gofiber/fiber/v3"
 )
 
 func main() {
@@ -11,19 +14,28 @@ func main() {
 }
 
 func runCatalog(ctx context.Context, r *service.Resources) error {
-	projector, err := newStockProjector(r.Config, r.RabbitMQ)
+	settings, err := loadCacheSettings()
+	if err != nil {
+		return err
+	}
+	cache, err := newCache(r.Redis, r.Pools["customer"], settings)
+	if err != nil {
+		return err
+	}
+	projector, err := newStockProjector(r.Config, r.RabbitMQ, cache)
 	if err != nil {
 		return err
 	}
 	ctx, cancel := context.WithCancel(ctx)
-	done := make(chan struct{})
-	go func() {
-		defer close(done)
-		projector.run(ctx)
-	}()
+	var workers sync.WaitGroup
+	workers.Go(func() { projector.run(ctx) })
+	workers.Go(func() { cache.runInvalidations(ctx, r.Pools["background"]) })
 	defer func() {
 		cancel()
-		<-done
+		workers.Wait()
+		cache.wait()
 	}()
-	return service.HTTP(registerRoutes)(ctx, r)
+	return service.HTTP(func(app *fiber.App, r *service.Resources) error {
+		return registerRoutes(app, r, cache)
+	})(ctx, r)
 }

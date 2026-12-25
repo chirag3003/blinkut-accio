@@ -10,6 +10,32 @@ tags:
   - name: Checkout
     description: Flow 05 routes. Checkout, order reads and webhook ingestion implemented.
 paths:
+  /api/categories:
+    get:
+      summary: List active categories
+      security: []
+      responses:
+        "200":
+          description: Active categories, by name.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [categories]
+                properties:
+                  categories:
+                    type: array
+                    items:
+                      type: object
+                      required: [id, name, image_url]
+                      properties:
+                        id: {type: string, format: uuid}
+                        name: {type: string}
+                        image_url: {type: string, nullable: true}
+        "429":
+          description: Rate limited.
+        "503":
+          description: Categories could not be read.
   /api/stores/{storeId}/products:
     get:
       summary: List an active store's products with projected stock availability

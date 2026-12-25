@@ -109,7 +109,7 @@ func (c rateLimitConfig) policies() []routePolicy {
 		},
 		{
 			name:     "catalog",
-			routes:   []string{"GET /api/stores/:storeId/products"},
+			routes:   []string{"GET /api/stores/:storeId/products", "GET /api/categories"},
 			key:      keyClientIP,
 			budget:   c.Catalog,
 			fallback: &c.CatalogFallback,

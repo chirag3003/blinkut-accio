@@ -64,6 +64,7 @@ func registerRoutes(app *fiber.App, r *service.Resources) error {
 	app.Get("/api/stores/:storeId/products", catalogLimit, func(c fiber.Ctx) error {
 		return catalog.do(c, "/api/stores/"+c.Params("storeId")+"/products")
 	})
+	app.Get("/api/categories", catalogLimit, catalog.forward("/api/categories"))
 	app.Get("/.well-known/jwks.json", jwksHandler(signer))
 	(&signIn{
 		cfg:             signInCfg,

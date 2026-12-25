@@ -14,7 +14,8 @@ import (
 )
 
 type catalogService struct {
-	pool *pgxpool.Pool
+	pool  *pgxpool.Pool
+	cache *cache
 }
 
 type productSnapshot struct {

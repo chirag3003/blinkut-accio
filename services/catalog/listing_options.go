@@ -7,8 +7,6 @@ import (
 	"strconv"
 	"strings"
 
-	catalogdb "blinkut/services/catalog/db/generated"
-
 	"github.com/google/uuid"
 )
 
@@ -94,12 +92,12 @@ func parseListingOptions(query map[string]string, defaultSize, maxSize int) (lis
 	return opts, nil
 }
 
-func (o listingOptions) matchesMetadata(row catalogdb.ListStoreProductsRow) bool {
-	return (o.search == "" || strings.Contains(strings.ToLower(row.Name), o.search) || strings.Contains(strings.ToLower(row.Brand.String), o.search)) &&
-		(o.category == nil || (row.CategoryID.Valid && row.CategoryID.Bytes == *o.category)) &&
-		(o.minPrice == nil || row.SellingPrice >= *o.minPrice) &&
-		(o.maxPrice == nil || row.SellingPrice <= *o.maxPrice) &&
-		(o.flashSale == nil || row.IsFlashSale == *o.flashSale)
+func (o listingOptions) matchesMetadata(p productMetadata) bool {
+	return (o.search == "" || strings.Contains(strings.ToLower(p.Name), o.search) || (p.Brand != nil && strings.Contains(strings.ToLower(*p.Brand), o.search))) &&
+		(o.category == nil || (p.CategoryID.Valid && p.CategoryID.Bytes == *o.category)) &&
+		(o.minPrice == nil || p.SellingPrice >= *o.minPrice) &&
+		(o.maxPrice == nil || p.SellingPrice <= *o.maxPrice) &&
+		(o.flashSale == nil || p.IsFlashSale == *o.flashSale)
 }
 
 func (o listingOptions) compareProducts(a, b catalogProduct) int {

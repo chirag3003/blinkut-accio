@@ -2,22 +2,24 @@ package main
 
 import (
 	"context"
+	"maps"
 	"net/url"
 	"slices"
 	"strings"
 	"time"
 
 	"blinkut/internal/telemetry"
-	catalogdb "blinkut/services/catalog/db/generated"
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
-type catalogProduct struct {
+// productMetadata is what catalog:products holds for one product.
+type productMetadata struct {
 	ID           string      `json:"id"`
 	Name         string      `json:"name"`
 	Brand        *string     `json:"brand"`
+	Description  *string     `json:"description,omitempty"`
 	Quantity     float64     `json:"quantity"`
 	Unit         string      `json:"unit"`
 	MRP          int64       `json:"mrp"`
@@ -26,9 +28,13 @@ type catalogProduct struct {
 	CategoryID   pgtype.UUID `json:"category_id"`
 	ImageURL     *string     `json:"image_url"`
 	IsFlashSale  bool        `json:"is_flash_sale"`
-	Availability string      `json:"availability"`
-	RemainingQty *int64      `json:"remaining_qty,omitempty"`
-	StoreID      string      `json:"store_id"`
+}
+
+type catalogProduct struct {
+	productMetadata
+	Availability string `json:"availability"`
+	RemainingQty *int64 `json:"remaining_qty,omitempty"`
+	StoreID      string `json:"store_id"`
 }
 
 type storeProductListing struct {
@@ -63,31 +69,28 @@ func validStoreID(id string) bool {
 }
 
 func (s *catalogService) listStoreProducts(ctx context.Context, storeID string, threshold int64, options listingOptions) (storeProductListing, error) {
-	q := catalogdb.New(s.pool)
-	rows, err := q.ListStoreProducts(ctx, storeID)
+	products, err := s.cache.Products(ctx)
 	if err != nil {
 		return storeProductListing{}, err
 	}
-	out := storeProductListing{Serviceable: true, Products: make([]catalogProduct, 0, len(rows))}
-	if len(rows) == 0 {
-		out.Serviceable, err = q.ActiveStoreExists(ctx, storeID)
-		if err != nil {
-			return storeProductListing{}, err
-		}
+	stocks, err := s.cache.Stock(ctx, []string{storeID}, slices.Collect(maps.Keys(products)))
+	if err != nil {
+		return storeProductListing{}, err
 	}
-	for _, row := range rows {
-		if !options.matchesMetadata(row) {
+	stock := stocks[storeID]
+	out := storeProductListing{Serviceable: stock.Active, Products: make([]catalogProduct, 0, len(stock.Levels))}
+	for id, level := range stock.Levels {
+		product, active := products[id]
+		if !active || !options.matchesMetadata(product) {
 			continue
 		}
-		state, remaining := stockAvailability(row.AvailableQty, threshold)
+		state, remaining := stockAvailability(level.Available, threshold)
 		if options.inStock != nil && *options.inStock != (state != "OUT_OF_STOCK") {
 			continue
 		}
+		product.Description = nil // Listings do not show it.
 		out.Products = append(out.Products, catalogProduct{
-			ID: row.ID, Name: row.Name, Brand: textPtr(row.Brand), Quantity: row.Quantity, Unit: row.Unit,
-			MRP: row.Mrp, SellingPrice: row.SellingPrice, PriceVersion: row.PriceVersion,
-			CategoryID: row.CategoryID, ImageURL: textPtr(row.ImageUrl), IsFlashSale: row.IsFlashSale,
-			Availability: state, RemainingQty: remaining, StoreID: storeID,
+			productMetadata: product, Availability: state, RemainingQty: remaining, StoreID: storeID,
 		})
 	}
 	slices.SortFunc(out.Products, options.compareProducts)
