@@ -35,6 +35,7 @@ func registerRoutes(app *fiber.App, r *service.Resources) error {
 
 	app.Get("/healthz/catalog", catalog.forward("/healthz"))
 	app.Get("/.well-known/jwks.json", jwksHandler(signer))
+	app.Post("/api/cart/reserve", inventory.forward("/api/cart/reserve"))
 
 	if r.Config.EvalEnabled {
 		eval := &evalHandler{

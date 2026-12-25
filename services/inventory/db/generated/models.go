@@ -8,6 +8,16 @@ import (
 	"github.com/jackc/pgx/v5/pgtype"
 )
 
+type InventoryIdempotencyKey struct {
+	UserID      pgtype.UUID
+	Operation   string
+	Key         string
+	Fingerprint []byte
+	Response    []byte
+	CreatedAt   pgtype.Timestamptz
+	ExpiresAt   pgtype.Timestamptz
+}
+
 type InventoryOutboxEvent struct {
 	EventID          pgtype.UUID
 	AggregateType    string

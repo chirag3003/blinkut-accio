@@ -11,6 +11,7 @@ const (
 	SchemaVersion = 1
 
 	RoutingStockInitialized   = "stock.initialized"
+	RoutingStockReserved      = "stock.reserved"
 	RoutingReservationExpired = "reservation.expired"
 	RoutingProductUpdated     = "product.updated"
 )
@@ -38,6 +39,12 @@ type StockInitializedData struct {
 	AvailableQty int64 `json:"available_qty"`
 }
 
+type StockReservedData struct {
+	ReservationID uuid.UUID `json:"reservation_id"`
+	Qty           int64     `json:"qty"`
+	AvailableQty  int64     `json:"available_qty"`
+}
+
 type ReservationExpiredData struct {
 	ReservationID uuid.UUID `json:"reservation_id"`
 	Qty           int64     `json:"qty"`
@@ -56,31 +63,35 @@ type ProductUpdatedData struct {
 }
 
 func NewStockInitialized(storeID, productID string, version, availableQty int64, correlationID string, occurredAt time.Time) (Envelope, error) {
-	aggID, err := json.Marshal(StockKey{StoreID: storeID, ProductID: productID})
-	if err != nil {
-		return Envelope{}, err
-	}
-	data, err := json.Marshal(StockInitializedData{AvailableQty: availableQty})
-	if err != nil {
-		return Envelope{}, err
-	}
-	return newEnvelope("StockInitialized", "inventory", "stock", aggID, version, correlationID, nil, occurredAt, data), nil
+	return newStockEvent("StockInitialized", storeID, productID, version, correlationID, occurredAt, StockInitializedData{AvailableQty: availableQty})
 }
 
-func NewReservationExpired(storeID, productID string, version int64, reservationID uuid.UUID, qty, availableQty int64, correlationID string, occurredAt time.Time) (Envelope, error) {
-	aggID, err := json.Marshal(StockKey{StoreID: storeID, ProductID: productID})
-	if err != nil {
-		return Envelope{}, err
-	}
-	data, err := json.Marshal(ReservationExpiredData{
+func NewStockReserved(storeID, productID string, version int64, reservationID uuid.UUID, qty, availableQty int64, correlationID string, occurredAt time.Time) (Envelope, error) {
+	return newStockEvent("StockReserved", storeID, productID, version, correlationID, occurredAt, StockReservedData{
 		ReservationID: reservationID,
 		Qty:           qty,
 		AvailableQty:  availableQty,
 	})
+}
+
+func NewReservationExpired(storeID, productID string, version int64, reservationID uuid.UUID, qty, availableQty int64, correlationID string, occurredAt time.Time) (Envelope, error) {
+	return newStockEvent("ReservationExpired", storeID, productID, version, correlationID, occurredAt, ReservationExpiredData{
+		ReservationID: reservationID,
+		Qty:           qty,
+		AvailableQty:  availableQty,
+	})
+}
+
+func newStockEvent(eventType, storeID, productID string, version int64, correlationID string, occurredAt time.Time, data any) (Envelope, error) {
+	aggID, err := json.Marshal(StockKey{StoreID: storeID, ProductID: productID})
 	if err != nil {
 		return Envelope{}, err
 	}
-	return newEnvelope("ReservationExpired", "inventory", "stock", aggID, version, correlationID, nil, occurredAt, data), nil
+	rawData, err := json.Marshal(data)
+	if err != nil {
+		return Envelope{}, err
+	}
+	return newEnvelope(eventType, "inventory", "stock", aggID, version, correlationID, nil, occurredAt, rawData), nil
 }
 
 func NewProductUpdated(productID string, version int64, data ProductUpdatedData, correlationID string, occurredAt time.Time) (Envelope, error) {

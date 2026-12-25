@@ -119,7 +119,7 @@ Checkout, Catalog and Notification each have a schema, Goose history and
 generated Go package using native `pgx/v5`. Re-running applies pending changes.
 
 Add numbered Goose SQL files in `services/<service>/db/migrations/`, edit
-`services/<service>/db/queries.sql`, then run `make generate`. Commit the
+`services/<service>/db/queries.sql` (`db/queries/` for Inventory), then run `make generate`. Commit the
 `db/generated/` changes. Goose and sqlc are pinned in `go.mod`.
 
 ### Configuration

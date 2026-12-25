@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"encoding/json"
 	"errors"
 	"time"
 
@@ -12,7 +11,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgconn"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -47,32 +45,15 @@ type seedEvalResult struct {
 	Version   int64  `json:"version"`
 }
 
-func (s *inventoryService) seedEvalStock(ctx context.Context, in seedEvalInput) (seedEvalResult, error) {
-	const maxAttempts = 3
-	var lastErr error
-	for range maxAttempts {
-		res, err := s.seedEvalStockOnce(ctx, in)
-		if err == nil {
-			return res, nil
-		}
-		var pgErr *pgconn.PgError
-		if errors.As(err, &pgErr) && pgErr.Code == "40P01" {
-			lastErr = err
-			continue
-		}
-		return seedEvalResult{}, err
-	}
-	return seedEvalResult{}, lastErr
+func (s *inventoryService) seedEvalStock(ctx context.Context, in seedEvalInput) (res seedEvalResult, err error) {
+	err = withTx(ctx, s.pool, func(q *inventorydb.Queries) error {
+		res, err = seedEvalStockTx(ctx, q, in)
+		return err
+	})
+	return res, err
 }
 
-func (s *inventoryService) seedEvalStockOnce(ctx context.Context, in seedEvalInput) (seedEvalResult, error) {
-	tx, err := s.pool.Begin(ctx)
-	if err != nil {
-		return seedEvalResult{}, err
-	}
-	defer tx.Rollback(ctx)
-
-	q := inventorydb.New(tx)
+func seedEvalStockTx(ctx context.Context, q *inventorydb.Queries, in seedEvalInput) (seedEvalResult, error) {
 	if err := q.UpsertProductProjection(ctx, inventorydb.UpsertProductProjectionParams{
 		ProductID:    in.Product.ID,
 		Name:         in.Product.Name,
@@ -103,9 +84,6 @@ func (s *inventoryService) seedEvalStockOnce(ctx context.Context, in seedEvalInp
 		})
 		if insertErr == nil {
 			if err := insertStockInitializedOutbox(ctx, q, in.StoreID, in.Product.ID, inserted.Version, inserted.Available, corrID, now); err != nil {
-				return seedEvalResult{}, err
-			}
-			if err := tx.Commit(ctx); err != nil {
 				return seedEvalResult{}, err
 			}
 			return seedEvalResult{
@@ -171,39 +149,12 @@ func (s *inventoryService) seedEvalStockOnce(ctx context.Context, in seedEvalInp
 	if err := insertStockInitializedOutbox(ctx, q, in.StoreID, in.Product.ID, ver, in.Stock, corrID, now); err != nil {
 		return seedEvalResult{}, err
 	}
-	if err := tx.Commit(ctx); err != nil {
-		return seedEvalResult{}, err
-	}
 	return seedEvalResult{
 		StoreID:   in.StoreID,
 		ProductID: in.Product.ID,
 		Available: in.Stock,
 		Version:   ver,
 	}, nil
-}
-
-func insertStockInitializedOutbox(ctx context.Context, q *inventorydb.Queries, storeID, productID string, version, available int64, corrID string, now time.Time) error {
-	env, err := events.NewStockInitialized(storeID, productID, version, available, corrID, now)
-	if err != nil {
-		return err
-	}
-	return insertInventoryOutbox(ctx, q, env, events.RoutingStockInitialized)
-}
-
-func insertInventoryOutbox(ctx context.Context, q *inventorydb.Queries, env events.Envelope, routingKey string) error {
-	payload, err := json.Marshal(env)
-	if err != nil {
-		return err
-	}
-	return q.InsertOutboxEvent(ctx, inventorydb.InsertOutboxEventParams{
-		EventID:          pgtype.UUID{Bytes: env.EventID, Valid: true},
-		AggregateType:    env.AggregateType,
-		AggregateID:      env.AggregateID,
-		AggregateVersion: env.AggregateVersion,
-		EventType:        env.EventType,
-		RoutingKey:       routingKey,
-		Payload:          payload,
-	})
 }
 
 func pgText(s *string) pgtype.Text {

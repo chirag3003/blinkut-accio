@@ -1,0 +1,58 @@
+package main
+
+import (
+	"context"
+	"time"
+
+	inventorydb "blinkut/services/inventory/db/generated"
+
+	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5/pgtype"
+)
+
+// lockLiveReservation locks and returns the customer's live hold on a product,
+// or pgx.ErrNoRows. Overdue is judged by the database clock after the lock.
+func lockLiveReservation(ctx context.Context, q *inventorydb.Queries, userID uuid.UUID, productID string) (inventorydb.LockLiveReservationRow, error) {
+	return q.LockLiveReservation(ctx, inventorydb.LockLiveReservationParams{UserID: pgUUID(userID), ProductID: productID})
+}
+
+type newReservation struct {
+	UserID             uuid.UUID
+	StoreID, ProductID string
+	Qty                int64
+	UnitPrice          int64
+	PriceVersion       int64
+	TTL                time.Duration
+}
+
+// claimReservation takes the customer's live slot for the product. ok is false
+// if another request holds the slot. The caller must then debit the stock.
+func claimReservation(ctx context.Context, q *inventorydb.Queries, r newReservation) (id uuid.UUID, ok bool, err error) {
+	id = uuid.New()
+	rows, err := q.ClaimReservation(ctx, inventorydb.ClaimReservationParams{
+		ID:           pgUUID(id),
+		UserID:       pgUUID(r.UserID),
+		StoreID:      r.StoreID,
+		ProductID:    r.ProductID,
+		Qty:          r.Qty,
+		UnitPrice:    r.UnitPrice,
+		PriceVersion: r.PriceVersion,
+		TtlSeconds:   r.TTL.Seconds(),
+	})
+	if isPgError(err, "23503") {
+		// No stock row exists for this store and product.
+		return uuid.Nil, false, errInsufficientStock
+	}
+	return id, rows == 1, err
+}
+
+// repriceReservation corrects the price of a hold claimed in this transaction.
+func repriceReservation(ctx context.Context, q *inventorydb.Queries, id uuid.UUID, price inventorydb.GetReservationPriceRow) error {
+	return q.RepriceReservation(ctx, inventorydb.RepriceReservationParams{
+		ID: pgUUID(id), UnitPrice: price.SellingPrice, PriceVersion: price.Version,
+	})
+}
+
+func pgUUID(id uuid.UUID) pgtype.UUID {
+	return pgtype.UUID{Bytes: id, Valid: true}
+}

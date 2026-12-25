@@ -1,15 +1,51 @@
 package main
 
 import (
+	"context"
+	"sync"
+	"time"
+
 	"blinkut/internal/auth"
+	"blinkut/internal/config"
 	"blinkut/internal/service"
 
 	"github.com/gofiber/fiber/v3"
 )
 
 func registerRoutes(app *fiber.App, r *service.Resources) error {
+	reservationTTL, err := config.Duration("RESERVATION_TTL", 5*time.Minute)
+	if err != nil {
+		return err
+	}
+	keyTTL, err := config.Duration("IDEMPOTENCY_KEY_TTL", 24*time.Hour)
+	if err != nil {
+		return err
+	}
+	keyCleanupInterval, err := config.Duration("IDEMPOTENCY_CLEANUP_INTERVAL", time.Minute)
+	if err != nil {
+		return err
+	}
+	ctx, stop := context.WithCancel(context.Background())
+	verifier := auth.NewJWKSVerifier(ctx, auth.VerifierConfig{
+		JWKSURL:            r.Config.JWKSURL,
+		RefreshInterval:    r.Config.JWKSRefreshInterval,
+		MinRefreshInterval: r.Config.JWKSUnknownKeyCooldown,
+		HTTPTimeout:        r.Config.ProxyTimeout,
+		ClockSkew:          r.Config.JWTClockSkew,
+	})
+	var workers sync.WaitGroup
+	workers.Go(func() { deleteExpiredKeys(ctx, r.Pools["background"], keyCleanupInterval) })
+	app.Hooks().OnPostShutdown(func(error) error {
+		stop()
+		workers.Wait()
+		return nil
+	})
+
 	internalAuth := auth.NewInternalAuth(r.Config.InternalSecrets)
 	h := &inventoryHandler{svc: &inventoryService{pool: r.Pools["customer"]}}
 	app.Post("/internal/eval/seed", internalAuth.Allow("gateway"), h.evalSeed)
+
+	reserve := &reserver{pool: r.Pools["customer"], ttl: reservationTTL, keyTTL: keyTTL}
+	app.Post("/api/cart/reserve", auth.RequireCustomer(verifier), reserve.handle)
 	return nil
 }

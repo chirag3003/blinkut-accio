@@ -1,0 +1,33 @@
+-- NO KEY: reservation inserts hold a foreign key share lock on this row, and
+-- waiting for those would deadlock with the debit that follows them.
+-- name: GetStockForUpdate :one
+SELECT store_id, product_id, total_stocked, available, reserved, sold, version
+FROM inventory.stocks
+WHERE store_id = $1 AND product_id = $2
+FOR NO KEY UPDATE;
+
+-- name: InsertInitialStock :one
+INSERT INTO inventory.stocks (store_id, product_id, total_stocked, available, reserved, sold, version)
+VALUES ($1, $2, $3, $3, 0, 0, 1)
+ON CONFLICT (store_id, product_id) DO NOTHING
+RETURNING store_id, product_id, total_stocked, available, reserved, sold, version;
+
+-- name: SetResetStock :exec
+UPDATE inventory.stocks
+SET total_stocked = $3,
+    available = $4,
+    reserved = 0,
+    version = $5,
+    updated_at = now()
+WHERE store_id = $1 AND product_id = $2;
+
+-- name: ReserveStock :one
+-- The only decision on whether a hold fits. No row means insufficient stock.
+UPDATE inventory.stocks
+SET available = available - @qty,
+    reserved = reserved + @qty,
+    version = version + 1,
+    updated_at = clock_timestamp()
+WHERE store_id = @store_id AND product_id = @product_id
+  AND @qty > 0 AND available >= @qty
+RETURNING available, version;
