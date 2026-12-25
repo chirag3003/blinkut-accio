@@ -11,6 +11,7 @@ These tests cover the system as a whole:
 | --- | --- |
 | `TestCustomerJourney` | With two replicas of every service: sign in, browse nearby, reserve, pay, confirmed, notified. The logs hold no codes, tokens, cookies, secrets or phone numbers. |
 | `TestPublicContract` and `TestEveryPublicRouteIsDocumented` (`services/gateway`) | Every public route is in OpenAPI, its live responses match, and every published event type matches the event schema. |
+| `TestSaleDrill` (`make drill`, not part of `make test`) | A contended sale while Redis, RabbitMQ and one replica of each service stop in turn. Nothing in the tables below depends on it. |
 
 ## Flow 01: Authentication
 

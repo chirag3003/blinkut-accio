@@ -395,10 +395,11 @@ or `CHECKOUT`: `BATCH_SIZE` (`100`), `PREFETCH` (`500`), `FLUSH_INTERVAL`
 ```sh
 make test     # all unit and Docker end-to-end tests
 make e2e      # end-to-end suite only (isolated containers and random ports)
-go vet ./...
+make drill    # a contended sale through outages, about two minutes (not in make test)
+make lint     # gofmt, go vet and staticcheck
 ```
 
-`make e2e` does not need a `.env` file or a pre-running Compose stack.
+`make e2e` and `make drill` do not need a `.env` file or a pre-running Compose stack.
 
 ## Not yet implemented
 

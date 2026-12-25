@@ -1,5 +1,5 @@
 SERVICE ?= gateway
-.PHONY: build run lint test e2e migrate generate seed restock update-product dlq-list dlq-inspect dlq-replay dlq-replay-all projection-rebuild projection-recover up down
+.PHONY: build run lint test e2e drill migrate generate seed restock update-product dlq-list dlq-inspect dlq-replay dlq-replay-all projection-rebuild projection-recover up down
 
 build:
 	go build -o bin/ ./services/...
@@ -18,6 +18,10 @@ test:
 
 e2e:
 	go test -count=1 -timeout 30m -v ./tests/integration
+
+# A contended sale through a stop of every dependency and service.
+drill:
+	BLINKUT_DRILL=1 go test -count=1 -timeout 15m -v -run '^TestSaleDrill$$' ./tests/integration
 
 migrate:
 	go run ./cmd/migrate
