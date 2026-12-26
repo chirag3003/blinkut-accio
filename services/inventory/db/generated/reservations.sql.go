@@ -198,32 +198,45 @@ func (q *Queries) EndReservation(ctx context.Context, arg EndReservationParams) 
 	return i, err
 }
 
-const listLiveReservationsForStockForUpdate = `-- name: ListLiveReservationsForStockForUpdate :many
-SELECT id
-FROM inventory.reservations
-WHERE store_id = $1 AND product_id = $2 AND status IN ('ACTIVE', 'PAYMENT_PENDING')
-ORDER BY id
-FOR UPDATE
+const expireLiveReservationsOfStock = `-- name: ExpireLiveReservationsOfStock :many
+WITH live AS MATERIALIZED (
+    SELECT h.id FROM inventory.reservations h
+    WHERE h.store_id = $1 AND h.product_id = $2 AND h.status IN ('ACTIVE', 'PAYMENT_PENDING')
+    FOR UPDATE NOWAIT
+)
+UPDATE inventory.reservations r
+SET status = 'EXPIRED', updated_at = clock_timestamp()
+FROM live
+WHERE r.id = live.id
+RETURNING r.id, r.qty
 `
 
-type ListLiveReservationsForStockForUpdateParams struct {
+type ExpireLiveReservationsOfStockParams struct {
 	StoreID   string
 	ProductID string
 }
 
-func (q *Queries) ListLiveReservationsForStockForUpdate(ctx context.Context, arg ListLiveReservationsForStockForUpdateParams) ([]pgtype.UUID, error) {
-	rows, err := q.db.Query(ctx, listLiveReservationsForStockForUpdate, arg.StoreID, arg.ProductID)
+type ExpireLiveReservationsOfStockRow struct {
+	ID  pgtype.UUID
+	Qty int64
+}
+
+// Ends every live reservation of a stock row that the caller has locked. A
+// reservation made since the caller locked the others may already be locked by
+// a session that waits for the stock row, so this never waits for one.
+func (q *Queries) ExpireLiveReservationsOfStock(ctx context.Context, arg ExpireLiveReservationsOfStockParams) ([]ExpireLiveReservationsOfStockRow, error) {
+	rows, err := q.db.Query(ctx, expireLiveReservationsOfStock, arg.StoreID, arg.ProductID)
 	if err != nil {
 		return nil, err
 	}
 	defer rows.Close()
-	var items []pgtype.UUID
+	var items []ExpireLiveReservationsOfStockRow
 	for rows.Next() {
-		var id pgtype.UUID
-		if err := rows.Scan(&id); err != nil {
+		var i ExpireLiveReservationsOfStockRow
+		if err := rows.Scan(&i.ID, &i.Qty); err != nil {
 			return nil, err
 		}
-		items = append(items, id)
+		items = append(items, i)
 	}
 	if err := rows.Err(); err != nil {
 		return nil, err
@@ -271,6 +284,24 @@ func (q *Queries) LockLiveReservation(ctx context.Context, arg LockLiveReservati
 		&i.Overdue,
 	)
 	return i, err
+}
+
+const lockLiveReservationsOfStock = `-- name: LockLiveReservationsOfStock :exec
+SELECT id
+FROM inventory.reservations
+WHERE store_id = $1 AND product_id = $2 AND status IN ('ACTIVE', 'PAYMENT_PENDING')
+ORDER BY id
+FOR UPDATE
+`
+
+type LockLiveReservationsOfStockParams struct {
+	StoreID   string
+	ProductID string
+}
+
+func (q *Queries) LockLiveReservationsOfStock(ctx context.Context, arg LockLiveReservationsOfStockParams) error {
+	_, err := q.db.Exec(ctx, lockLiveReservationsOfStock, arg.StoreID, arg.ProductID)
+	return err
 }
 
 const lockReservationByID = `-- name: LockReservationByID :one

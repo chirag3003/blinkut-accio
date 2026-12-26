@@ -148,8 +148,7 @@ func TestReserveRaces(t *testing.T) {
 	})
 
 	t.Run("a reserve waiting behind setup uses the new price", func(t *testing.T) {
-		users := EvalSetup(t, gw, "s1", "repriced", 5, 3)
-		held := Reserve(t, gw, users[2].Token, "", reserveBody("s1", "repriced", 1), 200, "")
+		users := EvalSetup(t, gw, "s1", "repriced", 5, 2)
 		if _, err := sale.Pool.Exec(t.Context(), `UPDATE catalog.products SET selling_price = 7000, price_version = 2 WHERE id = 'repriced'`); err != nil {
 			t.Fatal(err)
 		}
@@ -160,8 +159,8 @@ func TestReserveRaces(t *testing.T) {
 		defer tx.Rollback(context.Background())
 		// Setup must already own the stock row when the reserves arrive. Waiters
 		// for a stock row are not served in order, so it cannot just queue first.
-		// It expires live holds after taking the row, so block it on one.
-		if _, err := tx.Exec(t.Context(), `SELECT 1 FROM inventory.reservations WHERE id = $1 FOR UPDATE`, held.ReservationID); err != nil {
+		// It writes its event after taking the row, so block it there.
+		if _, err := tx.Exec(t.Context(), `LOCK TABLE inventory.outbox_events IN SHARE MODE`); err != nil {
 			t.Fatal(err)
 		}
 		var wg sync.WaitGroup
@@ -176,7 +175,7 @@ func TestReserveRaces(t *testing.T) {
 				t.Errorf("setup: %s", resp.Status)
 			}
 		})
-		waitForBlocked(t, sale.Pool, "ListLiveReservationsForStockForUpdate", 1)
+		waitForBlocked(t, sale.Pool, "InsertOutboxEvent", 1)
 		// Both reserves can only see the old price until setup commits.
 		bodies := []string{
 			reserveBody("s1", "repriced", 1),

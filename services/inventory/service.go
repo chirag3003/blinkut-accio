@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	"blinkut/internal/events"
 	"blinkut/internal/telemetry"
 	inventorydb "blinkut/services/inventory/db/generated"
 
@@ -43,14 +44,27 @@ type seedEvalResult struct {
 	Version   int64  `json:"version"`
 }
 
+// seedAttempts bounds how often setup starts again because a reservation made
+// meanwhile was already in use.
+const seedAttempts = 20
+
 func (s *inventoryService) seedEvalStock(ctx context.Context, in seedEvalInput) (res seedEvalResult, err error) {
-	err = withTx(ctx, s.pool, func(q *inventorydb.Queries) error {
-		res, err = seedEvalStockTx(ctx, q, in)
-		return err
-	})
+	for range seedAttempts {
+		err = withTx(ctx, s.pool, func(q *inventorydb.Queries) error {
+			res, err = seedEvalStockTx(ctx, q, in)
+			return err
+		})
+		if !isPgError(err, lockNotAvailable) {
+			break
+		}
+	}
 	return res, err
 }
 
+// seedEvalStockTx ends the live reservations of one stock row and resets it.
+// Like every other path it locks reservations before the stock row. A reserve
+// in progress needs that row for its debit, so it counts wholly before or
+// after setup.
 func seedEvalStockTx(ctx context.Context, q *inventorydb.Queries, in seedEvalInput) (seedEvalResult, error) {
 	if err := q.UpsertProductProjection(ctx, inventorydb.UpsertProductProjectionParams{
 		ProductID:    in.Product.ID,
@@ -70,10 +84,13 @@ func seedEvalStockTx(ctx context.Context, q *inventorydb.Queries, in seedEvalInp
 	corrID := telemetry.CorrelationID(ctx)
 	now := time.Now().UTC()
 
-	stockRow, err := q.GetStockForUpdate(ctx, inventorydb.GetStockForUpdateParams{
-		StoreID:   in.StoreID,
-		ProductID: in.Product.ID,
-	})
+	if err := q.LockLiveReservationsOfStock(ctx, inventorydb.LockLiveReservationsOfStockParams{
+		StoreID: in.StoreID, ProductID: in.Product.ID,
+	}); err != nil {
+		return seedEvalResult{}, err
+	}
+	key := inventorydb.GetStockForUpdateParams{StoreID: in.StoreID, ProductID: in.Product.ID}
+	stock, err := q.GetStockForUpdate(ctx, key)
 	if errors.Is(err, pgx.ErrNoRows) {
 		inserted, insertErr := q.InsertInitialStock(ctx, inventorydb.InsertInitialStockParams{
 			StoreID:      in.StoreID,
@@ -81,68 +98,66 @@ func seedEvalStockTx(ctx context.Context, q *inventorydb.Queries, in seedEvalInp
 			TotalStocked: in.Stock,
 		})
 		if insertErr == nil {
-			if err := insertStockInitializedOutbox(ctx, q, in.StoreID, in.Product.ID, inserted.Version, inserted.Available, corrID, now); err != nil {
-				return seedEvalResult{}, err
-			}
 			return seedEvalResult{
 				StoreID:   inserted.StoreID,
 				ProductID: inserted.ProductID,
 				Available: inserted.Available,
 				Version:   inserted.Version,
-			}, nil
+			}, insertStockInitializedOutbox(ctx, q, in.StoreID, in.Product.ID, inserted.Version, inserted.Available, corrID, now)
 		}
 		if !errors.Is(insertErr, pgx.ErrNoRows) {
 			return seedEvalResult{}, insertErr
 		}
 		// Another transaction inserted concurrently; lock and reset it.
-		stockRow, err = q.GetStockForUpdate(ctx, inventorydb.GetStockForUpdateParams{
-			StoreID:   in.StoreID,
-			ProductID: in.Product.ID,
-		})
+		stock, err = q.GetStockForUpdate(ctx, key)
 	}
 	if err != nil {
 		return seedEvalResult{}, err
 	}
 
-	live, err := q.ListLiveReservationsForStockForUpdate(ctx, inventorydb.ListLiveReservationsForStockForUpdateParams{
-		StoreID:   in.StoreID,
-		ProductID: in.Product.ID,
+	ended, err := q.ExpireLiveReservationsOfStock(ctx, inventorydb.ExpireLiveReservationsOfStockParams{
+		StoreID: in.StoreID, ProductID: in.Product.ID,
 	})
 	if err != nil {
 		return seedEvalResult{}, err
 	}
-	for _, id := range live {
-		if err := expireReservation(ctx, q, id.Bytes, false); err != nil {
+	// One event for each reservation, as if they had expired one by one.
+	expired := make([]inventorydb.InsertOutboxEventsParams, len(ended))
+	level := stockLevel{Available: stock.Available, Version: stock.Version}
+	for i, r := range ended {
+		level.Available += r.Qty
+		level.Version++
+		env, err := events.NewReservationExpired(in.StoreID, in.Product.ID, level.Version, r.ID.Bytes, r.Qty, level.Available, corrID, now)
+		if err != nil {
+			return seedEvalResult{}, err
+		}
+		row, err := outboxRow(env, events.RoutingReservationExpired)
+		if err != nil {
+			return seedEvalResult{}, err
+		}
+		expired[i] = inventorydb.InsertOutboxEventsParams(row)
+	}
+	if len(expired) > 0 {
+		if _, err := q.InsertOutboxEvents(ctx, expired); err != nil {
 			return seedEvalResult{}, err
 		}
 	}
-	expired, err := q.GetStockForUpdate(ctx, inventorydb.GetStockForUpdateParams{
-		StoreID:   in.StoreID,
-		ProductID: in.Product.ID,
-	})
-	if err != nil {
-		return seedEvalResult{}, err
-	}
-	ver := expired.Version + 1
-	total := in.Stock + stockRow.Sold
+	version := level.Version + 1
 	if err := q.SetResetStock(ctx, inventorydb.SetResetStockParams{
 		StoreID:      in.StoreID,
 		ProductID:    in.Product.ID,
-		TotalStocked: total,
+		TotalStocked: in.Stock + stock.Sold,
 		Available:    in.Stock,
-		Version:      ver,
+		Version:      version,
 	}); err != nil {
-		return seedEvalResult{}, err
-	}
-	if err := insertStockInitializedOutbox(ctx, q, in.StoreID, in.Product.ID, ver, in.Stock, corrID, now); err != nil {
 		return seedEvalResult{}, err
 	}
 	return seedEvalResult{
 		StoreID:   in.StoreID,
 		ProductID: in.Product.ID,
 		Available: in.Stock,
-		Version:   ver,
-	}, nil
+		Version:   version,
+	}, insertStockInitializedOutbox(ctx, q, in.StoreID, in.Product.ID, version, in.Stock, corrID, now)
 }
 
 func pgText(s *string) pgtype.Text {

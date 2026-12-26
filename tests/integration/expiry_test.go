@@ -226,7 +226,7 @@ func TestExpiry(t *testing.T) {
 			var res ReserveResult
 			blockedOn := "LockLiveReservation"
 			if competitor == "setup" {
-				blockedOn = "GetStockForUpdate"
+				blockedOn = "LockLiveReservationsOfStock"
 			}
 			wg.Go(func() {
 				if competitor == "request" {

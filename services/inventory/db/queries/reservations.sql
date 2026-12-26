@@ -24,12 +24,27 @@ VALUES (
 ON CONFLICT (user_id, product_id) WHERE status IN ('ACTIVE', 'PAYMENT_PENDING') DO NOTHING
 RETURNING expires_at;
 
--- name: ListLiveReservationsForStockForUpdate :many
+-- name: LockLiveReservationsOfStock :exec
 SELECT id
 FROM inventory.reservations
 WHERE store_id = $1 AND product_id = $2 AND status IN ('ACTIVE', 'PAYMENT_PENDING')
 ORDER BY id
 FOR UPDATE;
+
+-- name: ExpireLiveReservationsOfStock :many
+-- Ends every live reservation of a stock row that the caller has locked. A
+-- reservation made since the caller locked the others may already be locked by
+-- a session that waits for the stock row, so this never waits for one.
+WITH live AS MATERIALIZED (
+    SELECT h.id FROM inventory.reservations h
+    WHERE h.store_id = $1 AND h.product_id = $2 AND h.status IN ('ACTIVE', 'PAYMENT_PENDING')
+    FOR UPDATE NOWAIT
+)
+UPDATE inventory.reservations r
+SET status = 'EXPIRED', updated_at = clock_timestamp()
+FROM live
+WHERE r.id = live.id
+RETURNING r.id, r.qty;
 
 -- name: EndReservation :one
 -- The only way out of a live status. Check both expiry and confirmation

@@ -10,14 +10,16 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-const maxTxAttempts = 3
+const (
+	maxTxAttempts    = 3
+	lockNotAvailable = "55P03"
+)
 
 // withTx commits if fn returns nil and rolls back otherwise. A deadlock rolls
 // back and runs fn again, so fn must reset anything it returns to its caller.
 //
 // Lock order: idempotency key, reservations by id, stocks by
-// (store_id, product_id). Evaluation seeding locks the stock row first to
-// freeze it, and relies on the deadlock retry.
+// (store_id, product_id).
 func withTx(ctx context.Context, pool *pgxpool.Pool, fn func(*inventorydb.Queries) error) error {
 	var err error
 	for range maxTxAttempts {

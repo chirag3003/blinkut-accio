@@ -9,7 +9,6 @@ import (
 	inventorydb "blinkut/services/inventory/db/generated"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgtype"
 )
 
 // Every function here writes to the outbox of the caller's transaction.
@@ -23,21 +22,26 @@ func insertStockInitializedOutbox(ctx context.Context, q *inventorydb.Queries, s
 	return insertInventoryOutbox(ctx, q, env, events.RoutingStockInitialized)
 }
 
-// insertInventoryOutbox stores the envelope and the columns the relay reads.
 func insertInventoryOutbox(ctx context.Context, q *inventorydb.Queries, env events.Envelope, routingKey string) error {
-	payload, err := json.Marshal(env)
+	row, err := outboxRow(env, routingKey)
 	if err != nil {
 		return err
 	}
-	return q.InsertOutboxEvent(ctx, inventorydb.InsertOutboxEventParams{
-		EventID:          pgtype.UUID{Bytes: env.EventID, Valid: true},
+	return q.InsertOutboxEvent(ctx, row)
+}
+
+// outboxRow is the envelope and the columns the relay reads.
+func outboxRow(env events.Envelope, routingKey string) (inventorydb.InsertOutboxEventParams, error) {
+	payload, err := json.Marshal(env)
+	return inventorydb.InsertOutboxEventParams{
+		EventID:          pgUUID(env.EventID),
 		AggregateType:    env.AggregateType,
 		AggregateID:      env.AggregateID,
 		AggregateVersion: env.AggregateVersion,
 		EventType:        env.EventType,
 		RoutingKey:       routingKey,
 		Payload:          payload,
-	})
+	}, err
 }
 
 func insertStockReservedOutbox(ctx context.Context, q *inventorydb.Queries, storeID, productID string, stock stockLevel, reservationID uuid.UUID, qty int64, corrID string, now time.Time) error {
