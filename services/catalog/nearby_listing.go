@@ -2,13 +2,14 @@ package main
 
 import (
 	"context"
+	"maps"
+	"slices"
 	"strconv"
 	"time"
 
 	"blinkut/internal/geodiscovery"
 	"blinkut/internal/resilience"
 	"blinkut/internal/telemetry"
-	catalogdb "blinkut/services/catalog/db/generated"
 
 	"github.com/gofiber/fiber/v3"
 )
@@ -71,44 +72,27 @@ func (s *catalogService) listNearbyProducts(ctx context.Context, candidates []ge
 	for i, candidate := range candidates {
 		ids[i] = candidate.StoreID
 	}
-	health := s.cache.health.view()
-	rows, err := catalogdb.New(s.pool).ListNearbyProducts(ctx, ids)
+	metadata, err := s.cache.Products(ctx)
+	if err != nil {
+		return out, err
+	}
+	stocks, err := s.cache.Stock(ctx, ids, slices.Collect(maps.Keys(metadata)))
 	if err != nil {
 		return out, err
 	}
 
-	// Rows arrive in candidate order. Keep the first store known to have stock,
-	// else the first whose stock is unknown, else a sold-out product with no
-	// store.
-	selected := make(map[string]catalogProduct)
-	for _, row := range rows {
-		level := stockLevel{Available: row.AvailableQty, Version: row.Version,
-			Unknown: health.unknown(row.StoreID, row.ID, row.Version)}
-		if row.Version == 0 && !level.Unknown {
-			continue // Marked after this view was read.
-		}
-		state, remaining := stockAvailability(level, threshold)
-		if current, seen := selected[row.ID]; seen && preference(current.Availability) >= preference(state) {
+	// Keep the first store known to have stock, else the first whose stock is
+	// unknown, else a sold-out product with no store.
+	products := []catalogProduct{}
+	for id, product := range metadata {
+		if !options.matchesMetadata(product) {
 			continue
 		}
-		metadata := productMetadata{
-			ID: row.ID, Name: row.Name, Brand: textPtr(row.Brand), Quantity: row.Quantity, Unit: row.Unit,
-			MRP: row.Mrp, SellingPrice: row.SellingPrice, PriceVersion: row.PriceVersion,
-			CategoryID: row.CategoryID, ImageURL: textPtr(row.ImageUrl), IsFlashSale: row.IsFlashSale,
+		product.Description = nil // Listings do not show it.
+		if located, sold := nearestStock(ids, stocks, id, threshold); sold {
+			located.productMetadata = product
+			products = append(products, located)
 		}
-		if !options.matchesMetadata(metadata) {
-			continue
-		}
-		product := catalogProduct{productMetadata: metadata}
-		product.Availability, product.RemainingQty = state, remaining
-		if preference(state) > 0 {
-			product.StoreID = row.StoreID
-		}
-		selected[row.ID] = product
-	}
-	products := make([]catalogProduct, 0, len(selected))
-	for _, product := range selected {
-		products = append(products, product)
 	}
 	products, out.Pagination = options.apply(products)
 	for _, product := range products {
@@ -119,6 +103,27 @@ func (s *catalogService) listNearbyProducts(ctx context.Context, candidates []ge
 		out.Products = append(out.Products, nearby)
 	}
 	return out, nil
+}
+
+// nearestStock returns the best availability of one product at stores, nearest
+// first, with the store to suggest. sold is false if no store sells it.
+func nearestStock(storeIDs []string, stocks map[string]storeStock, productID string, threshold int64) (best catalogProduct, sold bool) {
+	for _, storeID := range storeIDs {
+		level, sells := stocks[storeID].Levels[productID]
+		if !sells {
+			continue
+		}
+		state, remaining := stockAvailability(level, threshold)
+		if sold && preference(best.Availability) >= preference(state) {
+			continue
+		}
+		sold = true
+		best = catalogProduct{Availability: state, RemainingQty: remaining}
+		if preference(state) > 0 {
+			best.StoreID = storeID
+		}
+	}
+	return best, sold
 }
 
 // preference ranks which store to suggest for a product.

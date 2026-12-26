@@ -154,3 +154,33 @@ func TestProductBrowsing(t *testing.T) {
 		}
 	})
 }
+
+// The nearby listing reads the caches, so it outlives PostgreSQL for as long
+// as they last.
+func TestNearbyProductsAreCached(t *testing.T) {
+	t.Parallel()
+	s := NewStack(t)
+	pgExec(t, testPool(t, s), `
+		INSERT INTO catalog.stores (id, name, latitude, longitude, service_radius_m) VALUES
+			('s1', 'Near', 12.9716, 77.5946, 3000), ('s4', 'Further', 12.9500, 77.6400, 7000)`)
+	sale := StartSale(t, s, 1)
+	sale.Catalog.Restart(t, noHealthExpiry, "CATALOG_CACHE_STOCK_TTL_MIN=60s", "CATALOG_CACHE_STOCK_TTL_MAX=61s")
+	sale.Gateways[0].Restart(t)
+	gateway := sale.Gateways[0].URL
+	EvalSetup(t, gateway, "s1", "milk", 0, 1)
+	EvalSetup(t, gateway, "s4", "milk", 3, 1)
+	EvalSetup(t, gateway, "s1", "bread", 9, 1)
+	WaitForAvailability(t, gateway, "s4", "milk", "LOW_STOCK", 3)
+	WaitForAvailability(t, gateway, "s1", "bread", "IN_STOCK", 0)
+
+	const nearby = "/api/products?" + browseAt
+	status, warm := getDiscovery(t, gateway, nearby)
+	if status != http.StatusOK || !strings.Contains(string(warm), `"store_id":"s4"`) || !strings.Contains(string(warm), `"store_id":"s1"`) {
+		t.Fatalf("HTTP %d: %s", status, warm)
+	}
+	s.KillDependency(t, "postgres")
+	status, cached := getDiscovery(t, gateway, nearby)
+	if status != http.StatusOK || string(cached) != string(warm) {
+		t.Fatalf("without PostgreSQL: HTTP %d: %s, want %s", status, cached, warm)
+	}
+}

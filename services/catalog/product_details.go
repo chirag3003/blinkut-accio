@@ -85,15 +85,8 @@ func (s *catalogService) locateProduct(ctx context.Context, candidates []geodisc
 		return nil, err
 	}
 	out.Availability = "OUT_OF_STOCK"
-	for _, id := range ids {
-		level, sold := stocks[id].Levels[productID]
-		if !sold {
-			continue
-		}
-		state, remaining := stockAvailability(level, threshold)
-		if preference(state) > preference(out.Availability) {
-			out.Availability, out.RemainingQty, out.StoreID = state, remaining, &id
-		}
+	if nearest, _ := nearestStock(ids, stocks, productID, threshold); nearest.StoreID != "" {
+		out.Availability, out.RemainingQty, out.StoreID = nearest.Availability, nearest.RemainingQty, &nearest.StoreID
 	}
 	if out.StoreID == nil && s.cache.health.view().replacing {
 		// The projection may lack a row for the nearest store.
