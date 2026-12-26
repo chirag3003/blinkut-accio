@@ -7,42 +7,7 @@ package catalogdb
 
 import (
 	"context"
-
-	"github.com/jackc/pgx/v5/pgtype"
 )
-
-const quarantineStockDelivery = `-- name: QuarantineStockDelivery :exec
-INSERT INTO catalog.dead_letter_events (
-    id, consumer_name, stream_name, stream_offset, event_id, event_type, raw_payload, error_reason
-)
-VALUES ($1, $2, $3, $4, $5, $6, $7, $8)
-ON CONFLICT (consumer_name, stream_name, stream_offset) DO NOTHING
-`
-
-type QuarantineStockDeliveryParams struct {
-	ID           pgtype.UUID
-	ConsumerName string
-	StreamName   string
-	StreamOffset int64
-	EventID      pgtype.UUID
-	EventType    pgtype.Text
-	RawPayload   []byte
-	ErrorReason  string
-}
-
-func (q *Queries) QuarantineStockDelivery(ctx context.Context, arg QuarantineStockDeliveryParams) error {
-	_, err := q.db.Exec(ctx, quarantineStockDelivery,
-		arg.ID,
-		arg.ConsumerName,
-		arg.StreamName,
-		arg.StreamOffset,
-		arg.EventID,
-		arg.EventType,
-		arg.RawPayload,
-		arg.ErrorReason,
-	)
-	return err
-}
 
 const upsertStockProjection = `-- name: UpsertStockProjection :execrows
 INSERT INTO catalog.inventory_projection AS p (store_id, product_id, available_qty, version)

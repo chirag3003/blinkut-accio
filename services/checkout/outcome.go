@@ -5,6 +5,8 @@ import (
 	"encoding/json"
 	"errors"
 
+	"blinkut/internal/postgres"
+	"blinkut/internal/resilience"
 	"blinkut/internal/telemetry"
 	checkoutdb "blinkut/services/checkout/db/generated"
 
@@ -46,8 +48,8 @@ func (w *outcomeWorker) processReceipt(ctx context.Context, r checkoutdb.Checkou
 		status = "DEAD_LETTER"
 	}
 	n, retryErr := checkoutdb.New(w.pool).RescheduleReceipt(ctx, checkoutdb.RescheduleReceiptParams{
-		EventID: r.EventID, Owner: r.LeaseOwner, Status: status, LastError: pgText(reason),
-		AttemptCount: count, Delay: backoff(w.retryBase, w.retryCap, r.AttemptCount).Seconds(),
+		EventID: r.EventID, Owner: r.LeaseOwner, Status: status, LastError: postgres.Text(reason),
+		AttemptCount: count, Delay: resilience.Backoff(w.retryBase, w.retryCap, r.AttemptCount).Seconds(),
 	})
 	if retryErr != nil {
 		telemetry.Logger(ctx).Error("receipt retry could not be saved")
@@ -67,14 +69,14 @@ func applyOutcome(ctx context.Context, q *checkoutdb.Queries, e paymentEvent, re
 	if err != nil {
 		return errMismatch
 	}
-	o, err := q.LockOrderByID(ctx, pgUUID(orderID))
+	o, err := q.LockOrderByID(ctx, postgres.UUID(orderID))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return errMismatch
 	}
 	if err != nil {
 		return err
 	}
-	a, err := q.LockPaymentAttempt(ctx, pgUUID(attemptID))
+	a, err := q.LockPaymentAttempt(ctx, postgres.UUID(attemptID))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return errMismatch
 	}
@@ -106,7 +108,7 @@ func applyOutcome(ctx context.Context, q *checkoutdb.Queries, e paymentEvent, re
 			return err
 		}
 		return requireOne(q.RecordCapturedSaga(ctx, checkoutdb.RecordCapturedSagaParams{
-			AttemptID: a.ID, CorrelationID: pgText(telemetry.CorrelationID(ctx)),
+			AttemptID: a.ID, CorrelationID: postgres.Text(telemetry.CorrelationID(ctx)),
 		}))
 	case "payment.failed":
 		return applyPaymentFailed(ctx, q, o, a)

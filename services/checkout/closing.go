@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"blinkut/internal/events"
+	"blinkut/internal/postgres"
 	"blinkut/internal/telemetry"
 	checkoutdb "blinkut/services/checkout/db/generated"
 
@@ -47,12 +48,12 @@ func applyReservationEnd(ctx context.Context, q *checkoutdb.Queries, e reservati
 	// Recorded before the order is locked: a saga making the order retryable
 	// either sees the row or holds a lock that we wait for.
 	n, err := q.RecordReservationEnd(ctx, checkoutdb.RecordReservationEndParams{
-		EventID: pgUUID(e.eventID), ReservationID: pgUUID(e.reservationID), EventType: e.eventType,
+		EventID: postgres.UUID(e.eventID), ReservationID: postgres.UUID(e.reservationID), EventType: e.eventType,
 	})
 	if err != nil || n == 0 {
 		return uuid.Nil, err
 	}
-	o, err := q.LockOrderByReservation(ctx, pgUUID(e.reservationID))
+	o, err := q.LockOrderByReservation(ctx, postgres.UUID(e.reservationID))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return uuid.Nil, nil
 	}

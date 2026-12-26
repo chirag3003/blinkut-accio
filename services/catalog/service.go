@@ -3,10 +3,11 @@ package main
 import (
 	"context"
 	"encoding/json"
-	"errors"
 	"time"
 
 	"blinkut/internal/events"
+	"blinkut/internal/postgres"
+	"blinkut/internal/service"
 	"blinkut/internal/telemetry"
 	catalogdb "blinkut/services/catalog/db/generated"
 
@@ -33,7 +34,7 @@ type productSnapshot struct {
 }
 
 // errProductInactive refuses setup: metadata is kept, and no one could reserve.
-var errProductInactive = errors.New("product is inactive")
+var errProductInactive = &service.Rejection{Status: 409, Code: "PRODUCT_INACTIVE"}
 
 func (s *catalogService) ensureEvalFixtures(ctx context.Context, storeID, productID string) (productSnapshot, error) {
 	tx, err := s.pool.Begin(ctx)
@@ -88,7 +89,7 @@ func (s *catalogService) ensureEvalFixtures(ctx context.Context, storeID, produc
 			return productSnapshot{}, err
 		}
 		if err := q.InsertOutboxEvent(ctx, catalogdb.InsertOutboxEventParams{
-			EventID:          pgtype.UUID{Bytes: env.EventID, Valid: true},
+			EventID:          postgres.UUID(env.EventID),
 			AggregateType:    env.AggregateType,
 			AggregateID:      env.AggregateID,
 			AggregateVersion: env.AggregateVersion,

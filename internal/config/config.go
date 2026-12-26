@@ -3,6 +3,7 @@ package config
 import (
 	"cmp"
 	"fmt"
+	"math"
 	"os"
 	"slices"
 	"strconv"
@@ -107,7 +108,6 @@ func Load(service string) (Config, error) {
 		c.JWKSURL = cmp.Or(os.Getenv("JWKS_URL"), "http://127.0.0.1:8080/.well-known/jwks.json")
 	case "catalog":
 		c.HTTPAddr, c.Pools = "127.0.0.1:8083", map[string]int32{"customer": 15, "background": 5}
-		c.JWKSURL = cmp.Or(os.Getenv("JWKS_URL"), "http://127.0.0.1:8080/.well-known/jwks.json")
 	case "notification":
 		c.Pools = map[string]int32{"ingestion": 5, "delivery": 5}
 	default:
@@ -153,18 +153,22 @@ func Load(service string) (Config, error) {
 		}
 		c.Pools[name] = int32(size)
 	}
-	for key, dst := range map[string]*time.Duration{
-		"CONNECT_TIMEOUT":           &c.ConnectTimeout,
-		"SHUTDOWN_TIMEOUT":          &c.ShutdownTimeout,
-		"HTTP_READ_TIMEOUT":         &c.ReadTimeout,
-		"PROXY_TIMEOUT":             &c.ProxyTimeout,
-		"RABBITMQ_RECONNECT_MAX":    &c.RabbitMQReconnectMax,
-		"JWT_ACCESS_TTL":            &c.JWTAccessTTL,
-		"JWT_CLOCK_SKEW":            &c.JWTClockSkew,
-		"EVAL_CLEANUP_INTERVAL":     &c.EvalCleanupInterval,
-		"JWKS_REFRESH_INTERVAL":     &c.JWKSRefreshInterval,
-		"JWKS_UNKNOWN_KEY_COOLDOWN": &c.JWKSUnknownKeyCooldown,
-	} {
+	durations := map[string]*time.Duration{"CONNECT_TIMEOUT": &c.ConnectTimeout, "SHUTDOWN_TIMEOUT": &c.ShutdownTimeout}
+	if c.HTTPAddr != "" {
+		durations["HTTP_READ_TIMEOUT"], durations["PROXY_TIMEOUT"] = &c.ReadTimeout, &c.ProxyTimeout
+	}
+	if c.RabbitMQURL != "" {
+		durations["RABBITMQ_RECONNECT_MAX"] = &c.RabbitMQReconnectMax
+	}
+	if service == "gateway" {
+		durations["JWT_ACCESS_TTL"], durations["JWT_CLOCK_SKEW"] = &c.JWTAccessTTL, &c.JWTClockSkew
+		durations["EVAL_CLEANUP_INTERVAL"] = &c.EvalCleanupInterval
+	}
+	if c.JWKSURL != "" {
+		durations["JWT_CLOCK_SKEW"] = &c.JWTClockSkew
+		durations["JWKS_REFRESH_INTERVAL"], durations["JWKS_UNKNOWN_KEY_COOLDOWN"] = &c.JWKSRefreshInterval, &c.JWKSUnknownKeyCooldown
+	}
+	for key, dst := range durations {
 		d, err := Duration(key, *dst)
 		if err != nil {
 			return Config{}, err
@@ -175,28 +179,48 @@ func Load(service string) (Config, error) {
 }
 
 func PositiveInt(key string, fallback int) (int, error) {
-	s := os.Getenv(key)
-	if s == "" {
-		return fallback, nil
-	}
-	n, err := strconv.ParseInt(s, 10, 32)
-	if err != nil || n <= 0 {
-		return 0, fmt.Errorf("%s must be a positive integer", key)
-	}
-	return int(n), nil
+	return parse(key, fallback, "a positive integer", parseInt, func(n int) bool { return n > 0 })
+}
+
+func NonNegativeInt(key string, fallback int) (int, error) {
+	return parse(key, fallback, "a non-negative integer", parseInt, func(n int) bool { return n >= 0 })
 }
 
 func Duration(key string, fallback time.Duration) (time.Duration, error) {
+	return parse(key, fallback, "a positive duration", time.ParseDuration, func(d time.Duration) bool { return d > 0 })
+}
+
+func NonNegativeDuration(key string, fallback time.Duration) (time.Duration, error) {
+	return parse(key, fallback, "a non-negative duration", time.ParseDuration, func(d time.Duration) bool { return d >= 0 })
+}
+
+func PositiveFloat(key string, fallback float64) (float64, error) {
+	return parse(key, fallback, "a positive number", parseFloat, func(f float64) bool { return f > 0 && !math.IsInf(f, 0) })
+}
+
+func Probability(key string, fallback float64) (float64, error) {
+	return parse(key, fallback, "between 0 and 1", parseFloat, func(f float64) bool { return f >= 0 && f <= 1 })
+}
+
+func parse[T any](key string, fallback T, want string, read func(string) (T, error), valid func(T) bool) (T, error) {
 	s := os.Getenv(key)
 	if s == "" {
 		return fallback, nil
 	}
-	d, err := time.ParseDuration(s)
-	if err != nil || d <= 0 {
-		return 0, fmt.Errorf("%s must be a positive duration", key)
+	v, err := read(s)
+	if err != nil || !valid(v) {
+		var zero T
+		return zero, fmt.Errorf("%s must be %s", key, want)
 	}
-	return d, nil
+	return v, nil
 }
+
+func parseInt(s string) (int, error) {
+	n, err := strconv.ParseInt(s, 10, 32)
+	return int(n), err
+}
+
+func parseFloat(s string) (float64, error) { return strconv.ParseFloat(s, 64) }
 
 func Bool(key string, fallback bool) (bool, error) {
 	s := os.Getenv(key)

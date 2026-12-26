@@ -6,6 +6,7 @@ import (
 	"slices"
 	"time"
 
+	"blinkut/internal/postgres"
 	"blinkut/internal/resilience"
 	"blinkut/internal/telemetry"
 	inventorydb "blinkut/services/inventory/db/generated"
@@ -67,7 +68,7 @@ func (s *reserver) reserve(ctx context.Context, userID uuid.UUID, key string, re
 		targets = []string{""} // An existing hold is still judged.
 	}
 	needsAdmission, err := inventorydb.New(s.pool).NeedsAdmission(resilience.ReadOnly(ctx),
-		inventorydb.NeedsAdmissionParams{ProductID: req.ProductID, UserID: pgUUID(userID)})
+		inventorydb.NeedsAdmissionParams{ProductID: req.ProductID, UserID: postgres.UUID(userID)})
 	if err != nil {
 		return res, err
 	}

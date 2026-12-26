@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"blinkut/internal/postgres"
 	checkoutdb "blinkut/services/checkout/db/generated"
 
 	"github.com/google/uuid"
@@ -19,8 +20,6 @@ const (
 	orderStatusConfirmed     = "CONFIRMED"
 	orderStatusExpired       = "EXPIRED"
 	orderStatusCancelled     = "CANCELLED"
-	orderStatusRefundPending = "REFUND_PENDING"
-	orderStatusRefunded      = "REFUNDED"
 )
 
 type orderSnapshot struct {
@@ -54,10 +53,10 @@ type orderView struct {
 
 func createProvisionalOrder(ctx context.Context, q *checkoutdb.Queries, orderID, userID, reservationID, attemptID uuid.UUID) error {
 	return q.InsertProvisionalOrder(ctx, checkoutdb.InsertProvisionalOrderParams{
-		ID:            pgUUID(orderID),
-		UserID:        pgUUID(userID),
-		ReservationID: pgUUID(reservationID),
-		AttemptID:     pgUUID(attemptID),
+		ID:            postgres.UUID(orderID),
+		UserID:        postgres.UUID(userID),
+		ReservationID: postgres.UUID(reservationID),
+		AttemptID:     postgres.UUID(attemptID),
 	})
 }
 
@@ -68,15 +67,15 @@ func saveOrderBindSnapshot(ctx context.Context, q *checkoutdb.Queries, order che
 	if order.EventVersion == 0 {
 		v, err := q.SaveOrderSnapshotOnFirstBind(ctx, checkoutdb.SaveOrderSnapshotOnFirstBindParams{
 			ID:                   order.ID,
-			StoreID:              pgText(snap.StoreID),
-			ProductID:            pgText(snap.ProductID),
-			ProductName:          pgText(snap.ProductName),
-			Qty:                  pgInt8(snap.Qty),
-			UnitPrice:            pgInt8(snap.UnitPrice),
-			PriceVersion:         pgInt8(snap.PriceVersion),
-			Amount:               pgInt8(snap.Amount),
+			StoreID:              postgres.Text(snap.StoreID),
+			ProductID:            postgres.Text(snap.ProductID),
+			ProductName:          postgres.Text(snap.ProductName),
+			Qty:                  postgres.Int8(snap.Qty),
+			UnitPrice:            postgres.Int8(snap.UnitPrice),
+			PriceVersion:         postgres.Int8(snap.PriceVersion),
+			Amount:               postgres.Int8(snap.Amount),
 			Currency:             snap.Currency,
-			ReservationExpiresAt: pgTimestamptz(snap.ReservationExpiresAt),
+			ReservationExpiresAt: postgres.Timestamptz(snap.ReservationExpiresAt),
 		})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return 0, false, errLeaseLost
@@ -85,15 +84,15 @@ func saveOrderBindSnapshot(ctx context.Context, q *checkoutdb.Queries, order che
 	}
 	n, err := q.UpdateOrderSnapshot(ctx, checkoutdb.UpdateOrderSnapshotParams{
 		ID:                   order.ID,
-		StoreID:              pgText(snap.StoreID),
-		ProductID:            pgText(snap.ProductID),
-		ProductName:          pgText(snap.ProductName),
-		Qty:                  pgInt8(snap.Qty),
-		UnitPrice:            pgInt8(snap.UnitPrice),
-		PriceVersion:         pgInt8(snap.PriceVersion),
-		Amount:               pgInt8(snap.Amount),
+		StoreID:              postgres.Text(snap.StoreID),
+		ProductID:            postgres.Text(snap.ProductID),
+		ProductName:          postgres.Text(snap.ProductName),
+		Qty:                  postgres.Int8(snap.Qty),
+		UnitPrice:            postgres.Int8(snap.UnitPrice),
+		PriceVersion:         postgres.Int8(snap.PriceVersion),
+		Amount:               postgres.Int8(snap.Amount),
 		Currency:             snap.Currency,
-		ReservationExpiresAt: pgTimestamptz(snap.ReservationExpiresAt),
+		ReservationExpiresAt: postgres.Timestamptz(snap.ReservationExpiresAt),
 	})
 	if err != nil {
 		return 0, false, err
@@ -106,8 +105,8 @@ func saveOrderBindSnapshot(ctx context.Context, q *checkoutdb.Queries, order che
 
 func transitionOrderToPending(ctx context.Context, q *checkoutdb.Queries, orderID, attemptID uuid.UUID) error {
 	n, err := q.TransitionOrderToPending(ctx, checkoutdb.TransitionOrderToPendingParams{
-		ID:        pgUUID(orderID),
-		AttemptID: pgUUID(attemptID),
+		ID:        postgres.UUID(orderID),
+		AttemptID: postgres.UUID(attemptID),
 	})
 	if err != nil {
 		return err
@@ -119,7 +118,7 @@ func transitionOrderToPending(ctx context.Context, q *checkoutdb.Queries, orderI
 }
 
 func deleteProvisionalOrder(ctx context.Context, q *checkoutdb.Queries, orderID uuid.UUID) error {
-	n, err := q.DeleteProvisionalOrder(ctx, pgUUID(orderID))
+	n, err := q.DeleteProvisionalOrder(ctx, postgres.UUID(orderID))
 	if err != nil {
 		return err
 	}
@@ -131,8 +130,8 @@ func deleteProvisionalOrder(ctx context.Context, q *checkoutdb.Queries, orderID 
 
 func getOrderForCustomer(ctx context.Context, q *checkoutdb.Queries, orderID, userID uuid.UUID) (orderView, error) {
 	row, err := q.GetOrderForCustomer(ctx, checkoutdb.GetOrderForCustomerParams{
-		ID:     pgUUID(orderID),
-		UserID: pgUUID(userID),
+		ID:     postgres.UUID(orderID),
+		UserID: postgres.UUID(userID),
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return orderView{}, errOrderNotFound

@@ -9,12 +9,12 @@ import (
 	"time"
 
 	"blinkut/internal/events"
+	"blinkut/internal/postgres"
 	"blinkut/internal/projector"
 	"blinkut/internal/snapshot"
 	inventorydb "blinkut/services/inventory/db/generated"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
 )
 
 // recoverProducts replaces the product projection as a whole, starting from
@@ -56,7 +56,7 @@ func (s *productStaging) Replace(ctx context.Context, tx pgx.Tx, started time.Ti
 	if err := q.LockProductProjection(ctx); err != nil {
 		return err
 	}
-	if err := q.ClearProductProjection(ctx, pgtype.Timestamptz{Time: started, Valid: true}); err != nil {
+	if err := q.ClearProductProjection(ctx, postgres.Timestamptz(started)); err != nil {
 		return err
 	}
 	return s.Apply(ctx, tx)

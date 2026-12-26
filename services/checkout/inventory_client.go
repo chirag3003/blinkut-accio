@@ -12,6 +12,7 @@ import (
 
 	"blinkut/internal/auth"
 	"blinkut/internal/resilience"
+	"blinkut/internal/service"
 
 	"github.com/google/uuid"
 )
@@ -46,7 +47,7 @@ type bindInventoryResponse struct {
 
 // bindRejection wraps a definitive rejection returned by Inventory.
 type bindRejection struct {
-	err *rejection
+	err *service.Rejection
 }
 
 func (e *bindRejection) Error() string { return e.err.Error() }
@@ -146,7 +147,7 @@ func (c *inventoryClient) bindReservation(ctx context.Context, resID, userID, or
 		case http.StatusNotFound:
 			return &bindRejection{err: errReservationNotFound}
 		case http.StatusBadRequest:
-			return &bindRejection{err: errInvalidRequest}
+			return &bindRejection{err: service.ErrInvalidRequest}
 		case http.StatusConflict:
 			var body struct {
 				Code string `json:"code"`

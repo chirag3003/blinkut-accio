@@ -53,7 +53,7 @@ func main() {
 	defer pool.Close()
 
 	next := productState{
-		name: *name, brand: pgText(*brand), image: pgText(*image), description: pgText(*description),
+		name: *name, brand: postgres.TextOrNull(*brand), image: postgres.TextOrNull(*image), description: postgres.TextOrNull(*description),
 		quantity: *packSize, unit: *unit, sellingPrice: *price, mrp: *mrp, flash: *flash, active: *active,
 	}
 	set := make(map[string]bool)
@@ -216,14 +216,10 @@ func insertProductEvent(ctx context.Context, q *catalogdb.Queries, productID str
 		return err
 	}
 	return q.InsertOutboxEvent(ctx, catalogdb.InsertOutboxEventParams{
-		EventID: pgtype.UUID{Bytes: env.EventID, Valid: true}, AggregateType: env.AggregateType,
+		EventID: postgres.UUID(env.EventID), AggregateType: env.AggregateType,
 		AggregateID: env.AggregateID, AggregateVersion: env.AggregateVersion, EventType: env.EventType,
 		RoutingKey: events.RoutingProductUpdated, Payload: payload,
 	})
-}
-
-func pgText(s string) pgtype.Text {
-	return pgtype.Text{String: s, Valid: s != ""}
 }
 
 func textPtr(t pgtype.Text) *string {

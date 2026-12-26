@@ -8,7 +8,6 @@ import (
 	"time"
 
 	"blinkut/internal/events"
-	"blinkut/internal/postgres"
 	"blinkut/internal/rabbitmq"
 
 	"github.com/google/uuid"
@@ -19,11 +18,7 @@ import (
 func TestCatalogProjectorFailover(t *testing.T) {
 	s := NewStack(t)
 	proxy := NewBrokerProxy(t, s)
-	pool, err := postgres.Open(t.Context(), s.DatabaseURL, 4)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
+	pool := testPool(t, s)
 
 	const store = "projector-store"
 	inventory := s.Start(t, "inventory", InternalAuthEnv()...)

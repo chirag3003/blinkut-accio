@@ -6,7 +6,9 @@ import (
 
 	"blinkut/internal/events"
 	"blinkut/internal/geodiscovery"
+	"blinkut/internal/postgres"
 	"blinkut/internal/resilience"
+	"blinkut/internal/service"
 	inventorydb "blinkut/services/inventory/db/generated"
 
 	"github.com/gofiber/fiber/v3"
@@ -36,12 +38,12 @@ func (h *cartHandler) revalidate(c fiber.Ctx) error {
 		Latitude  *float64 `json:"latitude"`
 		Longitude *float64 `json:"longitude"`
 	}
-	if err := decodeStrictJSON(c.Body(), &req); err != nil || req.Latitude == nil || req.Longitude == nil {
-		return respondError(c, errInvalidRequest)
+	if err := service.DecodeStrictJSON(c.Body(), &req); err != nil || req.Latitude == nil || req.Longitude == nil {
+		return respondError(c, service.ErrInvalidRequest)
 	}
 	at := geodiscovery.Coordinate{Latitude: *req.Latitude, Longitude: *req.Longitude}
 	if !at.Valid() {
-		return respondError(c, errInvalidRequest)
+		return respondError(c, service.ErrInvalidRequest)
 	}
 	ctx := c.Context()
 	owner := customerID(c)
@@ -50,7 +52,7 @@ func (h *cartHandler) revalidate(c fiber.Ctx) error {
 	if err != nil {
 		return respondError(c, err)
 	}
-	rows, err := inventorydb.New(h.pool).ListCartReservations(resilience.ReadOnly(ctx), pgUUID(owner))
+	rows, err := inventorydb.New(h.pool).ListCartReservations(resilience.ReadOnly(ctx), postgres.UUID(owner))
 	if err != nil {
 		return respondError(c, err)
 	}

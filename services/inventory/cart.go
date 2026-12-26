@@ -5,6 +5,7 @@ import (
 	"time"
 
 	"blinkut/internal/auth"
+	"blinkut/internal/postgres"
 	inventorydb "blinkut/services/inventory/db/generated"
 
 	"github.com/gofiber/fiber/v3"
@@ -40,15 +41,13 @@ type cartResponse struct {
 	ServerTime    time.Time  `json:"server_time"`
 }
 
-// customerID is safe after RequireCustomer, which verifies sub is a UUID.
 func customerID(c fiber.Ctx) uuid.UUID {
-	claims, _ := auth.ClaimsFromContext(c.Context())
-	id, _ := uuid.Parse(claims.Sub)
+	id, _ := auth.CustomerFromContext(c.Context())
 	return id
 }
 
 func (h *cartHandler) read(c fiber.Ctx) error {
-	rows, err := inventorydb.New(h.pool).ListCartReservations(c.Context(), pgUUID(customerID(c)))
+	rows, err := inventorydb.New(h.pool).ListCartReservations(c.Context(), postgres.UUID(customerID(c)))
 	if err != nil {
 		return respondError(c, err)
 	}

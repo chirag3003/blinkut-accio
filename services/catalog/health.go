@@ -59,14 +59,18 @@ func (v *healthView) broad() bool {
 	return v.unbounded || v.replacing || (!v.lostAt.IsZero() && time.Now().After(v.lostAt))
 }
 
-// newStockHealth reads CATALOG_UNKNOWN_AFTER and CATALOG_HEALTH_REFRESH.
+// newStockHealth reads CATALOG_UNKNOWN_AFTER, CATALOG_HEALTH_REFRESH and
+// CATALOG_HEALTH_TIMEOUT.
 func newStockHealth(pool *pgxpool.Pool) (*stockHealth, error) {
-	h := &stockHealth{pool: pool, timeout: 3 * time.Second, letters: make(map[[16]byte]stockFailure)}
+	h := &stockHealth{pool: pool, letters: make(map[[16]byte]stockFailure)}
 	var err error
 	if h.unknownAfter, err = config.Duration("CATALOG_UNKNOWN_AFTER", 10*time.Second); err != nil {
 		return nil, err
 	}
 	if h.refresh, err = config.Duration("CATALOG_HEALTH_REFRESH", 500*time.Millisecond); err != nil {
+		return nil, err
+	}
+	if h.timeout, err = config.Duration("CATALOG_HEALTH_TIMEOUT", 3*time.Second); err != nil {
 		return nil, err
 	}
 	meter := otel.Meter("blinkut")

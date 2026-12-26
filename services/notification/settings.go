@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"strconv"
 	"time"
 
 	"blinkut/internal/config"
@@ -12,11 +11,15 @@ import (
 
 type settings struct {
 	Prefetch          int
+	IngestTimeout     time.Duration
+	IngestRetryMin    time.Duration
+	IngestRetryMax    time.Duration
 	WorkerInterval    time.Duration
 	WorkerBatch       int
 	WorkerConcurrency int
 	Lease             time.Duration
 	DeliveryTimeout   time.Duration
+	SaveTimeout       time.Duration
 	MaxAttempts       int
 	RetryBase         time.Duration
 	RetryCap          time.Duration
@@ -38,11 +41,15 @@ var validMockModes = map[string]bool{
 func loadSettings() (settings, error) {
 	s := settings{
 		Prefetch:          10,
+		IngestTimeout:     5 * time.Second,
+		IngestRetryMin:    100 * time.Millisecond,
+		IngestRetryMax:    5 * time.Second,
 		WorkerInterval:    200 * time.Millisecond,
 		WorkerBatch:       25,
 		WorkerConcurrency: 25,
 		Lease:             30 * time.Second,
 		DeliveryTimeout:   5 * time.Second,
+		SaveTimeout:       5 * time.Second,
 		MaxAttempts:       8,
 		RetryBase:         time.Second,
 		RetryCap:          time.Minute,
@@ -54,9 +61,13 @@ func loadSettings() (settings, error) {
 	}
 	var err error
 	for key, dst := range map[string]*time.Duration{
+		"NOTIFICATION_INGEST_TIMEOUT":   &s.IngestTimeout,
+		"NOTIFICATION_INGEST_RETRY_MIN": &s.IngestRetryMin,
+		"NOTIFICATION_INGEST_RETRY_MAX": &s.IngestRetryMax,
 		"NOTIFICATION_WORKER_INTERVAL":  &s.WorkerInterval,
 		"NOTIFICATION_LEASE":            &s.Lease,
 		"NOTIFICATION_DELIVERY_TIMEOUT": &s.DeliveryTimeout,
+		"NOTIFICATION_SAVE_TIMEOUT":     &s.SaveTimeout,
 		"NOTIFICATION_RETRY_BASE":       &s.RetryBase,
 		"NOTIFICATION_RETRY_CAP":        &s.RetryCap,
 	} {
@@ -83,47 +94,20 @@ func loadSettings() (settings, error) {
 		}
 		s.MockMode = mode
 	}
-	if s.MockMinDelay, err = nonNegativeDuration("MOCK_NOTIFICATION_MIN_DELAY", s.MockMinDelay); err != nil {
+	if s.MockMinDelay, err = config.NonNegativeDuration("MOCK_NOTIFICATION_MIN_DELAY", s.MockMinDelay); err != nil {
 		return settings{}, err
 	}
-	if s.MockMaxDelay, err = nonNegativeDuration("MOCK_NOTIFICATION_MAX_DELAY", s.MockMaxDelay); err != nil {
+	if s.MockMaxDelay, err = config.NonNegativeDuration("MOCK_NOTIFICATION_MAX_DELAY", s.MockMaxDelay); err != nil {
 		return settings{}, err
 	}
 	if s.MockMaxDelay < s.MockMinDelay {
 		return settings{}, errors.New("MOCK_NOTIFICATION_MAX_DELAY must be at least MOCK_NOTIFICATION_MIN_DELAY")
 	}
-	if raw := os.Getenv("MOCK_NOTIFICATION_FAILURE_RATE"); raw != "" {
-		s.MockFailureRate, err = strconv.ParseFloat(raw, 64)
-		if err != nil || !(s.MockFailureRate >= 0 && s.MockFailureRate <= 1) {
-			return settings{}, errors.New("MOCK_NOTIFICATION_FAILURE_RATE must be between 0 and 1")
-		}
+	if s.MockFailureRate, err = config.Probability("MOCK_NOTIFICATION_FAILURE_RATE", s.MockFailureRate); err != nil {
+		return settings{}, err
 	}
-	if s.MockFailFirst, err = nonNegativeInt("MOCK_NOTIFICATION_FAIL_FIRST", s.MockFailFirst); err != nil {
+	if s.MockFailFirst, err = config.NonNegativeInt("MOCK_NOTIFICATION_FAIL_FIRST", s.MockFailFirst); err != nil {
 		return settings{}, err
 	}
 	return s, nil
-}
-
-func nonNegativeDuration(key string, fallback time.Duration) (time.Duration, error) {
-	raw := os.Getenv(key)
-	if raw == "" {
-		return fallback, nil
-	}
-	d, err := time.ParseDuration(raw)
-	if err != nil || d < 0 {
-		return 0, fmt.Errorf("%s must be a non-negative duration", key)
-	}
-	return d, nil
-}
-
-func nonNegativeInt(key string, fallback int) (int, error) {
-	raw := os.Getenv(key)
-	if raw == "" {
-		return fallback, nil
-	}
-	n, err := strconv.ParseInt(raw, 10, 32)
-	if err != nil || n < 0 {
-		return 0, fmt.Errorf("%s must be a non-negative integer", key)
-	}
-	return int(n), nil
 }

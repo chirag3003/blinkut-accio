@@ -4,6 +4,9 @@ import (
 	"context"
 	"errors"
 
+	"blinkut/internal/postgres"
+	"blinkut/internal/resilience"
+	"blinkut/internal/service"
 	"blinkut/internal/telemetry"
 	checkoutdb "blinkut/services/checkout/db/generated"
 
@@ -41,16 +44,16 @@ func (w *outcomeWorker) confirmPayment(ctx context.Context, s checkoutdb.ClaimCo
 	if err == nil || ctx.Err() != nil || errors.Is(err, errLeaseLost) {
 		return
 	}
-	var conflict *rejection
+	var conflict *service.Rejection
 	if errors.As(err, &conflict) {
-		w.refuseConfirmation(ctx, s, conflict.code)
+		w.refuseConfirmation(ctx, s, conflict.Code)
 		return
 	}
 	// Inventory may already have committed, so only the same command can tell.
 	reason := "confirmation uncertain"
 	_, retryErr := checkoutdb.New(w.pool).RetryConfirmation(ctx, checkoutdb.RetryConfirmationParams{
-		ID: s.ID, Owner: s.LeaseOwner, LastError: pgText(reason),
-		Delay: backoff(w.retryBase, w.retryCap, s.RetryCount).Seconds(),
+		ID: s.ID, Owner: s.LeaseOwner, LastError: postgres.Text(reason),
+		Delay: resilience.Backoff(w.retryBase, w.retryCap, s.RetryCount).Seconds(),
 	})
 	telemetry.Logger(ctx).Warn("confirmation deferred", "reason", reason, "retry_saved", retryErr == nil)
 }
@@ -59,7 +62,7 @@ func (w *outcomeWorker) confirmPayment(ctx context.Context, s checkoutdb.ClaimCo
 // can never be sold. The refund worker takes over from here.
 func (w *outcomeWorker) refuseConfirmation(ctx context.Context, s checkoutdb.ClaimConfirmationsRow, code string) {
 	n, err := checkoutdb.New(w.pool).BeginCompensation(ctx, checkoutdb.BeginCompensationParams{
-		ID: s.ID, Owner: s.LeaseOwner, Reason: pgText(code),
+		ID: s.ID, Owner: s.LeaseOwner, Reason: postgres.Text(code),
 	})
 	telemetry.Logger(ctx).Warn("captured payment cannot be fulfilled",
 		"order_id", uuid.UUID(s.OrderID.Bytes), "reason", code, "saved", err == nil && n == 1)

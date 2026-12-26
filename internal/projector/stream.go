@@ -1,10 +1,10 @@
 package projector
 
 import (
+	"blinkut/internal/resilience"
 	"context"
 	"errors"
 	"log/slog"
-	"math/rand/v2"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -194,8 +194,7 @@ func (r *Runner) flush(ctx context.Context, db *pgx.Conn, checkpoint int64, deli
 // persist commits the batch, retrying a failure for as long as the session
 // lasts. Nothing later is processed before this batch is committed.
 func (r *Runner) persist(ctx context.Context, db *pgx.Conn, b Batch, letters []deadLetter, end int64) error {
-	delay := r.settings.RetryMin
-	for {
+	for retries := int32(0); ; retries++ {
 		// A shutdown lets this attempt finish, but starts no further one.
 		attempt, cancel := context.WithTimeout(context.WithoutCancel(ctx), r.settings.DBTimeout)
 		err := r.commit(attempt, db, b, letters, end)
@@ -213,8 +212,7 @@ func (r *Runner) persist(ctx context.Context, db *pgx.Conn, b Batch, letters []d
 		select {
 		case <-ctx.Done():
 			return err
-		case <-time.After(delay/2 + rand.N(delay/2+1)):
+		case <-time.After(resilience.Backoff(r.settings.RetryMin, r.settings.RetryMax, retries)):
 		}
-		delay = min(delay*2, r.settings.RetryMax)
 	}
 }

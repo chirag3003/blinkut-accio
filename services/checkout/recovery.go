@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"blinkut/internal/config"
+	"blinkut/internal/postgres"
 	"blinkut/internal/telemetry"
 	checkoutdb "blinkut/services/checkout/db/generated"
 
@@ -46,7 +47,7 @@ func newRecoveryWorker(svc *checkoutService) (*recoveryWorker, error) {
 }
 
 func (w *recoveryWorker) recoverSagas(ctx context.Context) error {
-	owner, ttl := pgUUID(uuid.New()), w.svc.saga.leaseTTL
+	owner, ttl := postgres.UUID(uuid.New()), w.svc.saga.leaseTTL
 	rows, err := checkoutdb.New(w.svc.pool).ClaimDueSagas(ctx, checkoutdb.ClaimDueSagasParams{
 		Owner: owner, Ttl: ttl.Seconds(), BatchSize: int32(w.batchSize),
 	})

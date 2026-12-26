@@ -108,7 +108,7 @@ func (p *proxy) do(c fiber.Ctx, path string) error {
 		if errors.Is(err, fasthttp.ErrNoFreeConns) {
 			return resilience.Refuse(c)
 		}
-		return c.Status(503).JSON(fiber.Map{"code": "SERVICE_UNAVAILABLE"})
+		return errorResponse(c, 503, "SERVICE_UNAVAILABLE")
 	}
 	return nil
 }

@@ -1,14 +1,13 @@
 package main
 
 import (
+	"blinkut/internal/service"
 	"context"
 	"maps"
 	"net/url"
 	"slices"
 	"strings"
 	"time"
-
-	"blinkut/internal/telemetry"
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/jackc/pgx/v5/pgtype"
@@ -47,18 +46,17 @@ func (h *catalogHandler) storeProducts(threshold int64, defaultSize, maxSize int
 	return func(c fiber.Ctx) error {
 		storeID, err := url.PathUnescape(c.Params("storeId"))
 		if err != nil || !validStoreID(storeID) {
-			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"code": "INVALID_REQUEST"})
+			return service.RespondError(c, service.ErrInvalidRequest)
 		}
 		options, err := parseListingOptions(c.Queries(), defaultSize, maxSize)
 		if err != nil {
-			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"code": "INVALID_REQUEST"})
+			return service.RespondError(c, service.ErrInvalidRequest)
 		}
 		ctx, cancel := context.WithTimeout(c.Context(), timeout)
 		defer cancel()
 		listing, err := h.svc.listStoreProducts(ctx, storeID, threshold, options)
 		if err != nil {
-			telemetry.Logger(ctx).Error("store listing failed", "error", err)
-			return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{"code": "SERVICE_UNAVAILABLE"})
+			return service.RespondError(c, err)
 		}
 		return c.JSON(listing)
 	}

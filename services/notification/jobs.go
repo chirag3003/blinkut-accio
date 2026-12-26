@@ -9,9 +9,11 @@ import (
 	"strings"
 
 	"blinkut/internal/events"
+	"blinkut/internal/postgres"
 	notificationdb "blinkut/services/notification/db/generated"
 
 	"github.com/google/uuid"
+	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -29,6 +31,10 @@ var notifiableEventTypes = map[string]bool{
 	"OrderCancelled":  true,
 	"RefundInitiated": true,
 	"RefundCompleted": true,
+}
+
+func withTx(ctx context.Context, pool *pgxpool.Pool, fn func(*notificationdb.Queries) error) error {
+	return postgres.WithTx(ctx, pool, func(tx pgx.Tx) error { return fn(notificationdb.New(tx)) })
 }
 
 type validationError struct {
@@ -129,19 +135,19 @@ func ingestMessage(ctx context.Context, pool *pgxpool.Pool, raw []byte) (ingestR
 // existing job and succeed.
 func createDeliveryJob(ctx context.Context, q *notificationdb.Queries, ev parsedEvent) (bool, uuid.UUID, []notificationdb.SupersedeJobsRow, error) {
 	jobID := uuid.New()
-	orderID := pgUUID(ev.Data.OrderID)
+	orderID := postgres.UUID(ev.Data.OrderID)
 	if err := q.LockOrderDecisions(ctx, orderID); err != nil {
 		return false, uuid.Nil, nil, err
 	}
 	inserted, err := q.InsertDeliveryJob(ctx, notificationdb.InsertDeliveryJobParams{
-		ID:               pgUUID(jobID),
-		EventID:          pgUUID(ev.Envelope.EventID),
-		UserID:           pgUUID(ev.Data.UserID),
+		ID:               postgres.UUID(jobID),
+		EventID:          postgres.UUID(ev.Envelope.EventID),
+		UserID:           postgres.UUID(ev.Data.UserID),
 		Channel:          defaultChannel,
 		OrderID:          orderID,
 		AggregateVersion: ev.Envelope.AggregateVersion,
-		PaymentAttemptID: pgNullableUUID(ev.Data.PaymentAttemptID),
-		RefundID:         pgNullableText(ev.Data.RefundID),
+		PaymentAttemptID: postgres.NullableUUID(ev.Data.PaymentAttemptID),
+		RefundID:         postgres.NullableText(ev.Data.RefundID),
 		NotificationType: ev.Envelope.EventType,
 		Payload:          ev.Raw,
 	})
@@ -195,11 +201,11 @@ func quarantineMessage(ctx context.Context, pool *pgxpool.Pool, raw []byte, reas
 
 	var eventID pgtype.UUID
 	if parsed, err := uuid.Parse(partial.EventID); err == nil {
-		eventID = pgUUID(parsed)
+		eventID = postgres.UUID(parsed)
 	}
 	var eventType pgtype.Text
 	if partial.EventType != "" {
-		eventType = pgText(partial.EventType)
+		eventType = postgres.Text(partial.EventType)
 	}
 	dlID := uuid.New()
 	payload := raw
@@ -207,7 +213,7 @@ func quarantineMessage(ctx context.Context, pool *pgxpool.Pool, raw []byte, reas
 		payload = []byte{}
 	}
 	err := notificationdb.New(pool).InsertDeadLetterEvent(ctx, notificationdb.InsertDeadLetterEventParams{
-		ID:           pgUUID(dlID),
+		ID:           postgres.UUID(dlID),
 		EventID:      eventID,
 		EventType:    eventType,
 		ConsumerName: consumerName,

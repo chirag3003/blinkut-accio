@@ -2,11 +2,11 @@ package main
 
 import (
 	"context"
-	"math/rand/v2"
 	"sync"
 	"time"
 
 	"blinkut/internal/config"
+	"blinkut/internal/postgres"
 	"blinkut/internal/telemetry"
 	checkoutdb "blinkut/services/checkout/db/generated"
 
@@ -52,14 +52,6 @@ type retryPolicy struct{ base, cap time.Duration }
 
 func (w *outcomeWorker) retryPolicy() retryPolicy { return retryPolicy{w.retryBase, w.retryCap} }
 
-func backoff(base, cap time.Duration, retries int32) time.Duration {
-	delay := min(base, cap)
-	for ; retries > 0 && delay < cap; retries-- {
-		delay += min(delay, cap-delay)
-	}
-	return delay + time.Duration(rand.Float64()*float64(min(delay/4, cap-delay)))
-}
-
 func scan(ctx context.Context, interval time.Duration, run func(context.Context) error) {
 	tick := time.NewTicker(interval)
 	defer tick.Stop()
@@ -77,7 +69,7 @@ func scan(ctx context.Context, interval time.Duration, run func(context.Context)
 
 func (w *outcomeWorker) processReceipts(ctx context.Context) error {
 	rows, err := checkoutdb.New(w.pool).ClaimReceipts(ctx, checkoutdb.ClaimReceiptsParams{
-		Owner: pgUUID(uuid.New()), Ttl: w.lease.Seconds(), BatchSize: w.batch,
+		Owner: postgres.UUID(uuid.New()), Ttl: w.lease.Seconds(), BatchSize: w.batch,
 	})
 	if err != nil {
 		return err
@@ -91,7 +83,7 @@ func (w *outcomeWorker) processReceipts(ctx context.Context) error {
 }
 
 func (w *outcomeWorker) confirmPayments(ctx context.Context) error {
-	owner := pgUUID(uuid.New())
+	owner := postgres.UUID(uuid.New())
 	rows, err := checkoutdb.New(w.pool).ClaimConfirmations(ctx, checkoutdb.ClaimConfirmationsParams{
 		Owner: owner, Ttl: w.lease.Seconds(), BatchSize: w.batch,
 	})

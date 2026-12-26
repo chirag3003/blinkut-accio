@@ -3,10 +3,9 @@ package main
 import (
 	"context"
 	"errors"
-	"os"
-	"strconv"
 	"time"
 
+	"blinkut/internal/postgres"
 	"blinkut/internal/telemetry"
 	checkoutdb "blinkut/services/checkout/db/generated"
 
@@ -19,25 +18,12 @@ var (
 	errRefundRefused = errors.New("provider has no such captured payment")
 )
 
-// loadRefundFailures reads how often each refund fails before it succeeds.
-func loadRefundFailures() (int32, error) {
-	value := os.Getenv("MOCK_REFUND_FAILURES")
-	if value == "" {
-		return 0, nil
-	}
-	n, err := strconv.ParseUint(value, 10, 31)
-	if err != nil {
-		return 0, errors.New("MOCK_REFUND_FAILURES must be a whole number, 0 or more")
-	}
-	return int32(n), nil
-}
-
 // requestRefund refunds a captured payment in full. A repeated key returns the
 // refund it created, and starts it again only if it had failed.
 func (p *mockProvider) requestRefund(ctx context.Context, key, paymentID string, amount int64) (checkoutdb.CheckoutMockRefund, error) {
 	refund, err := checkoutdb.New(p.pool).RequestMockRefund(ctx, checkoutdb.RequestMockRefundParams{
 		RefundID: "ref_" + uuid.NewString(), RefundKey: key, PaymentID: paymentID, Amount: amount,
-		ResolvesAt: pgTimestamptz(time.Now().Add(p.delay())), CorrelationID: telemetry.CorrelationID(ctx),
+		ResolvesAt: postgres.Timestamptz(time.Now().Add(p.delay())), CorrelationID: telemetry.CorrelationID(ctx),
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		err = errRefundRefused

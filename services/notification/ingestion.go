@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"blinkut/internal/rabbitmq"
+	"blinkut/internal/resilience"
 	"blinkut/internal/telemetry"
 
 	"github.com/google/uuid"
@@ -14,12 +15,6 @@ import (
 	amqp "github.com/rabbitmq/amqp091-go"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
-)
-
-const (
-	dbRetryMin    = 100 * time.Millisecond
-	dbRetryMax    = 5 * time.Second
-	ingestTimeout = 5 * time.Second
 )
 
 type ingestor struct {
@@ -73,9 +68,8 @@ func (i *ingestor) consume(ctx context.Context, conn *amqp.Connection) error {
 // before acknowledging the AMQP delivery. If PostgreSQL is unavailable, it
 // pauses consumption without ACK until the database recovers or the channel/ctx ends.
 func (i *ingestor) handleDelivery(ctx context.Context, d amqp.Delivery, chClosed <-chan *amqp.Error) error {
-	delay := dbRetryMin
-	for {
-		attemptCtx, cancel := context.WithTimeout(ctx, ingestTimeout)
+	for retries := int32(0); ; retries++ {
+		attemptCtx, cancel := context.WithTimeout(ctx, i.cfg.IngestTimeout)
 		res, err := ingestMessage(attemptCtx, i.pool, d.Body)
 		cancel()
 		if err == nil {
@@ -85,6 +79,7 @@ func (i *ingestor) handleDelivery(ctx context.Context, d amqp.Delivery, chClosed
 		if ctx.Err() != nil {
 			return nil
 		}
+		delay := resilience.Backoff(i.cfg.IngestRetryMin, i.cfg.IngestRetryMax, retries)
 		slog.Error("notification ingestion paused; database unavailable",
 			"error", err, "retry_in", delay.String())
 		select {
@@ -97,7 +92,6 @@ func (i *ingestor) handleDelivery(ctx context.Context, d amqp.Delivery, chClosed
 			return amqp.ErrClosed
 		case <-time.After(delay):
 		}
-		delay = min(delay*2, dbRetryMax)
 	}
 }
 

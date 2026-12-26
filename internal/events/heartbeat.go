@@ -37,5 +37,5 @@ func NewInventoryHeartbeat(version int64, data InventoryHeartbeatData, occurredA
 		return Envelope{}, err
 	}
 	return newEnvelope("InventoryHeartbeat", "inventory", HeartbeatAggregate, json.RawMessage(`"inventory"`),
-		version, "", nil, occurredAt, raw), nil
+		version, "", occurredAt, raw), nil
 }

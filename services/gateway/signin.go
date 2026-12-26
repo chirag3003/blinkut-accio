@@ -11,6 +11,7 @@ import (
 
 	"blinkut/internal/auth"
 	"blinkut/internal/config"
+	"blinkut/internal/telemetry"
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -120,6 +121,11 @@ func (s *signIn) register(app *fiber.App) {
 	app.Post("/api/auth/refresh", s.refresh)
 	app.Post("/api/auth/logout", s.requireCustomer, s.logout)
 	app.Post("/api/auth/logout-all", s.requireCustomer, s.logoutAll)
+}
+
+func unavailable(c fiber.Ctx, message string, err error) error {
+	telemetry.Logger(c.Context()).Error(message, "error", err)
+	return errorResponse(c, fiber.StatusServiceUnavailable, "SERVICE_UNAVAILABLE")
 }
 
 func errorResponse(c fiber.Ctx, status int, code string) error {

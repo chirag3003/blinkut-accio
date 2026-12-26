@@ -5,6 +5,7 @@ import (
 	"errors"
 	"time"
 
+	"blinkut/internal/service"
 	inventorydb "blinkut/services/inventory/db/generated"
 
 	"github.com/gofiber/fiber/v3"
@@ -41,23 +42,23 @@ type handoffHandler struct {
 func (h *handoffHandler) bind(c fiber.Ctx) error {
 	resID, err := uuid.Parse(c.Params("id"))
 	if err != nil {
-		return respondError(c, errInvalidRequest)
+		return respondError(c, service.ErrInvalidRequest)
 	}
 	var req bindRequest
-	if err := decodeStrictJSON(c.Body(), &req); err != nil || hasNullField(c.Body()) {
-		return respondError(c, errInvalidRequest)
+	if err := service.DecodeStrictJSON(c.Body(), &req); err != nil || service.HasNullField(c.Body()) {
+		return respondError(c, service.ErrInvalidRequest)
 	}
 	userID, err := uuid.Parse(req.UserID)
 	if err != nil {
-		return respondError(c, errInvalidRequest)
+		return respondError(c, service.ErrInvalidRequest)
 	}
 	orderID, err := uuid.Parse(req.OrderID)
 	if err != nil {
-		return respondError(c, errInvalidRequest)
+		return respondError(c, service.ErrInvalidRequest)
 	}
 	attemptID, err := uuid.Parse(req.PaymentAttemptID)
 	if err != nil {
-		return respondError(c, errInvalidRequest)
+		return respondError(c, service.ErrInvalidRequest)
 	}
 
 	res, err := h.bindReservation(c.Context(), resID, userID, orderID, attemptID)

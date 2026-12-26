@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"blinkut/internal/geodiscovery"
-	"blinkut/internal/postgres"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -30,11 +29,7 @@ func locationBody(at, productID string, qty int) string {
 // next (about 5 km). Call it before Catalog starts, which indexes them.
 func seedStores(t *testing.T, s *Stack) {
 	t.Helper()
-	pool, err := postgres.Open(t.Context(), s.DatabaseURL, 1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer pool.Close()
+	pool := testPool(t, s)
 	if _, err := pool.Exec(t.Context(), `
 		INSERT INTO catalog.stores (id, name, latitude, longitude, service_radius_m, is_active)
 		VALUES ('near', 'Near', 12.9800, 77.6000, 3000, true),

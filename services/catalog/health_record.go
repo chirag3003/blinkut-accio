@@ -7,10 +7,10 @@ import (
 	"time"
 
 	"blinkut/internal/events"
+	"blinkut/internal/postgres"
 	catalogdb "blinkut/services/catalog/db/generated"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
 )
 
 type stockHeartbeat struct {
@@ -55,7 +55,7 @@ func (h *stockHealth) apply(ctx context.Context, q *catalogdb.Queries, beat stoc
 		beat.data.OldestUnpublishedAgeMS > h.unknownAfter.Milliseconds())
 	fresh, err := q.AdvanceStockHeartbeat(ctx, catalogdb.AdvanceStockHeartbeatParams{
 		Version:      beat.version,
-		OccurredAt:   pgtype.Timestamptz{Time: beat.occurredAt, Valid: true},
+		OccurredAt:   postgres.Timestamptz(beat.occurredAt),
 		Unbounded:    unbounded,
 		FreshSeconds: h.unknownAfter.Seconds(),
 	})

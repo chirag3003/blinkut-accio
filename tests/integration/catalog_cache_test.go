@@ -10,10 +10,6 @@ import (
 	"testing"
 	"time"
 
-	"blinkut/internal/postgres"
-	"blinkut/internal/redis"
-
-	"github.com/jackc/pgx/v5/pgxpool"
 	goredis "github.com/redis/go-redis/v9"
 )
 
@@ -305,26 +301,6 @@ func TestCatalogCacheOutages(t *testing.T) {
 	if logs := catalog.Logs(t); !bytes.Contains(logs, []byte(`"circuit breaker changed state"`)) {
 		t.Fatal("the Redis breaker never opened")
 	}
-}
-
-func testRedis(t *testing.T, s *Stack) *goredis.Client {
-	t.Helper()
-	rdb, err := redis.Open(t.Context(), s.RedisURL, 2)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { rdb.Close() })
-	return rdb
-}
-
-func testPool(t *testing.T, s *Stack) *pgxpool.Pool {
-	t.Helper()
-	pool, err := postgres.Open(t.Context(), s.DatabaseURL, 4)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
-	return pool
 }
 
 // slowGet reads url with a long deadline. Status 0 means no answer.

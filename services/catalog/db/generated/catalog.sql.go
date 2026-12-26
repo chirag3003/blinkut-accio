@@ -118,16 +118,3 @@ func (q *Queries) InsertOutboxEvent(ctx context.Context, arg InsertOutboxEventPa
 	)
 	return err
 }
-
-const schemaExists = `-- name: SchemaExists :one
-SELECT EXISTS (
-    SELECT 1 FROM information_schema.schemata WHERE schema_name = 'catalog'
-)
-`
-
-func (q *Queries) SchemaExists(ctx context.Context) (bool, error) {
-	row := q.db.QueryRow(ctx, schemaExists)
-	var exists bool
-	err := row.Scan(&exists)
-	return exists, err
-}

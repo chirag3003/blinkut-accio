@@ -6,6 +6,7 @@ import (
 	"math/rand/v2"
 	"time"
 
+	"blinkut/internal/postgres"
 	notificationdb "blinkut/services/notification/db/generated"
 
 	"github.com/google/uuid"
@@ -65,7 +66,7 @@ func newMockProvider(pool *pgxpool.Pool, cfg settings) *mockProvider {
 }
 
 func (p *mockProvider) lookup(ctx context.Context, notificationID uuid.UUID) (deliveryReceipt, bool, error) {
-	row, err := notificationdb.New(p.pool).GetMockDelivery(ctx, pgUUID(notificationID))
+	row, err := notificationdb.New(p.pool).GetMockDelivery(ctx, postgres.UUID(notificationID))
 	if errors.Is(err, pgx.ErrNoRows) {
 		return deliveryReceipt{}, false, nil
 	}
@@ -95,12 +96,12 @@ func (p *mockProvider) send(ctx context.Context, req deliveryRequest) (deliveryR
 
 	q := notificationdb.New(p.pool)
 	row, err := q.InsertMockDelivery(ctx, notificationdb.InsertMockDeliveryParams{
-		NotificationID:    pgUUID(req.NotificationID),
-		UserID:            pgUUID(req.UserID),
+		NotificationID:    postgres.UUID(req.NotificationID),
+		UserID:            postgres.UUID(req.UserID),
 		Channel:           req.Channel,
 		NotificationType:  req.NotificationType,
 		Message:           req.Message,
-		ProviderMessageID: pgUUID(uuid.New()),
+		ProviderMessageID: postgres.UUID(uuid.New()),
 	})
 	if errors.Is(err, pgx.ErrNoRows) {
 		existing, found, lookupErr := p.lookup(ctx, req.NotificationID)

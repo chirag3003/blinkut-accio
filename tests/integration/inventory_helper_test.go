@@ -6,17 +6,13 @@ import (
 	"encoding/json"
 	"io"
 	"net/http"
-	"os"
 	"slices"
-	"sync"
 	"testing"
 	"time"
 
 	"blinkut/internal/events"
-	"blinkut/internal/postgres"
 
 	"github.com/jackc/pgx/v5/pgxpool"
-	"github.com/santhosh-tekuri/jsonschema/v6"
 )
 
 // roomy keeps load and race tests clear of load shedding, which resilience_test.go
@@ -39,11 +35,7 @@ type Sale struct {
 // Inventory replica.
 func StartSale(t *testing.T, s *Stack, replicas int, env ...string) *Sale {
 	t.Helper()
-	pool, err := postgres.Open(t.Context(), s.DatabaseURL, 4)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
+	pool := testPool(t, s)
 	key, _, _ := WriteTestKeyPEM(t, s.dir, "sale-key")
 	catalog := s.Start(t, "catalog", InternalAuthEnv()...)
 	sale := &Sale{Catalog: catalog, Pool: pool}
@@ -146,10 +138,15 @@ func CheckStock(t *testing.T, pool *pgxpool.Pool, storeID, productID string, see
 // each validated against docs/events.schema.json and its indexed metadata.
 func StockEvents(t *testing.T, pool *pgxpool.Pool, storeID, productID string) []events.Envelope {
 	t.Helper()
+	return outboxEvents(t, pool, `inventory.outbox_events
+		WHERE aggregate_type = 'stock' AND aggregate_id = jsonb_build_object('store_id', $1::text, 'product_id', $2::text)`, storeID, productID)
+}
+
+func outboxEvents(t *testing.T, pool *pgxpool.Pool, source string, args ...any) []events.Envelope {
+	t.Helper()
 	rows, err := pool.Query(t.Context(), `
-		SELECT payload, event_id::text, event_type, aggregate_version FROM inventory.outbox_events
-		WHERE aggregate_type = 'stock' AND aggregate_id = jsonb_build_object('store_id', $1::text, 'product_id', $2::text)
-		ORDER BY aggregate_version`, storeID, productID)
+		SELECT payload, event_id::text, event_type, aggregate_version FROM `+source+`
+		ORDER BY aggregate_version`, args...)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -178,42 +175,9 @@ func StockEvents(t *testing.T, pool *pgxpool.Pool, storeID, productID string) []
 	return out
 }
 
-var (
-	eventSchemaOnce sync.Once
-	eventSchema     *jsonschema.Schema
-	eventSchemaErr  error
-)
-
 func ValidateEvent(t *testing.T, payload []byte) {
 	t.Helper()
-	eventSchemaOnce.Do(func() {
-		f, err := os.Open("../../docs/events.schema.json")
-		if err != nil {
-			eventSchemaErr = err
-			return
-		}
-		defer f.Close()
-		doc, err := jsonschema.UnmarshalJSON(f)
-		if err != nil {
-			eventSchemaErr = err
-			return
-		}
-		c := jsonschema.NewCompiler()
-		c.AssertFormat()
-		if err := c.AddResource("events.schema.json", doc); err != nil {
-			eventSchemaErr = err
-			return
-		}
-		eventSchema, eventSchemaErr = c.Compile("events.schema.json")
-	})
-	if eventSchemaErr != nil {
-		t.Fatal(eventSchemaErr)
-	}
-	event, err := jsonschema.UnmarshalJSON(bytes.NewReader(payload))
-	if err != nil {
-		t.Fatal(err)
-	}
-	if err := eventSchema.Validate(event); err != nil {
+	if err := events.Validate(payload); err != nil {
 		t.Fatalf("event violates schema: %v\n%s", err, payload)
 	}
 }

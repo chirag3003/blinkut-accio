@@ -5,24 +5,24 @@ import (
 	"errors"
 	"time"
 
+	"blinkut/internal/postgres"
 	inventorydb "blinkut/services/inventory/db/generated"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
 )
 
 // lockLiveReservation locks and returns the customer's live hold on a product,
 // or pgx.ErrNoRows. Overdue is judged by the database clock after the lock.
 func lockLiveReservation(ctx context.Context, q *inventorydb.Queries, userID uuid.UUID, productID string) (inventorydb.LockLiveReservationRow, error) {
-	return q.LockLiveReservation(ctx, inventorydb.LockLiveReservationParams{UserID: pgUUID(userID), ProductID: productID})
+	return q.LockLiveReservation(ctx, inventorydb.LockLiveReservationParams{UserID: postgres.UUID(userID), ProductID: productID})
 }
 
 // endReservation moves a live reservation to a final status. ok is false if it
 // was no longer live, or onlyIfDue and not overdue. Only the caller that gets
 // true may move its units.
 func endReservation(ctx context.Context, q *inventorydb.Queries, id uuid.UUID, status string, onlyIfDue bool) (ended inventorydb.EndReservationRow, ok bool, err error) {
-	ended, err = q.EndReservation(ctx, inventorydb.EndReservationParams{ID: pgUUID(id), Status: status, OnlyIfDue: onlyIfDue})
+	ended, err = q.EndReservation(ctx, inventorydb.EndReservationParams{ID: postgres.UUID(id), Status: status, OnlyIfDue: onlyIfDue})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return ended, false, nil
 	}
@@ -44,8 +44,8 @@ type newReservation struct {
 func claimReservation(ctx context.Context, q *inventorydb.Queries, r newReservation) (id uuid.UUID, expiresAt time.Time, ok bool, err error) {
 	id = uuid.New()
 	deadline, err := q.ClaimReservation(ctx, inventorydb.ClaimReservationParams{
-		ID:           pgUUID(id),
-		UserID:       pgUUID(r.UserID),
+		ID:           postgres.UUID(id),
+		UserID:       postgres.UUID(r.UserID),
 		StoreID:      r.StoreID,
 		ProductID:    r.ProductID,
 		Qty:          r.Qty,
@@ -53,7 +53,7 @@ func claimReservation(ctx context.Context, q *inventorydb.Queries, r newReservat
 		PriceVersion: r.PriceVersion,
 		TtlSeconds:   r.TTL.Seconds(),
 	})
-	if isPgError(err, "23503") {
+	if postgres.IsError(err, "23503") {
 		// No stock row exists for this store and product.
 		return uuid.Nil, expiresAt, false, errInsufficientStock
 	}
@@ -66,28 +66,24 @@ func claimReservation(ctx context.Context, q *inventorydb.Queries, r newReservat
 // repriceReservation corrects the price of a hold claimed in this transaction.
 func repriceReservation(ctx context.Context, q *inventorydb.Queries, id uuid.UUID, price inventorydb.GetReservationPriceRow) error {
 	return q.RepriceReservation(ctx, inventorydb.RepriceReservationParams{
-		ID: pgUUID(id), UnitPrice: price.SellingPrice, PriceVersion: price.Version,
+		ID: postgres.UUID(id), UnitPrice: price.SellingPrice, PriceVersion: price.Version,
 	})
 }
 
 func lockReservationByID(ctx context.Context, q *inventorydb.Queries, id uuid.UUID) (inventorydb.LockReservationByIDRow, error) {
-	return q.LockReservationByID(ctx, pgUUID(id))
+	return q.LockReservationByID(ctx, postgres.UUID(id))
 }
 
 func transitionReservationToPaymentPending(ctx context.Context, q *inventorydb.Queries, id, userID, orderID, attemptID uuid.UUID, paymentTTL time.Duration) (time.Time, error) {
 	deadline, err := q.BindReservation(ctx, inventorydb.BindReservationParams{
-		ID:                pgUUID(id),
-		UserID:            pgUUID(userID),
-		OrderID:           pgUUID(orderID),
-		PaymentAttemptID:  pgUUID(attemptID),
+		ID:                postgres.UUID(id),
+		UserID:            postgres.UUID(userID),
+		OrderID:           postgres.UUID(orderID),
+		PaymentAttemptID:  postgres.UUID(attemptID),
 		PaymentTtlSeconds: paymentTTL.Seconds(),
 	})
 	if err != nil {
 		return time.Time{}, err
 	}
 	return deadline.Time, nil
-}
-
-func pgUUID(id uuid.UUID) pgtype.UUID {
-	return pgtype.UUID{Bytes: id, Valid: true}
 }

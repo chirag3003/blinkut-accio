@@ -1,8 +1,3 @@
--- name: SchemaExists :one
-SELECT EXISTS (
-    SELECT 1 FROM information_schema.schemata WHERE schema_name = 'catalog'
-);
-
 -- name: EnsureEvaluationStore :exec
 INSERT INTO catalog.stores (id, name, latitude, longitude, service_radius_m, is_active, is_evaluation)
 VALUES ($1, 'Evaluation Store', 0, 0, 0, TRUE, TRUE)

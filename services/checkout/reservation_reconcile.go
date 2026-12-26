@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 
+	"blinkut/internal/postgres"
+	"blinkut/internal/service"
 	"blinkut/internal/telemetry"
 	checkoutdb "blinkut/services/checkout/db/generated"
 
@@ -17,7 +19,7 @@ import (
 // covers events that the stream lost before Checkout read them. Every replica
 // runs it: closing is guarded by the order's status.
 func (w *outcomeWorker) closeLapsedOrders(ctx context.Context) error {
-	after := pgUUID(uuid.Nil)
+	after := postgres.UUID(uuid.Nil)
 	for {
 		orders, err := checkoutdb.New(w.pool).ListLapsedRetryableOrders(ctx, checkoutdb.ListLapsedRetryableOrdersParams{
 			After: after, Grace: w.interval.Seconds(), BatchSize: w.batch,
@@ -39,9 +41,9 @@ func (w *outcomeWorker) closeLapsedOrders(ctx context.Context) error {
 
 func (w *outcomeWorker) closeLapsedOrder(ctx context.Context, o checkoutdb.ListLapsedRetryableOrdersRow) error {
 	end, err := w.inventoryEnd(ctx, o.ReservationID, o.ID, o.CurrentAttemptID)
-	var refused *rejection
+	var refused *service.Rejection
 	if errors.As(err, &refused) {
-		telemetry.Logger(ctx).Warn("lapsed order could not be reconciled", "order_id", uuid.UUID(o.ID.Bytes), "reason", refused.code)
+		telemetry.Logger(ctx).Warn("lapsed order could not be reconciled", "order_id", uuid.UUID(o.ID.Bytes), "reason", refused.Code)
 		return nil
 	}
 	if err != nil || end.eventType == "" {

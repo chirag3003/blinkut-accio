@@ -7,6 +7,7 @@ import (
 	"net/netip"
 	"time"
 
+	"blinkut/internal/postgres"
 	authdb "blinkut/services/gateway/db/generated"
 
 	"github.com/google/uuid"
@@ -46,8 +47,8 @@ func (s *signIn) createSession(ctx context.Context, phone, userAgent, ip string)
 		CreatedAt:    now,
 		ExpiresAt:    now.Add(s.cfg.RefreshTTL),
 	}
-	nowTS := pgtype.Timestamptz{Time: now, Valid: true}
-	phoneText := pgtype.Text{String: phone, Valid: true}
+	nowTS := postgres.Timestamptz(now)
+	phoneText := postgres.Text(phone)
 
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -62,7 +63,7 @@ func (s *signIn) createSession(ctx context.Context, phone, userAgent, ip string)
 		status string
 	)
 	inserted, err := q.InsertCustomer(ctx, authdb.InsertCustomerParams{
-		ID: pgtype.UUID{Bytes: uuid.New(), Valid: true}, Phone: phoneText, Now: nowTS,
+		ID: postgres.UUID(uuid.New()), Phone: phoneText, Now: nowTS,
 	})
 	switch {
 	case err == nil:
@@ -87,14 +88,14 @@ func (s *signIn) createSession(ctx context.Context, phone, userAgent, ip string)
 	}
 
 	params := authdb.InsertSessionParams{
-		ID:               pgtype.UUID{Bytes: sess.SessionID, Valid: true},
+		ID:               postgres.UUID(sess.SessionID),
 		UserID:           userID,
 		RefreshTokenHash: refreshDigest,
 		CreatedAt:        nowTS,
-		ExpiresAt:        pgtype.Timestamptz{Time: sess.ExpiresAt, Valid: true},
+		ExpiresAt:        postgres.Timestamptz(sess.ExpiresAt),
 	}
 	if userAgent != "" {
-		params.UserAgent = pgtype.Text{String: truncateUTF8(userAgent, maxUserAgentLen), Valid: true}
+		params.UserAgent = postgres.Text(truncateUTF8(userAgent, maxUserAgentLen))
 	}
 	if addr, err := netip.ParseAddr(ip); err == nil {
 		params.IpAddress = &addr

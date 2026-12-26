@@ -132,3 +132,13 @@ func TestMissingInternalSecret(t *testing.T) {
 		}
 	})
 }
+
+func TestServiceIgnoresSettingsItDoesNotUse(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://localhost/db")
+	t.Setenv("RABBITMQ_URL", "amqp://localhost")
+	t.Setenv("PROXY_TIMEOUT", "soon")
+	t.Setenv("JWT_ACCESS_TTL", "soon")
+	if _, err := config.Load("notification"); err != nil {
+		t.Fatal(err)
+	}
+}

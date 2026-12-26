@@ -24,7 +24,6 @@ import (
 	inventorydb "blinkut/services/inventory/db/generated"
 
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -151,7 +150,7 @@ func seedCatalog(ctx context.Context, pool *pgxpool.Pool, p plan, corrID string,
 	}
 	for i := range seedCategories {
 		rows, err := q.InsertSeedCategory(ctx, catalogdb.InsertSeedCategoryParams{
-			ID: pgtype.UUID{Bytes: categoryID(i), Valid: true}, Name: seedCategories[i].name, ImageUrl: pgText(seedCategories[i].imageURL),
+			ID: postgres.UUID(categoryID(i)), Name: seedCategories[i].name, ImageUrl: postgres.TextOrNull(seedCategories[i].imageURL),
 		})
 		if err != nil {
 			return done, fmt.Errorf("insert categories: %w", err)
@@ -171,10 +170,10 @@ func seedCatalog(ctx context.Context, pool *pgxpool.Pool, p plan, corrID string,
 	for i := range p.productCount {
 		prod := seedProducts[i]
 		rows, err := q.InsertSeedProduct(ctx, catalogdb.InsertSeedProductParams{
-			ID: seedProductID(i), CategoryID: pgtype.UUID{Bytes: categoryID(prod.category), Valid: true},
-			Name: prod.name, Description: pgText(prod.name + " for the festival sale"), Brand: pgText(prod.brand),
+			ID: seedProductID(i), CategoryID: postgres.UUID(categoryID(prod.category)),
+			Name: prod.name, Description: postgres.TextOrNull(prod.name + " for the festival sale"), Brand: postgres.TextOrNull(prod.brand),
 			Quantity: prod.quantity, Unit: prod.unit, Mrp: prod.mrp, SellingPrice: prod.sellingPrice,
-			ImageUrl: pgText(fmt.Sprintf("/images/%s.webp", seedProductID(i))), IsFlashSale: prod.flash,
+			ImageUrl: postgres.TextOrNull(fmt.Sprintf("/images/%s.webp", seedProductID(i))), IsFlashSale: prod.flash,
 		})
 		if err != nil {
 			return done, fmt.Errorf("insert products: %w", err)
@@ -207,7 +206,7 @@ func insertProductEvent(ctx context.Context, q *catalogdb.Queries, id string, pr
 		return err
 	}
 	return q.InsertOutboxEvent(ctx, catalogdb.InsertOutboxEventParams{
-		EventID: pgtype.UUID{Bytes: env.EventID, Valid: true}, AggregateType: env.AggregateType,
+		EventID: postgres.UUID(env.EventID), AggregateType: env.AggregateType,
 		AggregateID: env.AggregateID, AggregateVersion: env.AggregateVersion, EventType: env.EventType,
 		RoutingKey: events.RoutingProductUpdated, Payload: payload,
 	})
@@ -284,7 +283,7 @@ func seedStockBatch(ctx context.Context, pool *pgxpool.Pool, batch []stockPair, 
 			return 0, err
 		}
 		outbox = append(outbox, inventorydb.InsertOutboxEventsParams{
-			EventID: pgtype.UUID{Bytes: env.EventID, Valid: true}, AggregateType: env.AggregateType,
+			EventID: postgres.UUID(env.EventID), AggregateType: env.AggregateType,
 			AggregateID: env.AggregateID, AggregateVersion: env.AggregateVersion, EventType: env.EventType,
 			RoutingKey: events.RoutingStockInitialized, Payload: payload,
 		})
@@ -298,10 +297,6 @@ func seedStockBatch(ctx context.Context, pool *pgxpool.Pool, batch []stockPair, 
 		}
 	}
 	return len(stock), tx.Commit(ctx)
-}
-
-func pgText(s string) pgtype.Text {
-	return pgtype.Text{String: s, Valid: s != ""}
 }
 
 func pgTextPtr(s string) *string {

@@ -1,13 +1,10 @@
 package main
 
 import (
-	"bytes"
-	"encoding/json"
-	"io"
 	"strings"
-	"unicode/utf8"
 
 	"blinkut/internal/auth"
+	"blinkut/internal/service"
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/google/uuid"
@@ -24,77 +21,40 @@ type checkoutHandler struct {
 }
 
 func (h *checkoutHandler) handleCheckout(c fiber.Ctx) error {
-	claims, _ := auth.ClaimsFromContext(c.Context())
-	userID, err := uuid.Parse(claims.Sub)
-	if err != nil {
-		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"code": "UNAUTHORIZED"})
-	}
+	userID, _ := auth.CustomerFromContext(c.Context())
 
 	key := c.Get("Idempotency-Key")
-	if strings.TrimSpace(key) == "" || len(key) > maxIdempotencyKeyBytes || !storable(key) {
-		return respondError(c, errInvalidRequest)
+	if strings.TrimSpace(key) == "" || len(key) > maxIdempotencyKeyBytes || !service.Storable(key) {
+		return service.RespondError(c, service.ErrInvalidRequest)
 	}
 
 	body := c.Body()
 	var req checkoutRequest
-	if err := decodeStrictJSON(body, &req); err != nil || hasNullField(body) {
-		return respondError(c, errInvalidRequest)
+	if err := service.DecodeStrictJSON(body, &req); err != nil || service.HasNullField(body) {
+		return service.RespondError(c, service.ErrInvalidRequest)
 	}
 	resID, err := uuid.Parse(req.ReservationID)
 	if err != nil {
-		return respondError(c, errInvalidRequest)
+		return service.RespondError(c, service.ErrInvalidRequest)
 	}
 
 	res, err := h.svc.checkout(c.Context(), userID, resID, key)
 	if err != nil {
-		return respondError(c, err)
+		return service.RespondError(c, err)
 	}
 	return c.JSON(res)
 }
 
 func (h *checkoutHandler) handleGetOrder(c fiber.Ctx) error {
-	claims, _ := auth.ClaimsFromContext(c.Context())
-	userID, err := uuid.Parse(claims.Sub)
-	if err != nil {
-		return c.Status(fiber.StatusUnauthorized).JSON(fiber.Map{"code": "UNAUTHORIZED"})
-	}
+	userID, _ := auth.CustomerFromContext(c.Context())
 	orderID, err := uuid.Parse(c.Params("id"))
 	if err != nil {
-		return respondError(c, errOrderNotFound)
+		return service.RespondError(c, errOrderNotFound)
 	}
 
 	order, err := h.svc.getOrder(c.Context(), userID, orderID)
 	if err != nil {
-		return respondError(c, err)
+		return service.RespondError(c, err)
 	}
 	return c.JSON(order)
-}
-
-func decodeStrictJSON(body []byte, dst any) error {
-	dec := json.NewDecoder(bytes.NewReader(body))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(dst); err != nil {
-		return err
-	}
-	if err := dec.Decode(&struct{}{}); err != io.EOF {
-		return io.ErrUnexpectedEOF
-	}
-	return nil
-}
-
-func hasNullField(object []byte) bool {
-	var fields map[string]json.RawMessage
-	if err := json.Unmarshal(object, &fields); err != nil {
-		return true
-	}
-	for _, value := range fields {
-		if string(value) == "null" {
-			return true
-		}
-	}
-	return false
-}
-
-func storable(s string) bool {
-	return utf8.ValidString(s) && !strings.ContainsRune(s, 0)
 }

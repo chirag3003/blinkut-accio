@@ -7,6 +7,8 @@ import (
 	"fmt"
 	"time"
 
+	"blinkut/internal/postgres"
+	"blinkut/internal/resilience"
 	"blinkut/internal/telemetry"
 	checkoutdb "blinkut/services/checkout/db/generated"
 
@@ -21,7 +23,6 @@ const (
 	stepPaymentInitiated   = "PAYMENT_INITIATED"
 	stepPaymentSucceeded   = "PAYMENT_SUCCEEDED"
 	stepInventoryConfirmed = "INVENTORY_CONFIRMED"
-	stepCompleted          = "COMPLETED"
 )
 
 type sagaLease struct {
@@ -50,14 +51,14 @@ func (s *checkoutSaga) claimCheckout(ctx context.Context, userID, resID uuid.UUI
 	err = withTx(ctx, s.pool, func(q *checkoutdb.Queries) error {
 		done, lease = nil, nil
 		if err := q.LockIdempotencyKey(ctx, checkoutdb.LockIdempotencyKeyParams{
-			UserID:         pgUUID(userID),
+			UserID:         postgres.UUID(userID),
 			IdempotencyKey: key,
 		}); err != nil {
 			return err
 		}
 
 		existingKey, err := q.GetIdempotencyKey(ctx, checkoutdb.GetIdempotencyKeyParams{
-			UserID:         pgUUID(userID),
+			UserID:         postgres.UUID(userID),
 			IdempotencyKey: key,
 		})
 		if err == nil {
@@ -89,7 +90,7 @@ func (s *checkoutSaga) claimCheckout(ctx context.Context, userID, resID uuid.UUI
 			owner := uuid.New()
 			n, err := q.ClaimSagaLease(ctx, checkoutdb.ClaimSagaLeaseParams{
 				ID:           saga.ID,
-				LeaseOwner:   pgUUID(owner),
+				LeaseOwner:   postgres.UUID(owner),
 				LeaseSeconds: s.leaseTTL.Seconds(),
 			})
 			if err != nil {
@@ -122,11 +123,11 @@ func (s *checkoutSaga) claimCheckout(ctx context.Context, userID, resID uuid.UUI
 
 		// New key: serialize by reservation so competing keys never create a
 		// second order or live attempt.
-		if err := q.LockReservationCheckout(ctx, pgUUID(resID)); err != nil {
+		if err := q.LockReservationCheckout(ctx, postgres.UUID(resID)); err != nil {
 			return err
 		}
 
-		order, err := q.LockOrderByReservation(ctx, pgUUID(resID))
+		order, err := q.LockOrderByReservation(ctx, postgres.UUID(resID))
 		if errors.Is(err, pgx.ErrNoRows) {
 			orderID := uuid.New()
 			attemptID := uuid.New()
@@ -139,21 +140,21 @@ func (s *checkoutSaga) claimCheckout(ctx context.Context, userID, resID uuid.UUI
 				return err
 			}
 			if err := q.InsertSaga(ctx, checkoutdb.InsertSagaParams{
-				ID:               pgUUID(sagaID),
-				OrderID:          pgUUID(orderID),
-				PaymentAttemptID: pgUUID(attemptID),
-				CorrelationID:    pgText(telemetry.CorrelationID(ctx)),
-				LeaseOwner:       pgUUID(owner),
+				ID:               postgres.UUID(sagaID),
+				OrderID:          postgres.UUID(orderID),
+				PaymentAttemptID: postgres.UUID(attemptID),
+				CorrelationID:    postgres.Text(telemetry.CorrelationID(ctx)),
+				LeaseOwner:       postgres.UUID(owner),
 				LeaseSeconds:     s.leaseTTL.Seconds(),
 			}); err != nil {
 				return err
 			}
 			if err := q.InsertIdempotencyKey(ctx, checkoutdb.InsertIdempotencyKeyParams{
-				UserID:           pgUUID(userID),
+				UserID:           postgres.UUID(userID),
 				IdempotencyKey:   key,
 				RequestHash:      reqHash,
-				OrderID:          pgUUID(orderID),
-				PaymentAttemptID: pgUUID(attemptID),
+				OrderID:          postgres.UUID(orderID),
+				PaymentAttemptID: postgres.UUID(attemptID),
 				Status:           keyStatusProcessing,
 			}); err != nil {
 				return err
@@ -200,7 +201,7 @@ func (s *checkoutSaga) claimCheckout(ctx context.Context, userID, resID uuid.UUI
 				attemptID = order.FulfillingAttemptID
 			}
 			if err := q.InsertIdempotencyKey(ctx, checkoutdb.InsertIdempotencyKeyParams{
-				UserID:           pgUUID(userID),
+				UserID:           postgres.UUID(userID),
 				IdempotencyKey:   key,
 				RequestHash:      reqHash,
 				OrderID:          order.ID,
@@ -242,7 +243,7 @@ func (s *checkoutSaga) recordInventoryBound(ctx context.Context, lease *sagaLeas
 	corrID := telemetry.CorrelationID(ctx)
 	now := time.Now().UTC()
 	return withTx(ctx, s.pool, func(q *checkoutdb.Queries) error {
-		order, err := q.LockOrderByID(ctx, pgUUID(lease.OrderID))
+		order, err := q.LockOrderByID(ctx, postgres.UUID(lease.OrderID))
 		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return errLeaseLost
@@ -250,10 +251,10 @@ func (s *checkoutSaga) recordInventoryBound(ctx context.Context, lease *sagaLeas
 			return err
 		}
 		n, err := q.AdvanceSagaStep(ctx, checkoutdb.AdvanceSagaStepParams{
-			ID:           pgUUID(lease.SagaID),
+			ID:           postgres.UUID(lease.SagaID),
 			ExpectedStep: stepOrderCreated,
 			NextStep:     stepInventoryLocked,
-			LeaseOwner:   pgUUID(lease.LeaseOwner),
+			LeaseOwner:   postgres.UUID(lease.LeaseOwner),
 		})
 		if err != nil {
 			return err
@@ -281,15 +282,15 @@ func (s *checkoutSaga) recordInventoryBound(ctx context.Context, lease *sagaLeas
 // saga to PAYMENT_INITIATED, clears the lease, and marks the key COMPLETED.
 func (s *checkoutSaga) recordPaymentInitiated(ctx context.Context, lease *sagaLease, providerPaymentID string) error {
 	return withTx(ctx, s.pool, func(q *checkoutdb.Queries) error {
-		if _, err := q.LockOrderByID(ctx, pgUUID(lease.OrderID)); err != nil {
+		if _, err := q.LockOrderByID(ctx, postgres.UUID(lease.OrderID)); err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
 				return errLeaseLost
 			}
 			return err
 		}
 		n, err := q.CompleteInitiationSagaStep(ctx, checkoutdb.CompleteInitiationSagaStepParams{
-			ID:             pgUUID(lease.SagaID),
-			LeaseOwner:     pgUUID(lease.LeaseOwner),
+			ID:             postgres.UUID(lease.SagaID),
+			LeaseOwner:     postgres.UUID(lease.LeaseOwner),
 			ReconcileAfter: s.reconcileAfter.Seconds(),
 		})
 		if err != nil {
@@ -304,7 +305,7 @@ func (s *checkoutSaga) recordPaymentInitiated(ctx context.Context, lease *sagaLe
 		if err := transitionOrderToPending(ctx, q, lease.OrderID, lease.AttemptID); err != nil {
 			return err
 		}
-		return q.CompleteIdempotencyKeysByAttempt(ctx, pgUUID(lease.AttemptID))
+		return q.CompleteIdempotencyKeysByAttempt(ctx, postgres.UUID(lease.AttemptID))
 	})
 }
 
@@ -313,15 +314,15 @@ func (s *checkoutSaga) recordPaymentInitiated(ctx context.Context, lease *sagaLe
 func (s *checkoutSaga) abortProvisional(ctx context.Context, userID, resID uuid.UUID, key string, lease *sagaLease) error {
 	return withTx(ctx, s.pool, func(q *checkoutdb.Queries) error {
 		if err := q.LockIdempotencyKey(ctx, checkoutdb.LockIdempotencyKeyParams{
-			UserID:         pgUUID(userID),
+			UserID:         postgres.UUID(userID),
 			IdempotencyKey: key,
 		}); err != nil {
 			return err
 		}
-		if err := q.LockReservationCheckout(ctx, pgUUID(resID)); err != nil {
+		if err := q.LockReservationCheckout(ctx, postgres.UUID(resID)); err != nil {
 			return err
 		}
-		order, err := q.LockOrderByID(ctx, pgUUID(lease.OrderID))
+		order, err := q.LockOrderByID(ctx, postgres.UUID(lease.OrderID))
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
@@ -331,7 +332,7 @@ func (s *checkoutSaga) abortProvisional(ctx context.Context, userID, resID uuid.
 		if order.Status != orderStatusProcessing || order.EventVersion != 0 {
 			return errLeaseLost
 		}
-		saga, err := q.LockSagaByAttempt(ctx, pgUUID(lease.AttemptID))
+		saga, err := q.LockSagaByAttempt(ctx, postgres.UUID(lease.AttemptID))
 		if errors.Is(err, pgx.ErrNoRows) {
 			return nil
 		}
@@ -366,10 +367,10 @@ func (s *checkoutSaga) releaseLease(ctx context.Context, lease *sagaLease, cause
 	}
 	_ = withTx(ctx, s.pool, func(q *checkoutdb.Queries) error {
 		_, err := q.ReleaseSagaLease(ctx, checkoutdb.ReleaseSagaLeaseParams{
-			ID:         pgUUID(lease.SagaID),
-			LeaseOwner: pgUUID(lease.LeaseOwner),
-			LastError:  pgText(msg),
-			Delay:      backoff(s.retryBase, s.retryCap, lease.RetryCount).Seconds(),
+			ID:         postgres.UUID(lease.SagaID),
+			LeaseOwner: postgres.UUID(lease.LeaseOwner),
+			LastError:  postgres.Text(msg),
+			Delay:      resilience.Backoff(s.retryBase, s.retryCap, lease.RetryCount).Seconds(),
 		})
 		return err
 	})
@@ -381,7 +382,7 @@ func (s *checkoutSaga) resolveAfterLostLease(ctx context.Context, userID uuid.UU
 	var out checkoutResponse
 	err := withTx(ctx, s.pool, func(q *checkoutdb.Queries) error {
 		row, err := q.GetIdempotencyKey(ctx, checkoutdb.GetIdempotencyKeyParams{
-			UserID:         pgUUID(userID),
+			UserID:         postgres.UUID(userID),
 			IdempotencyKey: key,
 		})
 		if errors.Is(err, pgx.ErrNoRows) {

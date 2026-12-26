@@ -1,3 +1,4 @@
+// Package auth is for JWT verification and JWKS handling.
 package auth
 
 import (
@@ -21,11 +22,9 @@ import (
 )
 
 const (
-	Issuer           = "blinkut"
-	Audience         = "blinkut-api"
-	RoleCustomer     = "customer"
-	DefaultAccessTTL = 15 * time.Minute
-	DefaultClockSkew = 30 * time.Second
+	Issuer       = "blinkut"
+	Audience     = "blinkut-api"
+	RoleCustomer = "customer"
 )
 
 var (
@@ -69,10 +68,6 @@ type Signer struct {
 	private   *rsa.PrivateKey
 	public    map[string]*rsa.PublicKey
 	jwks      JWKS
-}
-
-func GenerateRSAKey() (*rsa.PrivateKey, error) {
-	return rsa.GenerateKey(rand.Reader, 2048)
 }
 
 func ParseRSAPrivateKeyPEM(data []byte) (*rsa.PrivateKey, error) {

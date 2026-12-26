@@ -5,6 +5,8 @@ import (
 	"time"
 
 	"blinkut/internal/events"
+	"blinkut/internal/postgres"
+	"blinkut/internal/service"
 	"blinkut/internal/telemetry"
 	inventorydb "blinkut/services/inventory/db/generated"
 
@@ -19,8 +21,8 @@ func (h *handoffHandler) confirm(c fiber.Ctx) error {
 		OrderID   uuid.UUID `json:"order_id"`
 		AttemptID uuid.UUID `json:"payment_attempt_id"`
 	}
-	if err != nil || decodeStrictJSON(c.Body(), &req) != nil || req.OrderID == uuid.Nil || req.AttemptID == uuid.Nil {
-		return respondError(c, errInvalidRequest)
+	if err != nil || service.DecodeStrictJSON(c.Body(), &req) != nil || req.OrderID == uuid.Nil || req.AttemptID == uuid.Nil {
+		return respondError(c, service.ErrInvalidRequest)
 	}
 	ctx := c.Context()
 	var expired bool
@@ -39,7 +41,7 @@ func (h *handoffHandler) confirm(c fiber.Ctx) error {
 		case "RELEASED":
 			return errReservationReleased
 		}
-		if r.OrderID != pgUUID(req.OrderID) || r.PaymentAttemptID != pgUUID(req.AttemptID) {
+		if r.OrderID != postgres.UUID(req.OrderID) || r.PaymentAttemptID != postgres.UUID(req.AttemptID) {
 			return errReservationConflict
 		}
 		if r.Status == "CONFIRMED" {

@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 
+	"blinkut/internal/postgres"
 	checkoutdb "blinkut/services/checkout/db/generated"
 
 	"github.com/google/uuid"
@@ -24,7 +25,7 @@ func (w *recoveryWorker) reconcilePayment(ctx context.Context, s checkoutdb.Clai
 		ID: s.ID, Owner: s.LeaseOwner, Every: w.reconcileEvery.Seconds(), Failed: err != nil,
 	}
 	if err != nil {
-		next.LastError = pgText(err.Error())
+		next.LastError = postgres.Text(err.Error())
 	}
 	_, saveErr := checkoutdb.New(w.svc.pool).ScheduleNextQuery(ctx, next)
 	return errors.Join(err, saveErr)
@@ -64,7 +65,7 @@ func (w *recoveryWorker) applyProviderOutcome(ctx context.Context, attemptID uui
 // paymentOutcome is the provider's status query. settled is false while the
 // payment is unresolved. The outcome has no event ID: it is not a callback.
 func (p *mockProvider) paymentOutcome(ctx context.Context, attemptID uuid.UUID) (outcome paymentEvent, settled bool, err error) {
-	payment, err := checkoutdb.New(p.pool).GetMockPaymentByAttempt(ctx, pgUUID(attemptID))
+	payment, err := checkoutdb.New(p.pool).GetMockPaymentByAttempt(ctx, postgres.UUID(attemptID))
 	if err != nil {
 		return paymentEvent{}, false, err
 	}

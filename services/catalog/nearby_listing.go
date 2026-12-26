@@ -9,7 +9,7 @@ import (
 
 	"blinkut/internal/geodiscovery"
 	"blinkut/internal/resilience"
-	"blinkut/internal/telemetry"
+	"blinkut/internal/service"
 
 	"github.com/gofiber/fiber/v3"
 )
@@ -42,7 +42,7 @@ func (h *catalogHandler) nearbyProducts(index *storeIndex, threshold int64, defa
 		at, valid := parseCoordinate(query)
 		options, err := parseListingOptions(query, defaultSize, maxSize)
 		if !valid || err != nil {
-			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"code": "INVALID_REQUEST"})
+			return service.RespondError(c, service.ErrInvalidRequest)
 		}
 		if options.page == 0 {
 			options.page, options.limit = 1, defaultSize
@@ -56,8 +56,7 @@ func (h *catalogHandler) nearbyProducts(index *storeIndex, threshold int64, defa
 		}
 		listing, err := h.svc.listNearbyProducts(ctx, candidates, threshold, options)
 		if err != nil {
-			telemetry.Logger(ctx).Error("nearby listing failed", "error", err)
-			return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{"code": "SERVICE_UNAVAILABLE"})
+			return service.RespondError(c, err)
 		}
 		return c.JSON(listing)
 	}

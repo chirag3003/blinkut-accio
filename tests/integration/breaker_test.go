@@ -218,9 +218,9 @@ func TestDiscoveryUnavailableKeepsCatalogReadsOpen(t *testing.T) {
 	makeOverdue(t, sale, overdue)
 	waitForStatus(t, sale, overdue, "EXPIRED")
 	Eventually(t, 10*time.Second, func() bool {
-		var status string
-		err := cs.Pool.QueryRow(t.Context(), `SELECT status FROM checkout.orders WHERE id = $1`, order).Scan(&status)
-		return err == nil && status == "CONFIRMED"
+		// Without Redis the Gateway refuses Customers, so ask Checkout itself.
+		res, err := TryGetOrder(t.Context(), cs.Checkouts[0].URL, users[0].Token, order)
+		return err == nil && res.OrderStatus == "CONFIRMED"
 	})
 	if stock := CheckStock(t, cs.Pool, "s1", "rice", 5); stock.Sold != 2 || stock.Available != 3 {
 		t.Fatalf("stock: %+v", stock)

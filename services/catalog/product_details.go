@@ -8,6 +8,7 @@ import (
 
 	"blinkut/internal/geodiscovery"
 	"blinkut/internal/resilience"
+	"blinkut/internal/service"
 	"blinkut/internal/telemetry"
 
 	"github.com/gofiber/fiber/v3"
@@ -27,6 +28,8 @@ type productLocation struct {
 	StoreID      *string `json:"store_id"`
 }
 
+var errProductNotFound = &service.Rejection{Status: 404, Code: "PRODUCT_NOT_FOUND"}
+
 func (h *catalogHandler) productDetails(index *storeIndex, threshold int64, timeout time.Duration) fiber.Handler {
 	discover := geodiscovery.New(index.client, index.maxRadiusM)
 	return func(c fiber.Ctx) error {
@@ -37,22 +40,17 @@ func (h *catalogHandler) productDetails(index *storeIndex, threshold int64, time
 		located := hasLat || hasLng
 		at, valid := parseCoordinate(query)
 		if err != nil || id == "" || strings.ContainsRune(id, 0) || (located && !valid) {
-			return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"code": "INVALID_REQUEST"})
+			return service.RespondError(c, service.ErrInvalidRequest)
 		}
 		ctx, cancel := context.WithTimeout(c.Context(), timeout)
 		defer cancel()
-
-		unavailable := func(err error) error {
-			telemetry.Logger(ctx).Error("product details failed", "error", err)
-			return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{"code": "SERVICE_UNAVAILABLE"})
-		}
 		products, err := h.svc.cache.Products(ctx)
 		if err != nil {
-			return unavailable(err)
+			return service.RespondError(c, err)
 		}
 		product, active := products[id]
 		if !active {
-			return c.Status(fiber.StatusNotFound).JSON(fiber.Map{"code": "PRODUCT_NOT_FOUND"})
+			return service.RespondError(c, errProductNotFound)
 		}
 		out := productDetails{productMetadata: product}
 		if located {
@@ -62,7 +60,7 @@ func (h *catalogHandler) productDetails(index *storeIndex, threshold int64, time
 				return resilience.FeatureOff(c)
 			}
 			if out.productLocation, err = h.svc.locateProduct(ctx, candidates, id, threshold); err != nil {
-				return unavailable(err)
+				return service.RespondError(c, err)
 			}
 		}
 		return c.JSON(out)

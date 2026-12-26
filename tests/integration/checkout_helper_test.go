@@ -12,7 +12,6 @@ import (
 	"time"
 
 	"blinkut/internal/events"
-	"blinkut/internal/postgres"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -31,11 +30,7 @@ type CheckoutStack struct {
 // checkoutEnv is passed to every Checkout replica.
 func StartCheckout(t *testing.T, s *Stack, replicas int, checkoutEnv ...string) *CheckoutStack {
 	t.Helper()
-	pool, err := postgres.Open(t.Context(), s.DatabaseURL, 4)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
+	pool := testPool(t, s)
 	key, _, _ := WriteTestKeyPEM(t, s.dir, "checkout-key")
 	catalog := s.Start(t, "catalog", InternalAuthEnv()...)
 	inventory := s.Start(t, "inventory", append(InternalAuthEnv(), roomy...)...)
@@ -182,34 +177,6 @@ func GetOrder(t *testing.T, gatewayURL, token, orderID string, status int, code 
 // each validated against docs/events.schema.json and its indexed metadata.
 func OrderEvents(t *testing.T, pool *pgxpool.Pool, orderID string) []events.Envelope {
 	t.Helper()
-	rows, err := pool.Query(t.Context(), `
-		SELECT payload, event_id::text, event_type, aggregate_version FROM checkout.outbox_events
-		WHERE aggregate_type = 'order' AND aggregate_id = to_jsonb($1::text)
-		ORDER BY aggregate_version`, orderID)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer rows.Close()
-	var out []events.Envelope
-	for rows.Next() {
-		var payload []byte
-		var id, kind string
-		var version int64
-		if err := rows.Scan(&payload, &id, &kind, &version); err != nil {
-			t.Fatal(err)
-		}
-		ValidateEvent(t, payload)
-		var env events.Envelope
-		if err := json.Unmarshal(payload, &env); err != nil {
-			t.Fatal(err)
-		}
-		if env.EventID.String() != id || env.EventType != kind || env.AggregateVersion != version {
-			t.Fatalf("outbox columns disagree with envelope: %s", payload)
-		}
-		out = append(out, env)
-	}
-	if err := rows.Err(); err != nil {
-		t.Fatal(err)
-	}
-	return out
+	return outboxEvents(t, pool, `checkout.outbox_events
+		WHERE aggregate_type = 'order' AND aggregate_id = to_jsonb($1::text)`, orderID)
 }

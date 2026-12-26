@@ -7,10 +7,10 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"os"
-	"strconv"
 	"time"
 
 	"blinkut/internal/config"
+	"blinkut/internal/postgres"
 	"blinkut/internal/telemetry"
 	checkoutdb "blinkut/services/checkout/db/generated"
 
@@ -47,7 +47,7 @@ type mockProvider struct {
 	profile            string
 	minDelay, maxDelay time.Duration
 	failureRate        float64
-	refundFailures     int32
+	refundFailures     int32 // how often each refund fails before it succeeds
 }
 
 func loadMockProfile() (string, error) {
@@ -66,7 +66,7 @@ func newMockProvider(pool *pgxpool.Pool) (*mockProvider, error) {
 	if err != nil {
 		return nil, err
 	}
-	p := &mockProvider{pool: pool, profile: profile, failureRate: 0.1}
+	p := &mockProvider{pool: pool, profile: profile}
 	if p.minDelay, err = config.Duration("MOCK_PAYMENT_MIN_DELAY", time.Second); err != nil {
 		return nil, err
 	}
@@ -76,16 +76,13 @@ func newMockProvider(pool *pgxpool.Pool) (*mockProvider, error) {
 	if p.maxDelay < p.minDelay {
 		return nil, errors.New("MOCK_PAYMENT_MAX_DELAY must be at least MOCK_PAYMENT_MIN_DELAY")
 	}
-	if p.refundFailures, err = loadRefundFailures(); err != nil {
+	refundFailures, err := config.NonNegativeInt("MOCK_REFUND_FAILURES", 0)
+	if err != nil {
 		return nil, err
 	}
-	if rate := os.Getenv("MOCK_PAYMENT_FAILURE_RATE"); rate != "" {
-		p.failureRate, err = strconv.ParseFloat(rate, 64)
-		if err != nil || !(p.failureRate >= 0 && p.failureRate <= 1) {
-			return nil, errors.New("MOCK_PAYMENT_FAILURE_RATE must be between 0 and 1")
-		}
-	}
-	return p, nil
+	p.refundFailures = int32(refundFailures)
+	p.failureRate, err = config.Probability("MOCK_PAYMENT_FAILURE_RATE", 0.1)
+	return p, err
 }
 
 // on is the same provider using the pool of the work that calls it, so that a
@@ -105,8 +102,8 @@ func (p *mockProvider) delay() time.Duration {
 func (p *mockProvider) initiatePayment(ctx context.Context, req initiatePaymentRequest) (checkoutdb.CheckoutMockPayment, error) {
 	arg := checkoutdb.InsertMockPaymentParams{
 		PaymentID:        "pay_" + uuid.NewString(),
-		PaymentAttemptID: pgUUID(req.PaymentAttemptID),
-		OrderID:          pgUUID(req.OrderID),
+		PaymentAttemptID: postgres.UUID(req.PaymentAttemptID),
+		OrderID:          postgres.UUID(req.OrderID),
 		Amount:           req.Amount,
 		Currency:         req.Currency,
 		Scenario:         p.profile,
@@ -119,9 +116,9 @@ func (p *mockProvider) initiatePayment(ctx context.Context, req initiatePaymentR
 	}
 	switch arg.Scenario {
 	case "success", "failure", "duplicate", "missing":
-		arg.ResolvesAt = pgTimestamptz(time.Now().Add(p.delay()))
+		arg.ResolvesAt = postgres.Timestamptz(time.Now().Add(p.delay()))
 	case "late_success":
-		arg.ResolvesAt = pgTimestamptz(req.Deadline.Add(p.delay()))
+		arg.ResolvesAt = postgres.Timestamptz(req.Deadline.Add(p.delay()))
 	}
 	var payment checkoutdb.CheckoutMockPayment
 	err := withTx(ctx, p.pool, func(q *checkoutdb.Queries) error {
@@ -160,6 +157,6 @@ func scheduleDelivery(ctx context.Context, q *checkoutdb.Queries, e paymentEvent
 	}
 	return q.ScheduleDelivery(ctx, checkoutdb.ScheduleDeliveryParams{
 		EventID: e.EventID, EventType: e.EventType, PaymentID: e.PaymentID, Payload: payload,
-		CorrelationID: telemetry.CorrelationID(ctx), ScheduledAt: pgTimestamptz(e.OccurredAt),
+		CorrelationID: telemetry.CorrelationID(ctx), ScheduledAt: postgres.Timestamptz(e.OccurredAt),
 	})
 }

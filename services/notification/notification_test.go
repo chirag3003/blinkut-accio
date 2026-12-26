@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"blinkut/internal/events"
+	"blinkut/internal/resilience"
 
 	"github.com/google/uuid"
 )
@@ -109,7 +110,7 @@ func TestBackoffBounds(t *testing.T) {
 	base, capDur := time.Second, time.Minute
 	for retry := int32(0); retry < 10; retry++ {
 		for range 50 {
-			d := backoff(base, capDur, retry)
+			d := resilience.Backoff(base, capDur, retry)
 			if d < base {
 				t.Fatalf("retry %d: delay %s below base %s", retry, d, base)
 			}
@@ -118,7 +119,7 @@ func TestBackoffBounds(t *testing.T) {
 			}
 		}
 	}
-	if d := backoff(base, capDur, 6); d != capDur {
+	if d := resilience.Backoff(base, capDur, 6); d != capDur {
 		t.Fatalf("retry 6: expected capped delay %s, got %s", capDur, d)
 	}
 }

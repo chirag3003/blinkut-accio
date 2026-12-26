@@ -26,7 +26,7 @@ import (
 
 func mustKey(t *testing.T) *rsa.PrivateKey {
 	t.Helper()
-	k, err := auth.GenerateRSAKey()
+	k, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"blinkut/internal/events"
+	"blinkut/internal/postgres"
 	"blinkut/internal/telemetry"
 	checkoutdb "blinkut/services/checkout/db/generated"
 
@@ -90,7 +91,7 @@ func insertCheckoutOutbox(ctx context.Context, q *checkoutdb.Queries, env events
 		return err
 	}
 	return q.InsertOutboxEvent(ctx, checkoutdb.InsertOutboxEventParams{
-		EventID:          pgUUID(env.EventID),
+		EventID:          postgres.UUID(env.EventID),
 		AggregateType:    env.AggregateType,
 		AggregateID:      env.AggregateID,
 		AggregateVersion: env.AggregateVersion,

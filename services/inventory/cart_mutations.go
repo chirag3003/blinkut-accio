@@ -6,6 +6,8 @@ import (
 	"time"
 
 	"blinkut/internal/events"
+	"blinkut/internal/postgres"
+	"blinkut/internal/service"
 	inventorydb "blinkut/services/inventory/db/generated"
 
 	"github.com/gofiber/fiber/v3"
@@ -23,13 +25,13 @@ type quantityResponse struct {
 func (h *cartHandler) changeQuantity(c fiber.Ctx) error {
 	id, err := uuid.Parse(c.Params("id"))
 	if err != nil {
-		return respondError(c, errInvalidRequest)
+		return respondError(c, service.ErrInvalidRequest)
 	}
 	var req struct {
 		Qty int64 `json:"qty"`
 	}
-	if err := decodeStrictJSON(c.Body(), &req); err != nil || req.Qty <= 0 {
-		return respondError(c, errInvalidRequest)
+	if err := service.DecodeStrictJSON(c.Body(), &req); err != nil || req.Qty <= 0 {
+		return respondError(c, service.ErrInvalidRequest)
 	}
 	ctx := c.Context()
 	owner := customerID(c)
@@ -102,7 +104,7 @@ func adjustQuantity(ctx context.Context, q *inventorydb.Queries, res inventorydb
 }
 
 func lockOwnedReservation(ctx context.Context, q *inventorydb.Queries, id, owner uuid.UUID) (inventorydb.LockOwnedReservationRow, error) {
-	res, err := q.LockOwnedReservation(ctx, inventorydb.LockOwnedReservationParams{ID: pgUUID(id), UserID: pgUUID(owner)})
+	res, err := q.LockOwnedReservation(ctx, inventorydb.LockOwnedReservationParams{ID: postgres.UUID(id), UserID: postgres.UUID(owner)})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return res, errReservationNotFound
 	}
@@ -112,7 +114,7 @@ func lockOwnedReservation(ctx context.Context, q *inventorydb.Queries, id, owner
 func (h *cartHandler) cancel(c fiber.Ctx) error {
 	id, err := uuid.Parse(c.Params("id"))
 	if err != nil {
-		return respondError(c, errInvalidRequest)
+		return respondError(c, service.ErrInvalidRequest)
 	}
 	ctx := c.Context()
 	owner := customerID(c)

@@ -7,6 +7,7 @@ import (
 	"time"
 
 	"blinkut/internal/events"
+	"blinkut/internal/postgres"
 	inventorydb "blinkut/services/inventory/db/generated"
 
 	"github.com/jackc/pgx/v5"
@@ -85,8 +86,8 @@ func (b *productBatch) Apply(ctx context.Context, tx pgx.Tx) error {
 		err := q.UpsertProductProjection(ctx, inventorydb.UpsertProductProjectionParams{
 			ProductID:    snapshot.productID,
 			Name:         snapshot.Name,
-			Brand:        pgText(snapshot.Brand),
-			ImageUrl:     pgText(snapshot.ImageURL),
+			Brand:        postgres.NullableText(snapshot.Brand),
+			ImageUrl:     postgres.NullableText(snapshot.ImageURL),
 			Quantity:     snapshot.Quantity,
 			Unit:         snapshot.Unit,
 			SellingPrice: snapshot.SellingPrice,

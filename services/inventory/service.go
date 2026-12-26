@@ -6,11 +6,11 @@ import (
 	"time"
 
 	"blinkut/internal/events"
+	"blinkut/internal/postgres"
 	"blinkut/internal/telemetry"
 	inventorydb "blinkut/services/inventory/db/generated"
 
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -54,7 +54,7 @@ func (s *inventoryService) seedEvalStock(ctx context.Context, in seedEvalInput) 
 			res, err = seedEvalStockTx(ctx, q, in)
 			return err
 		})
-		if !isPgError(err, lockNotAvailable) {
+		if !postgres.IsError(err, postgres.LockNotAvailable) {
 			break
 		}
 	}
@@ -69,8 +69,8 @@ func seedEvalStockTx(ctx context.Context, q *inventorydb.Queries, in seedEvalInp
 	if err := q.UpsertProductProjection(ctx, inventorydb.UpsertProductProjectionParams{
 		ProductID:    in.Product.ID,
 		Name:         in.Product.Name,
-		Brand:        pgText(in.Product.Brand),
-		ImageUrl:     pgText(in.Product.ImageURL),
+		Brand:        postgres.NullableText(in.Product.Brand),
+		ImageUrl:     postgres.NullableText(in.Product.ImageURL),
 		Quantity:     in.Product.Quantity,
 		Unit:         in.Product.Unit,
 		SellingPrice: in.Product.SellingPrice,
@@ -158,11 +158,4 @@ func seedEvalStockTx(ctx context.Context, q *inventorydb.Queries, in seedEvalInp
 		Available: in.Stock,
 		Version:   version,
 	}, insertStockInitializedOutbox(ctx, q, in.StoreID, in.Product.ID, version, in.Stock, corrID, now)
-}
-
-func pgText(s *string) pgtype.Text {
-	if s == nil {
-		return pgtype.Text{}
-	}
-	return pgtype.Text{String: *s, Valid: true}
 }

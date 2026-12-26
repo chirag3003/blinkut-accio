@@ -13,7 +13,6 @@ import (
 
 	"blinkut/internal/auth"
 	"blinkut/internal/geodiscovery"
-	"blinkut/internal/postgres"
 	redisclient "blinkut/internal/redis"
 
 	"github.com/redis/go-redis/v9"
@@ -124,11 +123,7 @@ func TestDiscoveryCandidateOrdering(t *testing.T) {
 func TestNearbyProductsUseNearestInStockStore(t *testing.T) {
 	t.Parallel()
 	s := NewStack(t)
-	pool, err := postgres.Open(t.Context(), s.DatabaseURL, 2)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
+	pool := testPool(t, s)
 	mustRunCommand(t, s, "seed", "-stores", "1", "-products", "3", "-units", "3")
 	if _, err := pool.Exec(t.Context(), `
 		INSERT INTO catalog.stores (id, name, latitude, longitude, service_radius_m, is_active, is_evaluation)
@@ -291,11 +286,7 @@ func TestExpiredDiscoveryRebuilderCannotPublish(t *testing.T) {
 	t.Parallel()
 	s := NewStackWithoutBroker(t)
 	rdb := discoveryRedis(t, s)
-	pool, err := postgres.Open(t.Context(), s.DatabaseURL, 3)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
+	pool := testPool(t, s)
 	mustRunCommand(t, s, "seed", "-stores", "1", "-products", "1", "-units", "1")
 	old := s.Start(t, "catalog", append(InternalAuthEnv(), "GEO_REVISION_INTERVAL=1h")...)
 	standby := s.Start(t, "catalog", append(InternalAuthEnv(), "GEO_REVISION_INTERVAL=1h")...)

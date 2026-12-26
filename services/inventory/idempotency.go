@@ -9,6 +9,7 @@ import (
 	"log/slog"
 	"time"
 
+	"blinkut/internal/postgres"
 	inventorydb "blinkut/services/inventory/db/generated"
 
 	"github.com/google/uuid"
@@ -34,7 +35,7 @@ func (r idempotentRequest) lock(ctx context.Context, q *inventorydb.Queries) err
 	if r.key == "" {
 		return nil
 	}
-	return q.LockIdempotencyKey(ctx, inventorydb.LockIdempotencyKeyParams{UserID: pgUUID(r.userID), Operation: r.operation, Key: r.key})
+	return q.LockIdempotencyKey(ctx, inventorydb.LockIdempotencyKeyParams{UserID: postgres.UUID(r.userID), Operation: r.operation, Key: r.key})
 }
 
 // replay loads the original response into out if the key is retained.
@@ -42,7 +43,7 @@ func (r idempotentRequest) replay(ctx context.Context, q *inventorydb.Queries, o
 	if r.key == "" {
 		return false, nil
 	}
-	row, err := q.GetIdempotencyKey(ctx, inventorydb.GetIdempotencyKeyParams{UserID: pgUUID(r.userID), Operation: r.operation, Key: r.key})
+	row, err := q.GetIdempotencyKey(ctx, inventorydb.GetIdempotencyKeyParams{UserID: postgres.UUID(r.userID), Operation: r.operation, Key: r.key})
 	if errors.Is(err, pgx.ErrNoRows) {
 		return false, nil
 	}
@@ -65,7 +66,7 @@ func (r idempotentRequest) save(ctx context.Context, q *inventorydb.Queries, res
 		return err
 	}
 	return q.SaveIdempotencyKey(ctx, inventorydb.SaveIdempotencyKeyParams{
-		UserID: pgUUID(r.userID), Operation: r.operation, Key: r.key,
+		UserID: postgres.UUID(r.userID), Operation: r.operation, Key: r.key,
 		Fingerprint: r.fingerprint[:], Response: raw, TtlSeconds: ttl.Seconds(),
 	})
 }

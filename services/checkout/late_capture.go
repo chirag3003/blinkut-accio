@@ -3,6 +3,8 @@ package main
 import (
 	"context"
 
+	"blinkut/internal/postgres"
+	"blinkut/internal/resilience"
 	"blinkut/internal/telemetry"
 	checkoutdb "blinkut/services/checkout/db/generated"
 
@@ -16,7 +18,7 @@ import (
 func (w *recoveryWorker) findLateCaptures(ctx context.Context) error {
 	q := checkoutdb.New(w.svc.pool)
 	rows, err := q.ClaimTimedOutQueries(ctx, checkoutdb.ClaimTimedOutQueriesParams{
-		Owner: pgUUID(uuid.New()), Ttl: w.svc.saga.leaseTTL.Seconds(), BatchSize: int32(w.batchSize),
+		Owner: postgres.UUID(uuid.New()), Ttl: w.svc.saga.leaseTTL.Seconds(), BatchSize: int32(w.batchSize),
 	})
 	if err != nil {
 		return err
@@ -29,8 +31,8 @@ func (w *recoveryWorker) findLateCaptures(ctx context.Context) error {
 			}
 			telemetry.Logger(ctx).Warn("timed out payment could not be checked", "order_id", uuid.UUID(s.OrderID.Bytes), "reason", err)
 			if err := q.RetryTimedOutQuery(ctx, checkoutdb.RetryTimedOutQueryParams{
-				ID: s.ID, Owner: s.LeaseOwner, LastError: pgText("late capture unknown"),
-				Delay: backoff(w.svc.saga.retryBase, w.svc.saga.retryCap, s.RetryCount).Seconds(),
+				ID: s.ID, Owner: s.LeaseOwner, LastError: postgres.Text("late capture unknown"),
+				Delay: resilience.Backoff(w.svc.saga.retryBase, w.svc.saga.retryCap, s.RetryCount).Seconds(),
 			}); err != nil {
 				return err
 			}

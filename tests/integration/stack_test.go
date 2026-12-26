@@ -17,6 +17,9 @@ import (
 	"blinkut/internal/postgres"
 	"blinkut/internal/rabbitmq"
 	"blinkut/internal/redis"
+
+	"github.com/jackc/pgx/v5/pgxpool"
+	goredis "github.com/redis/go-redis/v9"
 )
 
 const defaultParallelStacks = 3
@@ -294,4 +297,24 @@ func Eventually(t *testing.T, within time.Duration, ready func() bool) {
 		case <-tick.C:
 		}
 	}
+}
+
+func testRedis(t *testing.T, s *Stack) *goredis.Client {
+	t.Helper()
+	rdb, err := redis.Open(t.Context(), s.RedisURL, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { rdb.Close() })
+	return rdb
+}
+
+func testPool(t *testing.T, s *Stack) *pgxpool.Pool {
+	t.Helper()
+	pool, err := postgres.Open(t.Context(), s.DatabaseURL, 4)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(pool.Close)
+	return pool
 }

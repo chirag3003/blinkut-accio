@@ -18,8 +18,6 @@ import (
 	"time"
 
 	"blinkut/internal/auth"
-	"blinkut/internal/postgres"
-	"blinkut/internal/redis"
 
 	"github.com/google/uuid"
 	goredis "github.com/redis/go-redis/v9"
@@ -47,17 +45,9 @@ func TestSignIn(t *testing.T) {
 	t.Parallel()
 	s := NewStackWithoutBroker(t)
 
-	pool, err := postgres.Open(t.Context(), s.DatabaseURL, 4)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
+	pool := testPool(t, s)
 
-	rdb, err := redis.Open(t.Context(), s.RedisURL, 2)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { rdb.Close() })
+	rdb := testRedis(t, s)
 
 	t.Run("openapi documents OTP routes", func(t *testing.T) {
 		raw, err := os.ReadFile("../../docs/openapi.yaml")

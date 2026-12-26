@@ -1,3 +1,4 @@
+// Package events holds the event contracts shared by producers and consumers.
 package events
 
 import (
@@ -127,7 +128,7 @@ func newStockEvent(eventType, storeID, productID string, version int64, correlat
 	if err != nil {
 		return Envelope{}, err
 	}
-	return newEnvelope(eventType, "inventory", "stock", aggID, version, correlationID, nil, occurredAt, rawData), nil
+	return newEnvelope(eventType, "inventory", "stock", aggID, version, correlationID, occurredAt, rawData), nil
 }
 
 func NewProductUpdated(productID string, version int64, data ProductUpdatedData, correlationID string, occurredAt time.Time) (Envelope, error) {
@@ -139,7 +140,7 @@ func NewProductUpdated(productID string, version int64, data ProductUpdatedData,
 	if err != nil {
 		return Envelope{}, err
 	}
-	return newEnvelope("ProductUpdated", "catalog", "product", aggID, version, correlationID, nil, occurredAt, rawData), nil
+	return newEnvelope("ProductUpdated", "catalog", "product", aggID, version, correlationID, occurredAt, rawData), nil
 }
 
 func NewOrderCreated(version int64, data OrderEventData, correlationID string, occurredAt time.Time) (Envelope, error) {
@@ -179,10 +180,10 @@ func newOrderEvent(eventType string, version int64, data OrderEventData, correla
 	if err != nil {
 		return Envelope{}, err
 	}
-	return newEnvelope(eventType, "checkout", "order", aggID, version, correlationID, nil, occurredAt, rawData), nil
+	return newEnvelope(eventType, "checkout", "order", aggID, version, correlationID, occurredAt, rawData), nil
 }
 
-func newEnvelope(eventType, producer, aggregateType string, aggregateID json.RawMessage, version int64, correlationID string, causationID *uuid.UUID, occurredAt time.Time, data json.RawMessage) Envelope {
+func newEnvelope(eventType, producer, aggregateType string, aggregateID json.RawMessage, version int64, correlationID string, occurredAt time.Time, data json.RawMessage) Envelope {
 	if correlationID == "" {
 		correlationID = uuid.NewString()
 	}
@@ -195,7 +196,6 @@ func newEnvelope(eventType, producer, aggregateType string, aggregateID json.Raw
 		AggregateID:      aggregateID,
 		AggregateVersion: version,
 		CorrelationID:    correlationID,
-		CausationID:      causationID,
 		OccurredAt:       occurredAt.UTC().Format(time.RFC3339Nano),
 		Data:             data,
 	}

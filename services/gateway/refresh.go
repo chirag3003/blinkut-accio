@@ -6,12 +6,12 @@ import (
 	"errors"
 	"time"
 
+	"blinkut/internal/postgres"
 	"blinkut/internal/telemetry"
 	authdb "blinkut/services/gateway/db/generated"
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
 )
 
 // originAllowed checks that the request carries a single Origin header matching
@@ -52,8 +52,7 @@ func (s *signIn) refresh(c fiber.Ctx) error {
 
 	tx, err := s.pool.Begin(tctx)
 	if err != nil {
-		log.Error("refresh begin failed", "error", err)
-		return errorResponse(c, fiber.StatusServiceUnavailable, "SERVICE_UNAVAILABLE")
+		return unavailable(c, "refresh begin failed", err)
 	}
 	defer tx.Rollback(tctx)
 
@@ -64,8 +63,7 @@ func (s *signIn) refresh(c fiber.Ctx) error {
 		return errorResponse(c, fiber.StatusUnauthorized, "UNAUTHORIZED")
 	}
 	if err != nil {
-		log.Error("refresh lookup failed", "error", err)
-		return errorResponse(c, fiber.StatusServiceUnavailable, "SERVICE_UNAVAILABLE")
+		return unavailable(c, "refresh lookup failed", err)
 	}
 
 	now := time.Now().UTC()
@@ -80,21 +78,18 @@ func (s *signIn) refresh(c fiber.Ctx) error {
 	}
 
 	if err := q.TouchSession(tctx, authdb.TouchSessionParams{
-		Now: pgtype.Timestamptz{Time: now, Valid: true},
+		Now: postgres.Timestamptz(now),
 		ID:  row.ID,
 	}); err != nil {
-		log.Error("refresh touch failed", "error", err)
-		return errorResponse(c, fiber.StatusServiceUnavailable, "SERVICE_UNAVAILABLE")
+		return unavailable(c, "refresh touch failed", err)
 	}
 
 	access, err := issueAccessToken(s.signer, s.cfg.AccessTTL, row.UserID.Bytes, row.ID.Bytes, now, expiresAt)
 	if err != nil {
-		log.Error("refresh token signing failed", "error", err)
-		return errorResponse(c, fiber.StatusServiceUnavailable, "SERVICE_UNAVAILABLE")
+		return unavailable(c, "refresh token signing failed", err)
 	}
 	if err := tx.Commit(tctx); err != nil {
-		log.Error("refresh commit failed", "error", err)
-		return errorResponse(c, fiber.StatusServiceUnavailable, "SERVICE_UNAVAILABLE")
+		return unavailable(c, "refresh commit failed", err)
 	}
 
 	log.Info("session refreshed", "user_id", row.UserID.String(), "session_id", row.ID.String())

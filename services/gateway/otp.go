@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"time"
 
+	"blinkut/internal/service"
 	"blinkut/internal/telemetry"
 
 	"github.com/gofiber/fiber/v3"
@@ -58,7 +59,7 @@ func (s *signIn) otpCode() (string, bool) {
 // an account exists, and PostgreSQL is not consulted.
 func (s *signIn) requestOTP(c fiber.Ctx) error {
 	var body otpRequestBody
-	if err := decodeStrictJSON(c.Body(), &body); err != nil {
+	if err := service.DecodeStrictJSON(c.Body(), &body); err != nil {
 		return errorResponse(c, fiber.StatusBadRequest, "INVALID_REQUEST")
 	}
 	phone, err := normalizePhone(body.Phone)
@@ -90,8 +91,7 @@ func (s *signIn) requestOTP(c fiber.Ctx) error {
 	).Slice()
 	outcome, nums, err := parseReply(reply, err, 6)
 	if err != nil {
-		log.Error("otp request store failed", "error", err)
-		return errorResponse(c, fiber.StatusServiceUnavailable, "SERVICE_UNAVAILABLE")
+		return unavailable(c, "otp request store failed", err)
 	}
 	ipCount, ipReset, phoneCount, phoneReset, retry := nums[0], nums[1], nums[2], nums[3], nums[4]
 
@@ -129,7 +129,7 @@ func (s *signIn) requestOTP(c fiber.Ctx) error {
 // then find or create the Customer and a session, and issue tokens.
 func (s *signIn) verifyOTP(c fiber.Ctx) error {
 	var body otpVerifyBody
-	if err := decodeStrictJSON(c.Body(), &body); err != nil || !isOTP(body.OTP) {
+	if err := service.DecodeStrictJSON(c.Body(), &body); err != nil || !isOTP(body.OTP) {
 		return errorResponse(c, fiber.StatusBadRequest, "INVALID_REQUEST")
 	}
 	parsed, err := uuid.Parse(body.ChallengeID)
@@ -151,8 +151,7 @@ func (s *signIn) verifyOTP(c fiber.Ctx) error {
 		c.Set("Retry-After", strconv.Itoa(seconds(retry)))
 		return errorResponse(c, fiber.StatusTooManyRequests, "OTP_ATTEMPTS_EXCEEDED")
 	case err != nil:
-		log.Error("otp verification store failed", "error", err)
-		return errorResponse(c, fiber.StatusServiceUnavailable, "SERVICE_UNAVAILABLE")
+		return unavailable(c, "otp verification store failed", err)
 	}
 
 	// The challenge is consumed: any failure from here requires a new code.
@@ -162,8 +161,7 @@ func (s *signIn) verifyOTP(c fiber.Ctx) error {
 		return errorResponse(c, fiber.StatusForbidden, "ACCOUNT_DISABLED")
 	}
 	if err != nil {
-		log.Error("session persistence failed", "error", err)
-		return errorResponse(c, fiber.StatusServiceUnavailable, "SERVICE_UNAVAILABLE")
+		return unavailable(c, "session persistence failed", err)
 	}
 	log.Info("customer signed in", "user_id", sess.UserID.String(), "session_id", sess.SessionID.String(), "new_user", sess.IsNewUser)
 	return s.writeSignIn(c, sess)

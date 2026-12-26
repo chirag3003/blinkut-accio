@@ -6,6 +6,8 @@ import (
 	"sync"
 	"time"
 
+	"blinkut/internal/postgres"
+	"blinkut/internal/resilience"
 	"blinkut/internal/telemetry"
 	checkoutdb "blinkut/services/checkout/db/generated"
 
@@ -23,7 +25,7 @@ type refundWorker struct {
 }
 
 func (w *refundWorker) refundPayments(ctx context.Context) error {
-	owner := pgUUID(uuid.New())
+	owner := postgres.UUID(uuid.New())
 	rows, err := checkoutdb.New(w.pool).ClaimRefunds(ctx, checkoutdb.ClaimRefundsParams{
 		Owner: owner, Ttl: w.lease.Seconds(), BatchSize: w.batch,
 	})
@@ -58,8 +60,8 @@ func (w *refundWorker) refundPayment(ctx context.Context, s checkoutdb.ClaimRefu
 		return
 	}
 	_, retryErr := checkoutdb.New(w.pool).RetryRefund(ctx, checkoutdb.RetryRefundParams{
-		ID: s.ID, Owner: s.LeaseOwner, LastError: pgText("refund uncertain"),
-		Delay: backoff(w.retryBase, w.retryCap, s.RetryCount).Seconds(),
+		ID: s.ID, Owner: s.LeaseOwner, LastError: postgres.Text("refund uncertain"),
+		Delay: resilience.Backoff(w.retryBase, w.retryCap, s.RetryCount).Seconds(),
 	})
 	log.Warn("refund deferred", "reason", err, "retry_saved", retryErr == nil)
 }
@@ -119,7 +121,7 @@ func (w *refundWorker) advanceRefund(ctx context.Context, s checkoutdb.ClaimRefu
 			return applyOutcome(ctx, q, outcome, w.retryPolicy())
 		}
 		// Attempt before saga, as in every other transaction.
-		if err := requireOne(q.SaveRefundID(ctx, checkoutdb.SaveRefundIDParams{ID: a.ID, RefundID: pgText(refund.RefundID)})); err != nil {
+		if err := requireOne(q.SaveRefundID(ctx, checkoutdb.SaveRefundIDParams{ID: a.ID, RefundID: postgres.Text(refund.RefundID)})); err != nil {
 			return err
 		}
 		return requireOne(q.ScheduleRefundQuery(ctx, checkoutdb.ScheduleRefundQueryParams{
@@ -139,7 +141,7 @@ func applyRefund(ctx context.Context, q *checkoutdb.Queries, a checkoutdb.Checko
 	}
 	refundID := a.RefundID
 	if e.RefundID != "" {
-		refundID = pgText(e.RefundID)
+		refundID = postgres.Text(e.RefundID)
 	}
 	if !refundID.Valid {
 		return errUnassociated
@@ -157,7 +159,7 @@ func applyRefund(ctx context.Context, q *checkoutdb.Queries, a checkoutdb.Checko
 		}
 		telemetry.Logger(ctx).Warn("provider could not refund", "order_id", uuid.UUID(a.OrderID.Bytes), "payment_attempt_id", uuid.UUID(a.ID.Bytes))
 		return requireOne(q.RecordFailedRefundSaga(ctx, checkoutdb.RecordFailedRefundSagaParams{
-			AttemptID: a.ID, Delay: backoff(retry.base, retry.cap, saga.RetryCount).Seconds(),
+			AttemptID: a.ID, Delay: resilience.Backoff(retry.base, retry.cap, saga.RetryCount).Seconds(),
 		}))
 	}
 	// A success is final, also after a failure: the same refund was tried again.
@@ -182,7 +184,7 @@ func applyLateCapture(ctx context.Context, q *checkoutdb.Queries, a checkoutdb.C
 		return err
 	}
 	n, err := q.RecordLateCaptureSaga(ctx, checkoutdb.RecordLateCaptureSagaParams{
-		AttemptID: a.ID, CorrelationID: pgText(telemetry.CorrelationID(ctx)),
+		AttemptID: a.ID, CorrelationID: postgres.Text(telemetry.CorrelationID(ctx)),
 	})
 	if err == nil && n == 0 {
 		return errFailureUnsettled

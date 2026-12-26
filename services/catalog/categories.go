@@ -1,14 +1,13 @@
 package main
 
 import (
+	"blinkut/internal/service"
 	"cmp"
 	"context"
 	"maps"
 	"slices"
 	"strings"
 	"time"
-
-	"blinkut/internal/telemetry"
 
 	"github.com/gofiber/fiber/v3"
 )
@@ -25,8 +24,7 @@ func (h *catalogHandler) categories(timeout time.Duration) fiber.Handler {
 		defer cancel()
 		byID, err := h.svc.cache.Categories(ctx)
 		if err != nil {
-			telemetry.Logger(ctx).Error("category listing failed", "error", err)
-			return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{"code": "SERVICE_UNAVAILABLE"})
+			return service.RespondError(c, err)
 		}
 		categories := slices.SortedFunc(maps.Values(byID), func(a, b category) int {
 			return cmp.Or(cmp.Compare(strings.ToLower(a.Name), strings.ToLower(b.Name)), cmp.Compare(a.ID, b.ID))

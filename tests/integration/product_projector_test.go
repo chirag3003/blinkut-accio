@@ -9,7 +9,6 @@ import (
 	"time"
 
 	"blinkut/internal/events"
-	"blinkut/internal/postgres"
 	"blinkut/internal/rabbitmq"
 
 	"github.com/jackc/pgx/v5/pgxpool"
@@ -22,11 +21,7 @@ import (
 func TestInventoryProductProjector(t *testing.T) {
 	t.Parallel()
 	s := NewStack(t)
-	pool, err := postgres.Open(t.Context(), s.DatabaseURL, 4)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
+	pool := testPool(t, s)
 	gate := holdProductProjector(t, pool)
 	sale := StartSale(t, s, 2)
 	gw := sale.Gateways[0].URL

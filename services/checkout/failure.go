@@ -10,6 +10,9 @@ import (
 	"time"
 
 	"blinkut/internal/events"
+	"blinkut/internal/postgres"
+	"blinkut/internal/resilience"
+	"blinkut/internal/service"
 	"blinkut/internal/telemetry"
 	checkoutdb "blinkut/services/checkout/db/generated"
 
@@ -74,13 +77,13 @@ func applyPaymentFailed(ctx context.Context, q *checkoutdb.Queries, o checkoutdb
 	}
 	return requireOne(q.RecordFailedSaga(ctx, checkoutdb.RecordFailedSagaParams{
 		AttemptID:     a.ID,
-		CorrelationID: pgText(telemetry.CorrelationID(ctx)),
+		CorrelationID: postgres.Text(telemetry.CorrelationID(ctx)),
 	}))
 }
 
 func (w *outcomeWorker) compensateFailures(ctx context.Context) error {
 	rows, err := checkoutdb.New(w.pool).ClaimFailureCompensations(ctx, checkoutdb.ClaimFailureCompensationsParams{
-		Owner: pgUUID(uuid.New()), Ttl: w.lease.Seconds(), BatchSize: w.batch,
+		Owner: postgres.UUID(uuid.New()), Ttl: w.lease.Seconds(), BatchSize: w.batch,
 	})
 	if err != nil {
 		return err
@@ -159,13 +162,13 @@ func (w *outcomeWorker) compensateFailure(ctx context.Context, s checkoutdb.Clai
 		return
 	}
 	reason := "failure compensation deferred"
-	var conflict *rejection
+	var conflict *service.Rejection
 	if errors.As(err, &conflict) {
-		reason = conflict.code
+		reason = conflict.Code
 	}
 	_, retryErr := checkoutdb.New(w.pool).RetryFailureCompensation(ctx, checkoutdb.RetryFailureCompensationParams{
-		ID: s.ID, Owner: s.LeaseOwner, LastError: pgText(reason),
-		Delay: backoff(w.retryBase, w.retryCap, s.RetryCount).Seconds(),
+		ID: s.ID, Owner: s.LeaseOwner, LastError: postgres.Text(reason),
+		Delay: resilience.Backoff(w.retryBase, w.retryCap, s.RetryCount).Seconds(),
 	})
 	telemetry.Logger(ctx).Warn("failure compensation deferred", "reason", reason, "retry_saved", retryErr == nil)
 }
@@ -205,26 +208,26 @@ func claimRetryCheckout(ctx context.Context, q *checkoutdb.Queries, order checko
 	}
 	if err := requireOne(q.StartOrderRetry(ctx, checkoutdb.StartOrderRetryParams{
 		ID:        order.ID,
-		AttemptID: pgUUID(attemptID),
+		AttemptID: postgres.UUID(attemptID),
 	})); err != nil {
 		return nil, err
 	}
 	if err := q.InsertSaga(ctx, checkoutdb.InsertSagaParams{
-		ID:               pgUUID(sagaID),
+		ID:               postgres.UUID(sagaID),
 		OrderID:          order.ID,
-		PaymentAttemptID: pgUUID(attemptID),
-		CorrelationID:    pgText(telemetry.CorrelationID(ctx)),
-		LeaseOwner:       pgUUID(owner),
+		PaymentAttemptID: postgres.UUID(attemptID),
+		CorrelationID:    postgres.Text(telemetry.CorrelationID(ctx)),
+		LeaseOwner:       postgres.UUID(owner),
 		LeaseSeconds:     leaseTTL.Seconds(),
 	}); err != nil {
 		return nil, err
 	}
 	if err := q.InsertIdempotencyKey(ctx, checkoutdb.InsertIdempotencyKeyParams{
-		UserID:           pgUUID(userID),
+		UserID:           postgres.UUID(userID),
 		IdempotencyKey:   key,
 		RequestHash:      reqHash,
 		OrderID:          order.ID,
-		PaymentAttemptID: pgUUID(attemptID),
+		PaymentAttemptID: postgres.UUID(attemptID),
 		Status:           keyStatusProcessing,
 	}); err != nil {
 		return nil, err
@@ -242,19 +245,19 @@ func claimRetryCheckout(ctx context.Context, q *checkoutdb.Queries, order checko
 // abortRetryBind removes an uninitiated retry attempt when Inventory
 // definitively rejects its bind, restoring the previous attempt on the order
 // and closing the order if the reservation has ended.
-func (s *checkoutSaga) abortRetryBind(ctx context.Context, userID, resID uuid.UUID, key string, lease *sagaLease, cause *rejection) error {
+func (s *checkoutSaga) abortRetryBind(ctx context.Context, userID, resID uuid.UUID, key string, lease *sagaLease, cause *service.Rejection) error {
 	now := time.Now().UTC()
 	return withTx(ctx, s.pool, func(q *checkoutdb.Queries) error {
 		if err := q.LockIdempotencyKey(ctx, checkoutdb.LockIdempotencyKeyParams{
-			UserID:         pgUUID(userID),
+			UserID:         postgres.UUID(userID),
 			IdempotencyKey: key,
 		}); err != nil {
 			return err
 		}
-		if err := q.LockReservationCheckout(ctx, pgUUID(resID)); err != nil {
+		if err := q.LockReservationCheckout(ctx, postgres.UUID(resID)); err != nil {
 			return err
 		}
-		order, err := q.LockOrderByID(ctx, pgUUID(lease.OrderID))
+		order, err := q.LockOrderByID(ctx, postgres.UUID(lease.OrderID))
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errLeaseLost
 		}
@@ -264,7 +267,7 @@ func (s *checkoutSaga) abortRetryBind(ctx context.Context, userID, resID uuid.UU
 		if order.Status != orderStatusProcessing || order.CurrentAttemptID.Bytes != lease.AttemptID {
 			return errLeaseLost
 		}
-		saga, err := q.LockSagaByAttempt(ctx, pgUUID(lease.AttemptID))
+		saga, err := q.LockSagaByAttempt(ctx, postgres.UUID(lease.AttemptID))
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errLeaseLost
 		}
@@ -276,24 +279,24 @@ func (s *checkoutSaga) abortRetryBind(ctx context.Context, userID, resID uuid.UU
 		}
 		prevAttemptID, err := q.PreviousPaymentAttemptID(ctx, checkoutdb.PreviousPaymentAttemptIDParams{
 			OrderID:   order.ID,
-			AttemptID: pgUUID(lease.AttemptID),
+			AttemptID: postgres.UUID(lease.AttemptID),
 		})
 		if err != nil {
 			return err
 		}
-		if err := q.DeleteIdempotencyKeysByAttempt(ctx, pgUUID(lease.AttemptID)); err != nil {
+		if err := q.DeleteIdempotencyKeysByAttempt(ctx, postgres.UUID(lease.AttemptID)); err != nil {
 			return err
 		}
-		if err := q.DeleteSagaByAttempt(ctx, pgUUID(lease.AttemptID)); err != nil {
+		if err := q.DeleteSagaByAttempt(ctx, postgres.UUID(lease.AttemptID)); err != nil {
 			return err
 		}
-		if err := requireOne(q.DeletePaymentAttempt(ctx, pgUUID(lease.AttemptID))); err != nil {
+		if err := requireOne(q.DeletePaymentAttempt(ctx, postgres.UUID(lease.AttemptID))); err != nil {
 			return err
 		}
 		if errors.Is(cause, errReservationExpired) {
 			updated, err := q.ExpireOrderAfterRetryAbort(ctx, checkoutdb.ExpireOrderAfterRetryAbortParams{
 				ID:                order.ID,
-				AttemptID:         pgUUID(lease.AttemptID),
+				AttemptID:         postgres.UUID(lease.AttemptID),
 				PreviousAttemptID: prevAttemptID,
 			})
 			if errors.Is(err, pgx.ErrNoRows) {
@@ -309,7 +312,7 @@ func (s *checkoutSaga) abortRetryBind(ctx context.Context, userID, resID uuid.UU
 		}
 		if err := requireOne(q.RestoreOrderAfterRetryAbort(ctx, checkoutdb.RestoreOrderAfterRetryAbortParams{
 			ID:                order.ID,
-			AttemptID:         pgUUID(lease.AttemptID),
+			AttemptID:         postgres.UUID(lease.AttemptID),
 			PreviousAttemptID: prevAttemptID,
 		})); err != nil {
 			return err
@@ -358,7 +361,7 @@ func (c *inventoryClient) expirePayment(ctx context.Context, resID, orderID, att
 
 func (w *outcomeWorker) expireTimedOutPayments(ctx context.Context) error {
 	rows, err := checkoutdb.New(w.pool).ClaimTimedOutPayments(ctx, checkoutdb.ClaimTimedOutPaymentsParams{
-		Owner: pgUUID(uuid.New()), Ttl: w.lease.Seconds(), BatchSize: w.batch,
+		Owner: postgres.UUID(uuid.New()), Ttl: w.lease.Seconds(), BatchSize: w.batch,
 	})
 	if err != nil {
 		return err
@@ -378,18 +381,18 @@ func (w *outcomeWorker) expireTimedOutPayment(ctx context.Context, s checkoutdb.
 	if err == nil || ctx.Err() != nil || errors.Is(err, errLeaseLost) {
 		return
 	}
-	delay := backoff(w.retryBase, w.retryCap, s.RetryCount)
+	delay := resilience.Backoff(w.retryBase, w.retryCap, s.RetryCount)
 	reason := "timeout expiry deferred"
-	var conflict *rejection
+	var conflict *service.Rejection
 	switch {
 	case errors.Is(err, errReservationNotDue):
 		delay = min(w.interval, 500*time.Millisecond)
 		reason = "RESERVATION_NOT_DUE"
 	case errors.As(err, &conflict):
-		reason = conflict.code
+		reason = conflict.Code
 	}
 	_, retryErr := checkoutdb.New(w.pool).RetryTimeout(ctx, checkoutdb.RetryTimeoutParams{
-		ID: s.ID, Owner: s.LeaseOwner, LastError: pgText(reason),
+		ID: s.ID, Owner: s.LeaseOwner, LastError: postgres.Text(reason),
 		Delay: delay.Seconds(),
 	})
 	telemetry.Logger(ctx).Warn("payment timeout deferred", "reason", reason, "retry_saved", retryErr == nil)

@@ -9,6 +9,7 @@ import (
 	"time"
 
 	"blinkut/internal/config"
+	"blinkut/internal/service"
 	"blinkut/internal/telemetry"
 
 	"github.com/gofiber/fiber/v3"
@@ -21,7 +22,7 @@ const waitingRetryAfter = 1
 
 // The Gateway recognises this code as one feature being off, not Inventory
 // failing.
-var errWaitingRoomUnavailable = &rejection{status: 503, code: "WAITING_ROOM_UNAVAILABLE", retryAfter: 5}
+var errWaitingRoomUnavailable = &service.Rejection{Status: 503, Code: "WAITING_ROOM_UNAVAILABLE", RetryAfter: 5}
 
 //go:embed scripts/waiting_room.lua
 var waitingRoomLua string

@@ -1,10 +1,10 @@
 package rabbitmq
 
 import (
+	"blinkut/internal/resilience"
 	"context"
 	"errors"
 	"log/slog"
-	"math/rand/v2"
 	"time"
 
 	amqp "github.com/rabbitmq/amqp091-go"
@@ -31,23 +31,21 @@ func New(url string, timeout, reconnectMax time.Duration) (*Client, error) {
 // connection. It returns once ctx ends and fn has returned; fn then has the
 // connect timeout to finish what it started before the connection is cut.
 func (c *Client) Run(ctx context.Context, fn func(context.Context, *amqp.Connection) error) {
-	delay := reconnectMin
-	for ctx.Err() == nil {
+	for retries := int32(0); ctx.Err() == nil; retries++ {
 		healthy, err := c.connect(ctx, fn)
 		if ctx.Err() != nil {
 			return
 		}
 		if healthy > c.reconnectMax {
-			delay = reconnectMin
+			retries = 0
 		}
-		wait := delay/2 + rand.N(delay/2+1)
+		wait := resilience.Backoff(reconnectMin, c.reconnectMax, retries)
 		slog.Error("rabbitmq unavailable, reconnecting", "error", err, "retry_in", wait.String())
 		select {
 		case <-ctx.Done():
 			return
 		case <-time.After(wait):
 		}
-		delay = max(reconnectMin, min(delay*2, c.reconnectMax))
 	}
 }
 

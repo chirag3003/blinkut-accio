@@ -9,6 +9,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"blinkut/internal/service"
 	"blinkut/internal/telemetry"
 	"blinkut/internal/webhook"
 	checkoutdb "blinkut/services/checkout/db/generated"
@@ -36,7 +37,7 @@ func (e paymentEvent) valid() bool {
 		return false
 	}
 	for _, id := range []string{e.EventID, e.OrderID, e.PaymentID, e.PaymentAttemptID, e.Currency} {
-		if id == "" || !storable(id) {
+		if id == "" || !service.Storable(id) {
 			return false
 		}
 	}

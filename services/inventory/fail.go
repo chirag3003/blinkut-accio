@@ -4,6 +4,8 @@ import (
 	"errors"
 	"time"
 
+	"blinkut/internal/postgres"
+	"blinkut/internal/service"
 	inventorydb "blinkut/services/inventory/db/generated"
 
 	"github.com/gofiber/fiber/v3"
@@ -22,8 +24,8 @@ func (h *handoffHandler) fail(c fiber.Ctx) error {
 		OrderID   uuid.UUID `json:"order_id"`
 		AttemptID uuid.UUID `json:"payment_attempt_id"`
 	}
-	if err != nil || decodeStrictJSON(c.Body(), &req) != nil || req.OrderID == uuid.Nil || req.AttemptID == uuid.Nil {
-		return respondError(c, errInvalidRequest)
+	if err != nil || service.DecodeStrictJSON(c.Body(), &req) != nil || req.OrderID == uuid.Nil || req.AttemptID == uuid.Nil {
+		return respondError(c, service.ErrInvalidRequest)
 	}
 	ctx := c.Context()
 	var out failReservationResponse
@@ -36,15 +38,15 @@ func (h *handoffHandler) fail(c fiber.Ctx) error {
 		if err != nil {
 			return err
 		}
-		if r.OrderID != pgUUID(req.OrderID) || r.PaymentAttemptID != pgUUID(req.AttemptID) {
+		if r.OrderID != postgres.UUID(req.OrderID) || r.PaymentAttemptID != postgres.UUID(req.AttemptID) {
 			return errReservationConflict
 		}
 		switch r.Status {
 		case "PAYMENT_PENDING":
 			exp, err := q.ReopenReservation(ctx, inventorydb.ReopenReservationParams{
-				ID:               pgUUID(id),
-				OrderID:          pgUUID(req.OrderID),
-				PaymentAttemptID: pgUUID(req.AttemptID),
+				ID:               postgres.UUID(id),
+				OrderID:          postgres.UUID(req.OrderID),
+				PaymentAttemptID: postgres.UUID(req.AttemptID),
 			})
 			if err == nil {
 				out = failReservationResponse{Outcome: "RESTORED", ExpiresAt: exp.Time.UTC()}
@@ -91,8 +93,8 @@ func (h *handoffHandler) expire(c fiber.Ctx) error {
 		OrderID   uuid.UUID `json:"order_id"`
 		AttemptID uuid.UUID `json:"payment_attempt_id"`
 	}
-	if err != nil || decodeStrictJSON(c.Body(), &req) != nil || req.OrderID == uuid.Nil || req.AttemptID == uuid.Nil {
-		return respondError(c, errInvalidRequest)
+	if err != nil || service.DecodeStrictJSON(c.Body(), &req) != nil || req.OrderID == uuid.Nil || req.AttemptID == uuid.Nil {
+		return respondError(c, service.ErrInvalidRequest)
 	}
 	ctx := c.Context()
 	err = withTx(ctx, h.pool, func(q *inventorydb.Queries) error {
@@ -103,7 +105,7 @@ func (h *handoffHandler) expire(c fiber.Ctx) error {
 		if err != nil {
 			return err
 		}
-		if r.OrderID != pgUUID(req.OrderID) || r.PaymentAttemptID != pgUUID(req.AttemptID) {
+		if r.OrderID != postgres.UUID(req.OrderID) || r.PaymentAttemptID != postgres.UUID(req.AttemptID) {
 			return errReservationConflict
 		}
 		switch r.Status {

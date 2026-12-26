@@ -1,11 +1,11 @@
 package projector
 
 import (
+	"blinkut/internal/resilience"
 	"context"
 	"errors"
 	"fmt"
 	"log/slog"
-	"math/rand/v2"
 	"time"
 
 	"github.com/jackc/pgx/v5"
@@ -96,7 +96,6 @@ func (r *Runner) requireBaseline(ctx context.Context, broker *amqp.Connection) e
 // build tries until one attempt replaces the projection. Each starts from
 // nothing. Replaying the same incomplete history again would not help.
 func (r *Runner) build(ctx context.Context, db *pgx.Conn, o Rebuild) error {
-	delay := r.settings.RetryMin
 	for attempt := 1; ; attempt++ {
 		err := r.broker.Do(ctx, func(ctx context.Context, broker *amqp.Connection) error {
 			return r.buildOnce(ctx, broker, db, o)
@@ -109,9 +108,8 @@ func (r *Runner) build(ctx context.Context, db *pgx.Conn, o Rebuild) error {
 		select {
 		case <-ctx.Done():
 			return ctx.Err()
-		case <-time.After(delay/2 + rand.N(delay/2+1)):
+		case <-time.After(resilience.Backoff(r.settings.RetryMin, r.settings.RetryMax, int32(attempt-1))):
 		}
-		delay = min(delay*2, r.settings.RetryMax)
 	}
 }
 

@@ -350,19 +350,6 @@ func (q *Queries) RevokeSessionsByIDs(ctx context.Context, arg RevokeSessionsByI
 	return err
 }
 
-const schemaExists = `-- name: SchemaExists :one
-SELECT EXISTS (
-    SELECT 1 FROM information_schema.schemata WHERE schema_name = 'auth'
-)
-`
-
-func (q *Queries) SchemaExists(ctx context.Context) (bool, error) {
-	row := q.db.QueryRow(ctx, schemaExists)
-	var exists bool
-	err := row.Scan(&exists)
-	return exists, err
-}
-
 const touchSession = `-- name: TouchSession :exec
 UPDATE auth.sessions
 SET last_used_at = $1

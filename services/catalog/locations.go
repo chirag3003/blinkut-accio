@@ -4,7 +4,7 @@ import (
 	"context"
 	"time"
 
-	"blinkut/internal/telemetry"
+	"blinkut/internal/service"
 	catalogdb "blinkut/services/catalog/db/generated"
 
 	"github.com/gofiber/fiber/v3"
@@ -24,8 +24,7 @@ func (h *catalogHandler) locations(timeout time.Duration) fiber.Handler {
 		defer cancel()
 		rows, err := catalogdb.New(h.svc.pool).ListLocalities(ctx)
 		if err != nil {
-			telemetry.Logger(ctx).Error("locality listing failed", "error", err)
-			return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{"code": "SERVICE_UNAVAILABLE"})
+			return service.RespondError(c, err)
 		}
 		locations := make([]locality, 0, len(rows))
 		for _, row := range rows {

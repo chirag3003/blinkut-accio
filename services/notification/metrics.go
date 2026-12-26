@@ -5,12 +5,7 @@ import (
 	"time"
 
 	"blinkut/internal/telemetry"
-	notificationdb "blinkut/services/notification/db/generated"
 
-	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
-	"github.com/jackc/pgx/v5/pgxpool"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/metric"
@@ -77,42 +72,4 @@ func (m *notificationMetrics) recordSuperseded(ctx context.Context, notification
 		attribute.String("channel", defaultChannel),
 		attribute.String("result", "superseded"),
 	))
-}
-
-func pgUUID(id uuid.UUID) pgtype.UUID {
-	return pgtype.UUID{Bytes: id, Valid: true}
-}
-
-func pgNullableUUID(id *uuid.UUID) pgtype.UUID {
-	if id == nil {
-		return pgtype.UUID{}
-	}
-	return pgtype.UUID{Bytes: *id, Valid: true}
-}
-
-func pgText(s string) pgtype.Text {
-	return pgtype.Text{String: s, Valid: true}
-}
-
-func pgNullableText(s *string) pgtype.Text {
-	if s == nil {
-		return pgtype.Text{}
-	}
-	return pgtype.Text{String: *s, Valid: true}
-}
-
-func pgTimestamptz(t time.Time) pgtype.Timestamptz {
-	return pgtype.Timestamptz{Time: t.UTC(), Valid: true}
-}
-
-func withTx(ctx context.Context, pool *pgxpool.Pool, fn func(q *notificationdb.Queries) error) error {
-	tx, err := pool.BeginTx(ctx, pgx.TxOptions{})
-	if err != nil {
-		return err
-	}
-	defer tx.Rollback(context.Background())
-	if err := fn(notificationdb.New(tx)); err != nil {
-		return err
-	}
-	return tx.Commit(ctx)
 }

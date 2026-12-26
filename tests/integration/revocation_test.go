@@ -5,7 +5,6 @@ import (
 	"testing"
 	"time"
 
-	"blinkut/internal/postgres"
 	"blinkut/internal/redis"
 )
 
@@ -52,11 +51,7 @@ func TestLogoutIsTimedAfterItsLock(t *testing.T) {
 	s := NewStackWithoutBroker(t)
 	sale := StartSale(t, s, 1)
 	gw := sale.Gateways[0].URL
-	pool, err := postgres.Open(t.Context(), s.DatabaseURL, 3)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
+	pool := testPool(t, s)
 	for _, route := range []string{"/api/auth/logout", "/api/auth/logout-all"} {
 		user := EvalSetup(t, gw, "s1", "milk", 1, 1)[0]
 		sid := decodeJWTClaims(t, user.Token).Sid

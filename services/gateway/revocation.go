@@ -6,17 +6,15 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
-	"strings"
 	"sync"
 	"time"
 
 	"blinkut/internal/auth"
-	"blinkut/internal/telemetry"
+	"blinkut/internal/postgres"
 	authdb "blinkut/services/gateway/db/generated"
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/google/uuid"
-	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 	goredis "github.com/redis/go-redis/v9"
 )
@@ -41,7 +39,7 @@ var (
 	revocationFinalizeSource string
 	revocationFinalizeScript = goredis.NewScript(revocationFinalizeSource)
 
-	errSessionRevoked        = errors.New("session revoked")
+	errSessionRevoked        = fmt.Errorf("%w: session revoked", auth.ErrInvalidToken)
 	errRevocationUnavailable = errors.New("revocation state unavailable")
 )
 
@@ -239,10 +237,7 @@ func (r *revocationStore) syncOnce(ctx context.Context) error {
 	}
 
 	pctx, pcancel := context.WithTimeout(ctx, r.storeTimeout)
-	rows, err := authdb.New(r.pool).ListActiveRevokedSessions(pctx, pgtype.Timestamptz{
-		Time:  cutoff,
-		Valid: true,
-	})
+	rows, err := authdb.New(r.pool).ListActiveRevokedSessions(pctx, postgres.Timestamptz(cutoff))
 	pcancel()
 	if err != nil {
 		return fmt.Errorf("list recent revocations: %w", err)
@@ -279,10 +274,7 @@ func (r *revocationStore) rebuild(ctx context.Context) error {
 	}
 
 	pctx, pcancel := context.WithTimeout(ctx, r.storeTimeout)
-	rows, err := authdb.New(r.pool).ListActiveRevokedSessions(pctx, pgtype.Timestamptz{
-		Time:  now.Add(-r.blacklistTTL),
-		Valid: true,
-	})
+	rows, err := authdb.New(r.pool).ListActiveRevokedSessions(pctx, postgres.Timestamptz(now.Add(-r.blacklistTTL)))
 	pcancel()
 	if err != nil {
 		r.markPendingRetry()
@@ -356,34 +348,10 @@ func (r *revocationStore) writeRows(ctx context.Context, rows []authdb.ListActiv
 	return nil
 }
 
-// requireCustomerSession verifies the Bearer JWT locally and checks Redis
-// revocation state before admitting any protected Gateway request.
+// requireCustomerSession admits a Customer whose session Redis does not name as
+// revoked.
 func requireCustomerSession(verifier *auth.Verifier, revocations revocationChecker) fiber.Handler {
-	return func(c fiber.Ctx) error {
-		header := c.Get("Authorization")
-		token, ok := strings.CutPrefix(header, "Bearer ")
-		if !ok || token == "" {
-			return errorResponse(c, fiber.StatusUnauthorized, "UNAUTHORIZED")
-		}
-		if verifier == nil || revocations == nil {
-			return errorResponse(c, fiber.StatusServiceUnavailable, "SERVICE_UNAVAILABLE")
-		}
-		ctx := c.Context()
-		claims, err := verifier.Verify(ctx, token)
-		if err != nil {
-			if errors.Is(err, auth.ErrNoKeys) {
-				return errorResponse(c, fiber.StatusServiceUnavailable, "SERVICE_UNAVAILABLE")
-			}
-			return errorResponse(c, fiber.StatusUnauthorized, "UNAUTHORIZED")
-		}
-		if err := revocations.check(ctx, claims.Sid); err != nil {
-			if errors.Is(err, errSessionRevoked) {
-				return errorResponse(c, fiber.StatusUnauthorized, "UNAUTHORIZED")
-			}
-			telemetry.Logger(ctx).Warn("revocation check unavailable", "error", err)
-			return errorResponse(c, fiber.StatusServiceUnavailable, "SERVICE_UNAVAILABLE")
-		}
-		c.SetContext(auth.WithClaims(ctx, claims))
-		return c.Next()
-	}
+	return auth.RequireCustomer(verifier, func(ctx context.Context, claims auth.Claims) error {
+		return revocations.check(ctx, claims.Sid)
+	})
 }

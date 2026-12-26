@@ -1,8 +1,3 @@
--- name: SchemaExists :one
-SELECT EXISTS (
-    SELECT 1 FROM information_schema.schemata WHERE schema_name = 'auth'
-);
-
 -- name: BulkInsertEvaluationUsers :exec
 INSERT INTO auth.users (id, status, is_evaluation, created_at, updated_at, last_login_at)
 SELECT unnest(sqlc.arg(ids)::uuid[]), 'ACTIVE', TRUE, sqlc.arg(created_at), sqlc.arg(created_at), sqlc.arg(created_at);

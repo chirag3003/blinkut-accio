@@ -6,7 +6,6 @@ import (
 	"net"
 
 	"blinkut/internal/auth"
-	"blinkut/internal/middleware"
 	"blinkut/internal/telemetry"
 
 	"github.com/gofiber/fiber/v3"
@@ -23,13 +22,16 @@ func (r *Resources) CustomerVerifier() *auth.Verifier {
 	})
 }
 
+// Health reports process liveness without calling downstream services.
+func Health(c fiber.Ctx) error { return c.SendString("ok") }
+
 // HTTP serves the routes that register adds until ctx ends. It returns once
 // the server has drained or could not start.
 func HTTP(register func(*fiber.App, *Resources) error) Run {
 	return func(ctx context.Context, r *Resources) error {
 		app := fiber.New(fiber.Config{ReadTimeout: r.Config.ReadTimeout, DisablePreParseMultipartForm: true})
 		app.Use(telemetry.HTTP())
-		app.Get("/healthz", middleware.Health)
+		app.Get("/healthz", Health)
 		if err := register(app, r); err != nil {
 			return err
 		}

@@ -16,6 +16,8 @@ import (
 	"time"
 
 	"blinkut/internal/config"
+	"blinkut/internal/postgres"
+	"blinkut/internal/resilience"
 	"blinkut/internal/telemetry"
 	"blinkut/internal/webhook"
 	checkoutdb "blinkut/services/checkout/db/generated"
@@ -74,7 +76,7 @@ func (d *dispatcher) dispatch(ctx context.Context) error {
 		// Lease only as many deliveries as we can send immediately.
 		n := min(d.concurrency, remaining)
 		rows, err := d.q.ClaimDeliveries(ctx, checkoutdb.ClaimDeliveriesParams{
-			BatchSize: int32(n), Owner: pgUUID(uuid.New()), Ttl: d.lease.Seconds(),
+			BatchSize: int32(n), Owner: postgres.UUID(uuid.New()), Ttl: d.lease.Seconds(),
 			MaxAttempts: int32(d.attempts),
 		})
 		if err != nil {
@@ -97,19 +99,19 @@ func (d *dispatcher) deliver(ctx context.Context, row checkoutdb.ClaimDeliveries
 	result := checkoutdb.SaveDeliveryResultParams{ID: row.ID, Owner: row.LeaseOwner, Status: "DEAD_LETTER"}
 	if int(row.PreviousAttempts) >= d.attempts {
 		// Last lease expired with no acknowledgement.
-		result.LastError = pgText("delivery lease expired")
+		result.LastError = postgres.Text("delivery lease expired")
 	} else {
 		status, retryAfter := d.send(ctx, row.Payload)
 		if status >= 200 && status < 300 {
 			result.Status = "DELIVERED"
 		} else {
-			result.LastError = pgText("HTTP " + strconv.Itoa(status))
+			result.LastError = postgres.Text("HTTP " + strconv.Itoa(status))
 			if status == 0 {
-				result.LastError = pgText("delivery failed")
+				result.LastError = postgres.Text("delivery failed")
 			}
 			if (status == 0 || status == 408 || status == 429 || status >= 500) && int(row.AttemptCount) < d.attempts {
 				result.Status = "PENDING"
-				result.Delay = max(backoff(d.retryBase, d.retryCap, row.AttemptCount-1), retryAfter).Seconds()
+				result.Delay = max(resilience.Backoff(d.retryBase, d.retryCap, row.AttemptCount-1), retryAfter).Seconds()
 			}
 		}
 	}

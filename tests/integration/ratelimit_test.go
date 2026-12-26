@@ -8,8 +8,6 @@ import (
 	"strconv"
 	"testing"
 	"time"
-
-	"blinkut/internal/redis"
 )
 
 func TestRateLimitsAcrossReplicasDevicesAndRoutes(t *testing.T) {
@@ -410,11 +408,7 @@ func TestRateLimitRefillIdleTTLAndRedisRecovery(t *testing.T) {
 	io.Copy(io.Discard, resp.Body)
 	resp.Body.Close()
 
-	rdb, err := redis.Open(t.Context(), s.RedisURL, 1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer rdb.Close()
+	rdb := testRedis(t, s)
 	keys, err := rdb.Keys(t.Context(), "ratelimit:orders:*").Result()
 	if err != nil || len(keys) != 1 {
 		t.Fatalf("orders bucket keys = %v, err = %v", keys, err)

@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"blinkut/internal/geodiscovery"
-	"blinkut/internal/postgres"
 )
 
 // Locations for seedStores' near and next, plus far, which TestRevalidate adds:
@@ -370,11 +369,7 @@ func TestRevalidate(t *testing.T) {
 // execSQL runs one statement on the stack's database.
 func execSQL(t *testing.T, s *Stack, sql string) {
 	t.Helper()
-	pool, err := postgres.Open(t.Context(), s.DatabaseURL, 1)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer pool.Close()
+	pool := testPool(t, s)
 	if _, err := pool.Exec(t.Context(), sql); err != nil {
 		t.Fatal(err)
 	}

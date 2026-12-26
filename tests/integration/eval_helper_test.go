@@ -2,6 +2,7 @@ package integration
 
 import (
 	"bytes"
+	"crypto/rand"
 	"crypto/rsa"
 	"crypto/x509"
 	"encoding/json"
@@ -12,8 +13,6 @@ import (
 	"path/filepath"
 	"testing"
 	"time"
-
-	"blinkut/internal/auth"
 )
 
 const (
@@ -83,7 +82,7 @@ func EvalSetup(t *testing.T, gatewayURL, storeID, productID string, stock int64,
 
 func WriteTestKeyPEM(t *testing.T, dir, name string) (privPath, pubPath string, key *rsa.PrivateKey) {
 	t.Helper()
-	key, err := auth.GenerateRSAKey()
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
 		t.Fatal(err)
 	}

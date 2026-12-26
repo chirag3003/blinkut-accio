@@ -6,6 +6,7 @@ import (
 	"time"
 
 	"blinkut/internal/events"
+	"blinkut/internal/postgres"
 	inventorydb "blinkut/services/inventory/db/generated"
 
 	"github.com/google/uuid"
@@ -34,7 +35,7 @@ func insertInventoryOutbox(ctx context.Context, q *inventorydb.Queries, env even
 func outboxRow(env events.Envelope, routingKey string) (inventorydb.InsertOutboxEventParams, error) {
 	payload, err := json.Marshal(env)
 	return inventorydb.InsertOutboxEventParams{
-		EventID:          pgUUID(env.EventID),
+		EventID:          postgres.UUID(env.EventID),
 		AggregateType:    env.AggregateType,
 		AggregateID:      env.AggregateID,
 		AggregateVersion: env.AggregateVersion,

@@ -130,7 +130,7 @@ func (c rateLimitConfig) policies() []routePolicy {
 }
 
 func loadBudget(prefix string, defaultRate float64, defaultBurst int) (tokenBudget, error) {
-	rate, err := positiveFloat(prefix+"_RATE", defaultRate)
+	rate, err := config.PositiveFloat(prefix+"_RATE", defaultRate)
 	if err != nil {
 		return tokenBudget{}, err
 	}
@@ -139,18 +139,6 @@ func loadBudget(prefix string, defaultRate float64, defaultBurst int) (tokenBudg
 		return tokenBudget{}, err
 	}
 	return tokenBudget{rate: rate, burst: burst}, nil
-}
-
-func positiveFloat(key string, fallback float64) (float64, error) {
-	s := os.Getenv(key)
-	if s == "" {
-		return fallback, nil
-	}
-	f, err := strconv.ParseFloat(s, 64)
-	if err != nil || math.IsNaN(f) || math.IsInf(f, 0) || f <= 0 {
-		return 0, fmt.Errorf("%s must be a positive number", key)
-	}
-	return f, nil
 }
 
 type limitDecision struct {

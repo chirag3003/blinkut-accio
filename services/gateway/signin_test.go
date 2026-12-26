@@ -3,6 +3,8 @@ package main
 import (
 	"bytes"
 	"context"
+	"crypto/rand"
+	"crypto/rsa"
 	"crypto/sha256"
 	"encoding/base64"
 	"net/http/httptest"
@@ -68,7 +70,7 @@ func TestRefreshTokenFormatAndDigest(t *testing.T) {
 }
 
 func TestIssueAccessTokenCapsAtSessionExpiry(t *testing.T) {
-	key, err := auth.GenerateRSAKey()
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -187,7 +189,7 @@ type stubRevocationChecker func(ctx context.Context, sid string) error
 func (f stubRevocationChecker) check(ctx context.Context, sid string) error { return f(ctx, sid) }
 
 func TestRequireCustomerSessionHandlesActiveRevokedAndUnavailable(t *testing.T) {
-	key, err := auth.GenerateRSAKey()
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
 		t.Fatal(err)
 	}

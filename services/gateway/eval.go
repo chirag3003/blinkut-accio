@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -13,6 +12,8 @@ import (
 	"time"
 
 	"blinkut/internal/auth"
+	"blinkut/internal/postgres"
+	"blinkut/internal/service"
 	"blinkut/internal/telemetry"
 	authdb "blinkut/services/gateway/db/generated"
 
@@ -57,12 +58,12 @@ var errSetupConflict = errors.New("product is inactive")
 
 func (h *evalHandler) setup(c fiber.Ctx) error {
 	var req evalSetupRequest
-	if err := decodeStrictJSON(c.Body(), &req); err != nil {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"code": "INVALID_REQUEST"})
+	if err := service.DecodeStrictJSON(c.Body(), &req); err != nil {
+		return errorResponse(c, fiber.StatusBadRequest, "INVALID_REQUEST")
 	}
 	if strings.TrimSpace(req.StoreID) == "" || strings.TrimSpace(req.ProductID) == "" ||
 		req.Stock == nil || *req.Stock < 0 || req.Users == nil || *req.Users <= 0 {
-		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"code": "INVALID_REQUEST"})
+		return errorResponse(c, fiber.StatusBadRequest, "INVALID_REQUEST")
 	}
 
 	ctx := c.Context()
@@ -73,14 +74,13 @@ func (h *evalHandler) setup(c fiber.Ctx) error {
 		"store_id":   req.StoreID,
 		"product_id": req.ProductID,
 	}, &catalogResp); errors.Is(err, errSetupConflict) {
-		return c.Status(fiber.StatusConflict).JSON(fiber.Map{"code": "PRODUCT_INACTIVE"})
+		return errorResponse(c, fiber.StatusConflict, "PRODUCT_INACTIVE")
 	} else if err != nil {
-		log.Error("catalog eval setup failed", "error", err)
-		return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{"code": "SERVICE_UNAVAILABLE"})
+		return unavailable(c, "catalog eval setup failed", err)
 	}
 	if len(catalogResp.Product) == 0 {
 		log.Error("catalog eval setup returned empty product")
-		return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{"code": "SERVICE_UNAVAILABLE"})
+		return errorResponse(c, fiber.StatusServiceUnavailable, "SERVICE_UNAVAILABLE")
 	}
 
 	if err := h.postInternal(ctx, h.inventoryURL+"/internal/eval/seed", map[string]any{
@@ -88,14 +88,12 @@ func (h *evalHandler) setup(c fiber.Ctx) error {
 		"stock":    *req.Stock,
 		"product":  catalogResp.Product,
 	}, nil); err != nil {
-		log.Error("inventory eval seed failed", "error", err)
-		return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{"code": "SERVICE_UNAVAILABLE"})
+		return unavailable(c, "inventory eval seed failed", err)
 	}
 
 	users, err := h.createEvalUsers(ctx, *req.Users)
 	if err != nil {
-		log.Error("auth eval user creation failed", "error", err)
-		return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{"code": "SERVICE_UNAVAILABLE"})
+		return unavailable(c, "auth eval user creation failed", err)
 	}
 	c.Set("Cache-Control", "no-store")
 	return c.JSON(evalSetupResponse{Users: users})
@@ -144,8 +142,8 @@ func (h *evalHandler) createEvalUsers(ctx context.Context, count int) ([]evalUse
 		if err != nil {
 			return nil, err
 		}
-		userIDs[i] = pgtype.UUID{Bytes: uid, Valid: true}
-		sessionIDs[i] = pgtype.UUID{Bytes: sid, Valid: true}
+		userIDs[i] = postgres.UUID(uid)
+		sessionIDs[i] = postgres.UUID(sid)
 		result[i] = evalUserToken{ID: uid.String(), Token: tok}
 	}
 
@@ -156,8 +154,8 @@ func (h *evalHandler) createEvalUsers(ctx context.Context, count int) ([]evalUse
 	defer tx.Rollback(ctx)
 
 	q := authdb.New(tx)
-	nowTS := pgtype.Timestamptz{Time: now, Valid: true}
-	expTS := pgtype.Timestamptz{Time: expiresAt, Valid: true}
+	nowTS := postgres.Timestamptz(now)
+	expTS := postgres.Timestamptz(expiresAt)
 	if err := q.BulkInsertEvaluationUsers(ctx, authdb.BulkInsertEvaluationUsersParams{
 		Ids:       userIDs,
 		CreatedAt: nowTS,
@@ -205,23 +203,11 @@ func cleanupExpiredEvaluationAccounts(ctx context.Context, pool *pgxpool.Pool, n
 	defer tx.Rollback(ctx)
 
 	q := authdb.New(tx)
-	if _, err := q.DeleteExpiredEvaluationSessions(ctx, pgtype.Timestamptz{Time: now, Valid: true}); err != nil {
+	if _, err := q.DeleteExpiredEvaluationSessions(ctx, postgres.Timestamptz(now)); err != nil {
 		return err
 	}
 	if _, err := q.DeleteOrphanEvaluationUsers(ctx); err != nil {
 		return err
 	}
 	return tx.Commit(ctx)
-}
-
-func decodeStrictJSON(body []byte, dst any) error {
-	dec := json.NewDecoder(bytes.NewReader(body))
-	dec.DisallowUnknownFields()
-	if err := dec.Decode(dst); err != nil {
-		return err
-	}
-	if err := dec.Decode(&struct{}{}); err != io.EOF {
-		return io.ErrUnexpectedEOF
-	}
-	return nil
 }

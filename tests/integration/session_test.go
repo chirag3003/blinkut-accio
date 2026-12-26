@@ -16,7 +16,6 @@ import (
 
 	"blinkut/internal/auth"
 	"blinkut/internal/postgres"
-	"blinkut/internal/redis"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -42,11 +41,7 @@ func TestSessionsRefreshLogoutAndRevocation(t *testing.T) {
 	}
 	t.Cleanup(pool.Close)
 
-	rdb, err := redis.Open(t.Context(), s.RedisURL, 2)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { rdb.Close() })
+	rdb := testRedis(t, s)
 
 	keyAPriv, keyAPub, _ := WriteTestKeyPEM(t, s.dir, "key-a")
 	keyBPriv, keyBPub, _ := WriteTestKeyPEM(t, s.dir, "key-b")

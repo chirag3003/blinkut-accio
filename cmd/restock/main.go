@@ -21,7 +21,6 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -86,7 +85,7 @@ func insertReplenished(ctx context.Context, q *inventorydb.Queries, storeID, pro
 		return err
 	}
 	return q.InsertOutboxEvent(ctx, inventorydb.InsertOutboxEventParams{
-		EventID: pgtype.UUID{Bytes: env.EventID, Valid: true}, AggregateType: env.AggregateType,
+		EventID: postgres.UUID(env.EventID), AggregateType: env.AggregateType,
 		AggregateID: env.AggregateID, AggregateVersion: env.AggregateVersion, EventType: env.EventType,
 		RoutingKey: events.RoutingStockReplenished, Payload: payload,
 	})

@@ -5,8 +5,6 @@ import (
 	"testing"
 	"time"
 
-	"blinkut/internal/postgres"
-
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
@@ -16,11 +14,7 @@ import (
 func TestSeedCommand(t *testing.T) {
 	t.Parallel()
 	s := NewStack(t)
-	pool, err := postgres.Open(t.Context(), s.DatabaseURL, 2)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
+	pool := testPool(t, s)
 
 	t.Run("the sale is loaded in batches", func(t *testing.T) {
 		out := mustRunCommand(t, s, "seed")

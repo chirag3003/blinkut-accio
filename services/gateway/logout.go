@@ -6,66 +6,51 @@ import (
 	"time"
 
 	"blinkut/internal/auth"
+	"blinkut/internal/postgres"
 	"blinkut/internal/telemetry"
 	authdb "blinkut/services/gateway/db/generated"
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
-	"github.com/jackc/pgx/v5/pgtype"
 )
 
 // logout implements Flow 01 §1.7 for the current authenticated session.
 func (s *signIn) logout(c fiber.Ctx) error {
 	ctx := c.Context()
 	log := telemetry.Logger(ctx)
-	claims, ok := auth.ClaimsFromContext(ctx)
-	if !ok {
-		return errorResponse(c, fiber.StatusUnauthorized, "UNAUTHORIZED")
-	}
-	userID, err := uuid.Parse(claims.Sub)
-	if err != nil {
-		return errorResponse(c, fiber.StatusUnauthorized, "UNAUTHORIZED")
-	}
-	sessionID, err := uuid.Parse(claims.Sid)
-	if err != nil {
-		return errorResponse(c, fiber.StatusUnauthorized, "UNAUTHORIZED")
-	}
+	userID, sessionID := auth.CustomerFromContext(ctx)
 
 	tctx, cancel := context.WithTimeout(ctx, s.cfg.StoreTimeout)
 	defer cancel()
 
 	tx, err := s.pool.Begin(tctx)
 	if err != nil {
-		log.Error("logout begin failed", "error", err)
-		return errorResponse(c, fiber.StatusServiceUnavailable, "SERVICE_UNAVAILABLE")
+		return unavailable(c, "logout begin failed", err)
 	}
 	defer tx.Rollback(tctx)
 
 	q := authdb.New(tx)
 	row, err := q.LockSessionForLogout(tctx, authdb.LockSessionForLogoutParams{
-		ID:     pgtype.UUID{Bytes: sessionID, Valid: true},
-		UserID: pgtype.UUID{Bytes: userID, Valid: true},
+		ID:     postgres.UUID(sessionID),
+		UserID: postgres.UUID(userID),
 	})
 	if err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		log.Error("logout lock session failed", "error", err)
-		return errorResponse(c, fiber.StatusServiceUnavailable, "SERVICE_UNAVAILABLE")
+		return unavailable(c, "logout lock session failed", err)
 	}
 	if err == nil && !row.RevokedAt.Valid {
 		// A refresh that held the session has issued its token by now, so the
 		// blacklist entry outlives that token.
 		if err := q.RevokeSession(tctx, authdb.RevokeSessionParams{
-			Now:    pgtype.Timestamptz{Time: time.Now().UTC(), Valid: true},
-			ID:     pgtype.UUID{Bytes: sessionID, Valid: true},
-			UserID: pgtype.UUID{Bytes: userID, Valid: true},
+			Now:    postgres.Timestamptz(time.Now().UTC()),
+			ID:     postgres.UUID(sessionID),
+			UserID: postgres.UUID(userID),
 		}); err != nil {
-			log.Error("logout revoke session failed", "error", err)
-			return errorResponse(c, fiber.StatusServiceUnavailable, "SERVICE_UNAVAILABLE")
+			return unavailable(c, "logout revoke session failed", err)
 		}
 	}
 	if err := tx.Commit(tctx); err != nil {
-		log.Error("logout commit failed", "error", err)
-		return errorResponse(c, fiber.StatusServiceUnavailable, "SERVICE_UNAVAILABLE")
+		return unavailable(c, "logout commit failed", err)
 	}
 
 	if err := s.revocations.blacklist(ctx, []uuid.UUID{sessionID}); err != nil {
@@ -84,18 +69,7 @@ func (s *signIn) logout(c fiber.Ctx) error {
 func (s *signIn) logoutAll(c fiber.Ctx) error {
 	ctx := c.Context()
 	log := telemetry.Logger(ctx)
-	claims, ok := auth.ClaimsFromContext(ctx)
-	if !ok {
-		return errorResponse(c, fiber.StatusUnauthorized, "UNAUTHORIZED")
-	}
-	userID, err := uuid.Parse(claims.Sub)
-	if err != nil {
-		return errorResponse(c, fiber.StatusUnauthorized, "UNAUTHORIZED")
-	}
-	sessionID, err := uuid.Parse(claims.Sid)
-	if err != nil {
-		return errorResponse(c, fiber.StatusUnauthorized, "UNAUTHORIZED")
-	}
+	userID, sessionID := auth.CustomerFromContext(ctx)
 
 	now := time.Now().UTC()
 	tctx, cancel := context.WithTimeout(ctx, s.cfg.StoreTimeout)
@@ -103,44 +77,39 @@ func (s *signIn) logoutAll(c fiber.Ctx) error {
 
 	tx, err := s.pool.Begin(tctx)
 	if err != nil {
-		log.Error("logout-all begin failed", "error", err)
-		return errorResponse(c, fiber.StatusServiceUnavailable, "SERVICE_UNAVAILABLE")
+		return unavailable(c, "logout-all begin failed", err)
 	}
 	defer tx.Rollback(tctx)
 
 	q := authdb.New(tx)
-	pgUID := pgtype.UUID{Bytes: userID, Valid: true}
-	pgSID := pgtype.UUID{Bytes: sessionID, Valid: true}
+	pgUID := postgres.UUID(userID)
+	pgSID := postgres.UUID(sessionID)
 
 	if _, err := q.LockCustomerByID(tctx, pgUID); err != nil && !errors.Is(err, pgx.ErrNoRows) {
-		log.Error("logout-all lock customer failed", "error", err)
-		return errorResponse(c, fiber.StatusServiceUnavailable, "SERVICE_UNAVAILABLE")
+		return unavailable(c, "logout-all lock customer failed", err)
 	}
 
 	ids, err := q.LockUserSessionsForLogoutAll(tctx, authdb.LockUserSessionsForLogoutAllParams{
 		UserID:           pgUID,
-		Now:              pgtype.Timestamptz{Time: now, Valid: true},
+		Now:              postgres.Timestamptz(now),
 		CurrentSessionID: pgSID,
-		RevokedCutoff:    pgtype.Timestamptz{Time: now.Add(-s.revocations.blacklistTTL), Valid: true},
+		RevokedCutoff:    postgres.Timestamptz(now.Add(-s.revocations.blacklistTTL)),
 	})
 	if err != nil {
-		log.Error("logout-all lock sessions failed", "error", err)
-		return errorResponse(c, fiber.StatusServiceUnavailable, "SERVICE_UNAVAILABLE")
+		return unavailable(c, "logout-all lock sessions failed", err)
 	}
 
 	if len(ids) > 0 {
 		if err := q.RevokeSessionsByIDs(tctx, authdb.RevokeSessionsByIDsParams{
-			Now: pgtype.Timestamptz{Time: time.Now().UTC(), Valid: true}, // As in logout, after the lock.
+			Now: postgres.Timestamptz(time.Now().UTC()), // As in logout, after the lock.
 			Ids: ids,
 		}); err != nil {
-			log.Error("logout-all revoke sessions failed", "error", err)
-			return errorResponse(c, fiber.StatusServiceUnavailable, "SERVICE_UNAVAILABLE")
+			return unavailable(c, "logout-all revoke sessions failed", err)
 		}
 	}
 
 	if err := tx.Commit(tctx); err != nil {
-		log.Error("logout-all commit failed", "error", err)
-		return errorResponse(c, fiber.StatusServiceUnavailable, "SERVICE_UNAVAILABLE")
+		return unavailable(c, "logout-all commit failed", err)
 	}
 
 	sids := make([]uuid.UUID, 0, len(ids)+1)

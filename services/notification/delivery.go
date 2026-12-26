@@ -4,11 +4,12 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
-	"math/rand/v2"
 	"sync"
 	"time"
 
 	"blinkut/internal/events"
+	"blinkut/internal/postgres"
+	"blinkut/internal/resilience"
 	"blinkut/internal/telemetry"
 	notificationdb "blinkut/services/notification/db/generated"
 
@@ -21,8 +22,6 @@ import (
 	"go.opentelemetry.io/otel/codes"
 )
 
-const saveTimeout = 5 * time.Second
-
 type deliveryWorker struct {
 	pool     *pgxpool.Pool
 	provider *mockProvider
@@ -32,14 +31,6 @@ type deliveryWorker struct {
 
 func newDeliveryWorker(pool *pgxpool.Pool, provider *mockProvider, cfg settings, metrics *notificationMetrics) *deliveryWorker {
 	return &deliveryWorker{pool: pool, provider: provider, cfg: cfg, metrics: metrics}
-}
-
-func backoff(base, capDur time.Duration, retries int32) time.Duration {
-	delay := min(base, capDur)
-	for ; retries > 0 && delay < capDur; retries-- {
-		delay += min(delay, capDur-delay)
-	}
-	return delay + time.Duration(rand.Float64()*float64(min(delay/4, capDur-delay)))
 }
 
 func (w *deliveryWorker) run(ctx context.Context) {
@@ -68,7 +59,7 @@ func (w *deliveryWorker) processBatch(ctx context.Context) (int, error) {
 	for remaining := w.cfg.WorkerBatch; remaining > 0 && ctx.Err() == nil; {
 		n := min(w.cfg.WorkerConcurrency, remaining)
 		rows, err := q.ClaimJobs(ctx, notificationdb.ClaimJobsParams{
-			Owner:       pgUUID(uuid.New()),
+			Owner:       postgres.UUID(uuid.New()),
 			Ttl:         w.cfg.Lease.Seconds(),
 			MaxAttempts: int32(w.cfg.MaxAttempts),
 			BatchSize:   int32(n),
@@ -142,7 +133,7 @@ func (w *deliveryWorker) deliverOne(ctx context.Context, row notificationdb.Clai
 			return
 		}
 		if found {
-			w.saveResult(logCtx, row, start, "DELIVERED", "", pgTimestamptz(receipt.DeliveredAt), 0, true, receipt.ProviderMessageID, span)
+			w.saveResult(logCtx, row, start, "DELIVERED", "", postgres.Timestamptz(receipt.DeliveredAt), 0, true, receipt.ProviderMessageID, span)
 			return
 		}
 		status, reason := "DEAD_LETTER", "delivery lease expired"
@@ -168,7 +159,7 @@ func (w *deliveryWorker) deliverOne(ctx context.Context, row notificationdb.Clai
 		Attempt:          row.AttemptCount,
 	})
 	if err == nil {
-		w.saveResult(logCtx, row, start, "DELIVERED", "", pgTimestamptz(receipt.DeliveredAt), 0, receipt.Deduplicated, receipt.ProviderMessageID, span)
+		w.saveResult(logCtx, row, start, "DELIVERED", "", postgres.Timestamptz(receipt.DeliveredAt), 0, receipt.Deduplicated, receipt.ProviderMessageID, span)
 		return
 	}
 	// Do not record a failure when the worker is shutting down gracefully.
@@ -181,7 +172,7 @@ func (w *deliveryWorker) deliverOne(ctx context.Context, row notificationdb.Clai
 		w.saveResult(logCtx, row, start, "DEAD_LETTER", reason, pgtype.Timestamptz{}, 0, false, uuid.Nil, span)
 		return
 	}
-	delay := backoff(w.cfg.RetryBase, w.cfg.RetryCap, row.AttemptCount-1)
+	delay := resilience.Backoff(w.cfg.RetryBase, w.cfg.RetryCap, row.AttemptCount-1)
 	w.saveResult(logCtx, row, start, "FAILED", reason, pgtype.Timestamptz{}, delay, false, uuid.Nil, span)
 }
 
@@ -209,12 +200,12 @@ func (w *deliveryWorker) saveResult(
 	providerMsgID uuid.UUID,
 	span interface{ SetStatus(codes.Code, string) },
 ) {
-	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), saveTimeout)
+	saveCtx, cancel := context.WithTimeout(context.WithoutCancel(ctx), w.cfg.SaveTimeout)
 	defer cancel()
 
 	var lastErr pgtype.Text
 	if reason != "" {
-		lastErr = pgText(reason)
+		lastErr = postgres.Text(reason)
 	}
 	// The store may answer SUPERSEDED instead of the outcome asked for.
 	stored, err := notificationdb.New(w.pool).SaveDeliveryResult(saveCtx, notificationdb.SaveDeliveryResultParams{

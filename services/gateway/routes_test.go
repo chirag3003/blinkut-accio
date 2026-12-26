@@ -1,6 +1,8 @@
 package main
 
 import (
+	"crypto/rand"
+	"crypto/rsa"
 	"crypto/x509"
 	"encoding/pem"
 	"os"
@@ -10,9 +12,7 @@ import (
 	"testing"
 	"time"
 
-	"blinkut/internal/auth"
 	"blinkut/internal/config"
-	"blinkut/internal/middleware"
 	"blinkut/internal/service"
 
 	"github.com/gofiber/fiber/v3"
@@ -24,7 +24,7 @@ import (
 // docs/openapi.yaml lists exactly the routes that the Gateway serves.
 func TestEveryPublicRouteIsDocumented(t *testing.T) {
 	t.Setenv("OTP_HMAC_SECRET", strings.Repeat("s", 32))
-	key, err := auth.GenerateRSAKey()
+	key, err := rsa.GenerateKey(rand.Reader, 2048)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -37,7 +37,7 @@ func TestEveryPublicRouteIsDocumented(t *testing.T) {
 	rdb := redis.NewClient(&redis.Options{Addr: "127.0.0.1:1", MaxRetries: -1})
 	defer rdb.Close()
 	app := fiber.New()
-	app.Get("/healthz", middleware.Health) // As internal/service does.
+	app.Get("/healthz", service.Health) // As internal/service does.
 	resources := &service.Resources{
 		Pools: map[string]*pgxpool.Pool{"auth": pool}, Redis: rdb,
 		Config: config.Config{

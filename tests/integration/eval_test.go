@@ -13,8 +13,6 @@ import (
 	"time"
 
 	"blinkut/internal/auth"
-	"blinkut/internal/postgres"
-	"blinkut/internal/redis"
 
 	"github.com/gofiber/fiber/v3"
 	"github.com/google/uuid"
@@ -23,17 +21,9 @@ import (
 func TestEvalAndAuth(t *testing.T) {
 	t.Parallel()
 	s := NewStackWithoutBroker(t)
-	pool, err := postgres.Open(t.Context(), s.DatabaseURL, 4)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(pool.Close)
+	pool := testPool(t, s)
 
-	rdb, err := redis.Open(t.Context(), s.RedisURL, 2)
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { rdb.Close() })
+	rdb := testRedis(t, s)
 
 	keyAPriv, keyAPub, _ := WriteTestKeyPEM(t, s.dir, "key-a")
 	keyBPriv, _, _ := WriteTestKeyPEM(t, s.dir, "key-b")
