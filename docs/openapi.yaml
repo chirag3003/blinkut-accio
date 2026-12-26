@@ -1215,7 +1215,6 @@ components:
             - INVALID_PHONE
             - INVALID_REQUEST
             - ORDER_NOT_FOUND
-            - ORDER_NOT_RETRYABLE
             - PRICE_CHANGED
             - PRICE_SYNC_PENDING
             - PRODUCT_INACTIVE

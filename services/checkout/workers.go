@@ -12,6 +12,7 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
+	"go.opentelemetry.io/otel/metric"
 )
 
 type outcomeWorker struct {
@@ -19,10 +20,11 @@ type outcomeWorker struct {
 	inventory                            *inventoryClient
 	interval, lease, retryBase, retryCap time.Duration
 	batch, attempts                      int32
+	contradictions                       metric.Int64Counter
 }
 
-func newOutcomeWorker(pool *pgxpool.Pool, inv *inventoryClient, lease time.Duration) (*outcomeWorker, error) {
-	w := &outcomeWorker{pool: pool, inventory: inv, lease: lease}
+func newOutcomeWorker(pool *pgxpool.Pool, inv *inventoryClient, lease time.Duration, contradictions metric.Int64Counter) (*outcomeWorker, error) {
+	w := &outcomeWorker{pool: pool, inventory: inv, lease: lease, contradictions: contradictions}
 	var err error
 	if w.interval, err = config.Duration("PAYMENT_WORKER_INTERVAL", 200*time.Millisecond); err != nil {
 		return nil, err

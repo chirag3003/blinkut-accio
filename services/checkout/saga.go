@@ -221,8 +221,15 @@ func (s *checkoutSaga) claimCheckout(ctx context.Context, userID, resID uuid.UUI
 			return errReservationExpired
 		case orderStatusCancelled:
 			return errReservationReleased
-		default:
-			return errOrderNotRetryable
+		default: // Closed, and shown as being refunded.
+			end, err := recordedReservationEnd(ctx, q, order.ReservationID)
+			if err != nil {
+				return err
+			}
+			if end.eventType == reservationReleased {
+				return errReservationReleased
+			}
+			return errReservationExpired
 		}
 	})
 	return done, lease, err

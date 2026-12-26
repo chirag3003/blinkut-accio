@@ -51,16 +51,83 @@ func (q *Queries) CloseRetryableOrder(ctx context.Context, arg CloseRetryableOrd
 }
 
 const getReservationEnd = `-- name: GetReservationEnd :one
-SELECT event_type FROM checkout.reservation_ends
+SELECT event_id, reservation_id, event_type FROM checkout.reservation_ends
 WHERE reservation_id = $1
 LIMIT 1
 `
 
-func (q *Queries) GetReservationEnd(ctx context.Context, reservationID pgtype.UUID) (string, error) {
+type GetReservationEndRow struct {
+	EventID       pgtype.UUID
+	ReservationID pgtype.UUID
+	EventType     string
+}
+
+func (q *Queries) GetReservationEnd(ctx context.Context, reservationID pgtype.UUID) (GetReservationEndRow, error) {
 	row := q.db.QueryRow(ctx, getReservationEnd, reservationID)
-	var event_type string
-	err := row.Scan(&event_type)
-	return event_type, err
+	var i GetReservationEndRow
+	err := row.Scan(&i.EventID, &i.ReservationID, &i.EventType)
+	return i, err
+}
+
+const listLapsedRetryableOrders = `-- name: ListLapsedRetryableOrders :many
+SELECT o.id, o.reservation_id, o.current_attempt_id, s.correlation_id
+FROM checkout.orders o
+JOIN checkout.sagas s ON s.payment_attempt_id = o.current_attempt_id
+WHERE o.status = 'PAYMENT_FAILED' AND o.id > $1
+  AND o.reservation_expires_at <= now() - make_interval(secs => $2::float8)
+ORDER BY o.id
+LIMIT $3
+`
+
+type ListLapsedRetryableOrdersParams struct {
+	After     pgtype.UUID
+	Grace     float64
+	BatchSize int32
+}
+
+type ListLapsedRetryableOrdersRow struct {
+	ID               pgtype.UUID
+	ReservationID    pgtype.UUID
+	CurrentAttemptID pgtype.UUID
+	CorrelationID    pgtype.Text
+}
+
+// Retryable orders whose reservation must have ended by now.
+func (q *Queries) ListLapsedRetryableOrders(ctx context.Context, arg ListLapsedRetryableOrdersParams) ([]ListLapsedRetryableOrdersRow, error) {
+	rows, err := q.db.Query(ctx, listLapsedRetryableOrders, arg.After, arg.Grace, arg.BatchSize)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListLapsedRetryableOrdersRow
+	for rows.Next() {
+		var i ListLapsedRetryableOrdersRow
+		if err := rows.Scan(
+			&i.ID,
+			&i.ReservationID,
+			&i.CurrentAttemptID,
+			&i.CorrelationID,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
+const reconcilePaymentNow = `-- name: ReconcilePaymentNow :exec
+UPDATE checkout.sagas
+SET next_retry_at = least(next_retry_at, clock_timestamp())
+WHERE payment_attempt_id = $1 AND current_step = 'PAYMENT_INITIATED' AND status = 'IN_PROGRESS'
+`
+
+// A pending payment whose reservation is gone need not wait for its next query.
+func (q *Queries) ReconcilePaymentNow(ctx context.Context, paymentAttemptID pgtype.UUID) error {
+	_, err := q.db.Exec(ctx, reconcilePaymentNow, paymentAttemptID)
+	return err
 }
 
 const recordReservationEnd = `-- name: RecordReservationEnd :execrows

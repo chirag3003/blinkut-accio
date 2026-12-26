@@ -76,11 +76,15 @@ func (r *Runner) consume(ctx context.Context, broker *amqp.Connection, db *pgx.C
 				return err
 			}
 			if found && tail < resumed {
-				if err := r.historyLost(ctx, db, resumed, tail); err != nil {
+				err := r.historyLost(ctx, db, resumed, tail)
+				if err == nil {
+					err = r.dropCheckpoint(ctx, db)
+				}
+				if err != nil {
 					stepDown(err)
 					return err
 				}
-				verified = true
+				return errors.New(r.stream + " was declared again, reading it from the start")
 			}
 		case first, ok := <-deliveries:
 			if !ok {

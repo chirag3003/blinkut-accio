@@ -67,7 +67,7 @@ of JSON whitespace. Scope keys to `(user_id, idempotency_key)`.
 | Different keys race to initiate | Serialize by reservation; the loser must not create a second live attempt |
 | New key, order already `PENDING` or `CONFIRMED` | Associate the key with the existing result; never charge again |
 | New key, `PAYMENT_FAILED` and hold still active | Create a new attempt and saga on the same order |
-| New attempt against an expired reservation | `409 RESERVATION_EXPIRED`; never revive the hold |
+| New attempt against an expired reservation, even if the order is being refunded | `409 RESERVATION_EXPIRED`; never revive the hold |
 
 Atomically claim the key and create the initial order, payment attempt and
 saga in one local transaction. On a retry, lock the existing order and apply
@@ -334,6 +334,14 @@ redeliveries and guard against stale bindings.
 | Initiating or pending | Reconcile the active saga and any capture before finalizing the outcome |
 | `CONFIRMED` | Preserve confirmation and flag a contradictory terminal event |
 | No order for this reservation | No action |
+
+A pending payment whose reservation has ended is checked with the provider at
+once. Without an outcome its order expires then, not at the payment deadline.
+
+If `inventory.stream` is lost and declared again, read it from its first event.
+For events that nothing holds any more, scan every **minute** for
+`PAYMENT_FAILED` orders whose original expiry passed at least a minute ago. Repeat the
+idempotent failure command and close each order as Inventory answers.
 
 ## 5.25 Business events
 

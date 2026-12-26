@@ -57,7 +57,7 @@ These tests cover the system as a whole:
 | Healthy idle stream vs. broken heartbeat | `TestOnlyTheBlockedStockKeyIsUnknown` for idle keys; `TestHeartbeatsDegradeAndRecover/a lost heartbeat degrades every key until it returns` |
 | Full replay vs. insufficient retention | `TestStockRebuildFromTheBaseline`; `TestStockRecoveryAfterRetentionOvertakesTheProjector` |
 | Filtered results span multiple pages | `TestProductBrowsing/store listing`, `/nearby listing` |
-| New non-UUID evaluator IDs; product consumer paused | `TestInventoryProductProjector` |
+| New non-UUID evaluator IDs; product consumer paused | `TestInventoryProductProjector`; `TestSetupDuringConfirmations` and `TestSetupEndsManyReservations` for setup during a sale |
 
 ## Flow 04: Inventory, reservations and the cart
 
@@ -92,7 +92,7 @@ These tests cover the system as a whole:
 | Hard timeout, units subsequently sold elsewhere, late capture | `TestRefundOutcomes/a capture after the units were sold elsewhere` |
 | A1 succeeds late after A2 confirmed a different quantity | `TestRefundOutcomes/an older attempt captures after a newer one confirmed` |
 | Refund acknowledgement or callback lost | `TestRefundCrashRecovery`; `TestLateSuccess/queries find both when every callback is lost` |
-| Expiry or cancellation after a failed attempt | `TestReservationEvents/a cancelled reservation cancels a retryable order`, `/an expired reservation expires a retryable order` |
+| Expiry or cancellation after a failed attempt | `TestReservationEvents/a cancelled reservation cancels a retryable order`, `/an expired reservation expires a retryable order`; `TestOrdersCloseAfterInventoryStreamIsLost` and `TestOrdersCloseWithoutReservationEvents` when events are lost |
 | RabbitMQ outage during confirmation | `TestNotificationBrokerOutage` |
 
 ## Flow 06: RabbitMQ, outbox and notifications

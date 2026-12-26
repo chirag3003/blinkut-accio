@@ -27,7 +27,6 @@ var (
 	errReservationExpired  = &rejection{status: 409, code: "RESERVATION_EXPIRED"}
 	errReservationReleased = &rejection{status: 409, code: "RESERVATION_RELEASED"}
 	errReservationConflict = &rejection{status: 409, code: "RESERVATION_CONFLICT"}
-	errOrderNotRetryable   = &rejection{status: 409, code: "ORDER_NOT_RETRYABLE"}
 )
 
 var errLeaseLost = errors.New("saga lease lost")

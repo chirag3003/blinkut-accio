@@ -25,5 +25,14 @@ func main() {
 }
 
 func replayReservation(ctx context.Context, tx pgx.Tx, raw []byte) (string, error) {
-	return projector.ApplyOne(ctx, tx, &reservationBatch{}, raw)
+	contradictions, err := newContradictionCounter()
+	if err != nil {
+		return "", err
+	}
+	batch := &reservationBatch{contradictions: contradictions}
+	rejection, err := projector.ApplyOne(ctx, tx, batch, raw)
+	if err == nil {
+		batch.Observe(ctx) // It only flags contradictions.
+	}
+	return rejection, err
 }

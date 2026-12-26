@@ -23,7 +23,7 @@ func (w *recoveryWorker) findLateCaptures(ctx context.Context) error {
 	}
 	for _, s := range rows {
 		ctx := telemetry.WithCorrelationID(ctx, s.CorrelationID.String)
-		if err := w.applyProviderOutcome(ctx, s.PaymentAttemptID.Bytes); err != nil {
+		if _, err := w.applyProviderOutcome(ctx, s.PaymentAttemptID.Bytes); err != nil {
 			if ctx.Err() != nil {
 				return err
 			}

@@ -108,8 +108,9 @@ func removed(checkpoint int64, offsets []int64, oldest func() (int64, bool, erro
 
 // historyLost raises the alert that events after checkpoint are gone. A
 // consumer that can be rebuilt pauses on every replica until an operator does
-// so. One of business effects has no snapshot to recover from: it goes on, and
-// the owner reconciles against its durable records.
+// so. One of business effects has no snapshot to recover from: it goes on with
+// what the stream still has, and the owner reconciles the rest against the
+// producer's durable records.
 func (r *Runner) historyLost(ctx context.Context, db *pgx.Conn, checkpoint, found int64) error {
 	slog.Error(r.label+" stream history lost", "stream", r.stream, "consumer", r.consumerName,
 		"checkpoint", checkpoint, "found_offset", found, "paused", r.states != "")

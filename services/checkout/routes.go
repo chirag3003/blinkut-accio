@@ -49,7 +49,11 @@ func registerRoutes(app *fiber.App, r *service.Resources) error {
 	if err != nil {
 		return err
 	}
-	worker, err := newOutcomeWorker(r.Pools["payments"], invClient, leaseTTL)
+	contradictions, err := newContradictionCounter()
+	if err != nil {
+		return err
+	}
+	worker, err := newOutcomeWorker(r.Pools["payments"], invClient, leaseTTL, contradictions)
 	if err != nil {
 		return err
 	}
@@ -80,6 +84,10 @@ func registerRoutes(app *fiber.App, r *service.Resources) error {
 		outcomeWorker: &background, provider: provider.on(background.pool),
 		reconcileAfter: reconcileAfter, reconcileEvery: recovery.reconcileEvery,
 	}
+	lapsed := background
+	if lapsed.interval, err = config.Duration("RESERVATION_RECONCILE_INTERVAL", time.Minute); err != nil {
+		return err
+	}
 	monitor, err := newMonitor(r.Pools["background"])
 	if err != nil {
 		return err
@@ -89,7 +97,7 @@ func registerRoutes(app *fiber.App, r *service.Resources) error {
 		return err
 	}
 
-	reservations, err := newReservationConsumer(r.Config, r.RabbitMQ)
+	reservations, err := newReservationConsumer(r.Config, r.RabbitMQ, contradictions)
 	if err != nil {
 		return err
 	}
@@ -114,6 +122,7 @@ func registerRoutes(app *fiber.App, r *service.Resources) error {
 	workers.Go(func() { scan(vCtx, worker.interval, worker.compensateFailures) })
 	workers.Go(func() { scan(vCtx, worker.interval, refunds.refundPayments) })
 	workers.Go(func() { scan(vCtx, worker.interval, worker.expireTimedOutPayments) })
+	workers.Go(func() { scan(vCtx, lapsed.interval, lapsed.closeLapsedOrders) })
 	workers.Go(func() { relay.Run(vCtx) })
 	workers.Go(func() { reservations.Run(vCtx) })
 

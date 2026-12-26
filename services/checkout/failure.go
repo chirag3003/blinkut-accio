@@ -15,6 +15,8 @@ import (
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgtype"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
 
 type failInventoryResult struct {
@@ -131,13 +133,15 @@ func (w *outcomeWorker) compensateFailure(ctx context.Context, s checkoutdb.Clai
 				expiresAt = order.ReservationExpiresAt.Time.UTC()
 			}
 			if res.Outcome != "EXPIRED" {
-				end := reservationReleased
-				if res.Outcome == "RESTORED" {
-					if end, err = recordedReservationEnd(ctx, q, order.ReservationID); err != nil {
-						return err
-					}
+				end, err := recordedReservationEnd(ctx, q, order.ReservationID)
+				if err != nil {
+					return err
 				}
-				if err := insertPaymentFailedOutbox(ctx, q, order, attempt, end == "", order.EventVersion, expiresAt, now); err != nil || end == "" {
+				if res.Outcome == "RELEASED" {
+					end.eventType = reservationReleased
+				}
+				retryable := end.eventType == ""
+				if err := insertPaymentFailedOutbox(ctx, q, order, attempt, retryable, order.EventVersion, expiresAt, now); err != nil || retryable {
 					return err
 				}
 				return closeRetryableOrder(ctx, q, order.ID, end)
@@ -148,7 +152,7 @@ func (w *outcomeWorker) compensateFailure(ctx context.Context, s checkoutdb.Clai
 			if err := q.ShowRefundOnClosedOrder(ctx, order.ID); err != nil {
 				return err
 			}
-			return insertOrderExpiredOutbox(ctx, q, order, order.EventVersion, now)
+			return insertOrderExpiredOutbox(ctx, q, order, order.EventVersion, uuid.Nil, now)
 		})
 	}
 	if err == nil || ctx.Err() != nil || errors.Is(err, errLeaseLost) {
@@ -177,10 +181,13 @@ func insertPaymentFailedOutbox(ctx context.Context, q *checkoutdb.Queries, o che
 	return insertCheckoutOutbox(ctx, q, env, events.RoutingPaymentFailed)
 }
 
-func insertOrderExpiredOutbox(ctx context.Context, q *checkoutdb.Queries, o checkoutdb.CheckoutOrder, version int64, now time.Time) error {
+func insertOrderExpiredOutbox(ctx context.Context, q *checkoutdb.Queries, o checkoutdb.CheckoutOrder, version int64, cause uuid.UUID, now time.Time) error {
 	env, err := events.NewOrderExpired(version, orderEventData(o), telemetry.CorrelationID(ctx), now)
 	if err != nil {
 		return err
+	}
+	if cause != uuid.Nil {
+		env.CausationID = &cause
 	}
 	return insertCheckoutOutbox(ctx, q, env, events.RoutingOrderExpired)
 }
@@ -298,7 +305,7 @@ func (s *checkoutSaga) abortRetryBind(ctx context.Context, userID, resID uuid.UU
 			if err := q.ShowRefundOnClosedOrder(ctx, updated.ID); err != nil {
 				return err
 			}
-			return insertOrderExpiredOutbox(ctx, q, updated, updated.EventVersion, now)
+			return insertOrderExpiredOutbox(ctx, q, updated, updated.EventVersion, uuid.Nil, now)
 		}
 		if err := requireOne(q.RestoreOrderAfterRetryAbort(ctx, checkoutdb.RestoreOrderAfterRetryAbortParams{
 			ID:                order.ID,
@@ -307,11 +314,15 @@ func (s *checkoutSaga) abortRetryBind(ctx context.Context, userID, resID uuid.UU
 		})); err != nil {
 			return err
 		}
-		end := reservationReleased
-		if !errors.Is(cause, errReservationReleased) {
-			if end, err = recordedReservationEnd(ctx, q, order.ReservationID); err != nil || end == "" {
-				return err
-			}
+		end, err := recordedReservationEnd(ctx, q, order.ReservationID)
+		if err != nil {
+			return err
+		}
+		if errors.Is(cause, errReservationReleased) {
+			end.eventType = reservationReleased
+		}
+		if end.eventType == "" {
+			return nil
 		}
 		return closeRetryableOrder(ctx, q, order.ID, end)
 	})
@@ -361,33 +372,9 @@ func (w *outcomeWorker) expireTimedOutPayments(ctx context.Context) error {
 }
 
 func (w *outcomeWorker) expireTimedOutPayment(ctx context.Context, s checkoutdb.ClaimTimedOutPaymentsRow) {
-	err := w.inventory.expirePayment(ctx, s.ReservationID.Bytes, s.OrderID.Bytes, s.PaymentAttemptID.Bytes)
-	if err == nil {
-		now := time.Now().UTC()
-		err = withTx(ctx, w.pool, func(q *checkoutdb.Queries) error {
-			order, err := q.ExpireOrderOnTimeout(ctx, checkoutdb.ExpireOrderOnTimeoutParams{
-				ID: s.OrderID, AttemptID: s.PaymentAttemptID,
-			})
-			if errors.Is(err, pgx.ErrNoRows) {
-				return errLeaseLost
-			}
-			if err != nil {
-				return err
-			}
-			if err := requireOne(q.RecordPaymentTimeout(ctx, s.PaymentAttemptID)); err != nil {
-				return err
-			}
-			if err := requireOne(q.CompleteTimeoutSaga(ctx, checkoutdb.CompleteTimeoutSagaParams{
-				ID: s.ID, Owner: s.LeaseOwner,
-			})); err != nil {
-				return err
-			}
-			if err := q.ShowRefundOnClosedOrder(ctx, order.ID); err != nil {
-				return err
-			}
-			return insertOrderExpiredOutbox(ctx, q, order, order.EventVersion, now)
-		})
-	}
+	err := expireUnpaidOrder(ctx, w.pool, w.inventory, unpaidSaga{
+		id: s.ID, order: s.OrderID, attempt: s.PaymentAttemptID, reservation: s.ReservationID, owner: s.LeaseOwner,
+	})
 	if err == nil || ctx.Err() != nil || errors.Is(err, errLeaseLost) {
 		return
 	}
@@ -406,4 +393,38 @@ func (w *outcomeWorker) expireTimedOutPayment(ctx context.Context, s checkoutdb.
 		Delay: delay.Seconds(),
 	})
 	telemetry.Logger(ctx).Warn("payment timeout deferred", "reason", reason, "retry_saved", retryErr == nil)
+}
+
+// unpaidSaga is a leased saga at PAYMENT_INITIATED.
+type unpaidSaga struct{ id, order, attempt, reservation, owner pgtype.UUID }
+
+// expireUnpaidOrder closes an order whose payment has no outcome, once
+// Inventory says that its reservation is over. A later capture is refunded.
+func expireUnpaidOrder(ctx context.Context, pool *pgxpool.Pool, inventory *inventoryClient, s unpaidSaga) error {
+	if err := inventory.expirePayment(ctx, s.reservation.Bytes, s.order.Bytes, s.attempt.Bytes); err != nil {
+		return err
+	}
+	return withTx(ctx, pool, func(q *checkoutdb.Queries) error {
+		order, err := q.ExpireOrderOnTimeout(ctx, checkoutdb.ExpireOrderOnTimeoutParams{ID: s.order, AttemptID: s.attempt})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return errLeaseLost
+		}
+		if err != nil {
+			return err
+		}
+		if err := requireOne(q.RecordPaymentTimeout(ctx, s.attempt)); err != nil {
+			return err
+		}
+		if err := requireOne(q.CompleteTimeoutSaga(ctx, checkoutdb.CompleteTimeoutSagaParams{ID: s.id, Owner: s.owner})); err != nil {
+			return err
+		}
+		if err := q.ShowRefundOnClosedOrder(ctx, order.ID); err != nil {
+			return err
+		}
+		end, err := recordedReservationEnd(ctx, q, order.ReservationID)
+		if err != nil {
+			return err
+		}
+		return insertOrderExpiredOutbox(ctx, q, order, order.EventVersion, end.eventID, time.Now().UTC())
+	})
 }

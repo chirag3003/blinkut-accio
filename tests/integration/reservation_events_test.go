@@ -20,11 +20,11 @@ type reservationStack struct {
 	GW   string
 }
 
-func startReservationStack(t *testing.T) (*Stack, *reservationStack) {
+func startReservationStack(t *testing.T, env ...string) (*Stack, *reservationStack) {
 	t.Helper()
 	s := NewStack(t)
-	cs, link := StartCheckoutLinked(t, s, 1, "MOCK_PAYMENT_PROFILE=manual", "PAYMENT_WORKER_INTERVAL=50ms",
-		"PAYMENT_RETRY_BASE=50ms", "PAYMENT_RETRY_CAP=200ms", "SAGA_LEASE_DURATION=3s")
+	cs, link := StartCheckoutLinked(t, s, 1, append([]string{"MOCK_PAYMENT_PROFILE=manual", "PAYMENT_WORKER_INTERVAL=50ms",
+		"PAYMENT_RETRY_BASE=50ms", "PAYMENT_RETRY_CAP=200ms", "SAGA_LEASE_DURATION=3s"}, env...)...)
 	return s, &reservationStack{CheckoutStack: cs, Link: link, GW: cs.Gateways[0].URL}
 }
 
@@ -106,8 +106,13 @@ func TestReservationEvents(t *testing.T) {
 		expectOrderEvents(t, rs.CheckoutStack, order, "OrderCreated PaymentFailed OrderCancelled")
 		Checkout(t, rs.GW, u.Token, "again", checkoutBody(reservation), 409, "RESERVATION_RELEASED")
 		var kinds []string
+		var released uuid.UUID
 		for _, e := range StockEvents(t, rs.Pool, "s1", "cancelled") {
 			kinds = append(kinds, e.EventType)
+			released = e.EventID
+		}
+		if cause := OrderEvents(t, rs.Pool, order)[2].CausationID; cause == nil || *cause != released {
+			t.Fatalf("OrderCancelled is caused by %v, want ReservationReleased %s", cause, released)
 		}
 		if got := strings.Join(kinds, " "); got != "StockInitialized StockReserved StockAdjusted ReservationReleased" {
 			t.Fatalf("stock events %q", got)
@@ -254,6 +259,20 @@ func TestReservationEvents(t *testing.T) {
 		EvalSetup(t, rs.GW, "s1", "reseeded", 5, 1)
 		waitForOrder(t, rs.GW, u, order, "EXPIRED", "FAILED", "NONE")
 		expectOrderEvents(t, rs.CheckoutStack, order, "OrderCreated PaymentFailed OrderExpired")
+	})
+
+	t.Run("repeating evaluation setup closes a pending order", func(t *testing.T) {
+		u, reservation, order := rs.buy(t, "abandoned")
+		EvalSetup(t, rs.GW, "s1", "abandoned", 5, 1)
+		waitForOrder(t, rs.GW, u, order, "EXPIRED", "TIMED_OUT", "NONE")
+		expectOrderEvents(t, rs.CheckoutStack, order, "OrderCreated OrderExpired")
+		if OrderEvents(t, rs.Pool, order)[1].CausationID == nil {
+			t.Fatal("OrderExpired does not name the event that caused it")
+		}
+		// A capture that still arrives cannot be fulfilled.
+		sendEvent(t, rs.GW, attemptEvent(t, rs.CheckoutStack, order, 1, "payment.succeeded"))
+		waitForOrder(t, rs.GW, u, order, "REFUND_PENDING", "SUCCEEDED", "PENDING")
+		Checkout(t, rs.GW, u.Token, "after-refund", checkoutBody(reservation), 409, "RESERVATION_EXPIRED")
 	})
 
 	// Evaluation setup ends the reservation as the payment succeeds. The test

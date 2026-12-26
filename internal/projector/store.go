@@ -61,6 +61,15 @@ func (r *Runner) advanceCheckpoint(ctx context.Context, tx pgx.Tx, end int64) er
 	return err
 }
 
+// dropCheckpoint makes the next subscription start at the first event.
+func (r *Runner) dropCheckpoint(ctx context.Context, conn *pgx.Conn) error {
+	ctx, cancel := context.WithTimeout(ctx, r.settings.DBTimeout)
+	defer cancel()
+	_, err := conn.Exec(ctx, `DELETE FROM `+r.checkpoints+`
+		WHERE consumer_name = $1 AND stream_name = $2`, r.consumerName, r.stream)
+	return err
+}
+
 // quarantine stores one undeliverable payload with whatever metadata can
 // still be decoded from it. The raw bytes stay authoritative even when no
 // metadata can be recovered. An offset already on record is the same event
