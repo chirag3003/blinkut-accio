@@ -21,12 +21,12 @@ These tests cover the system as a whole:
 | Resend, expiry, wrong attempts, request flood | `TestSignIn/resend cooldown, resend invalidation and OTP expiry`, `/three wrong attempts invalidate the challenge`, `/phone limit (5/15m) and IP limit (30/15m) return 429 with rate-limit headers` |
 | Two verifications race for one challenge | `TestSignIn/concurrent verifications across replicas produce one session and one account` |
 | Two tabs refresh the same cookie | `TestSessionsRefreshLogoutAndRevocation/concurrent refresh with same token across replicas succeeds with distinct jtis and unchanged expiry` |
-| Logout races refresh | `TestSessionsRefreshLogoutAndRevocation/logout racing with refresh enforces both forced lock orders` |
+| Logout races refresh | `TestSessionsRefreshLogoutAndRevocation/logout racing with refresh enforces both forced lock orders`; `TestLogoutIsTimedAfterItsLock` |
 | Two devices, logout vs. logout-all | `TestSessionsRefreshLogoutAndRevocation/two devices logout vs logout-all, reuse of old refresh token, forged headers and cross-user isolation` |
 | Forged identity header, wrong audience, tampered JWT or unknown key | `TestRequireCustomerRejectsInvalidTokens` (`internal/auth`); `TestSessionsRefreshLogoutAndRevocation/two devices …` for forged headers |
 | Valid JWT accesses another user's order | `TestCheckout/polling returns 404 for missing or foreign orders and reads only Checkout data` |
 | Manual key rotation | `TestSessionsRefreshLogoutAndRevocation/manual key rotation verifies both keys during overlap and loses no sessions` |
-| Redis outage or cold recovery | `TestSessionsRefreshLogoutAndRevocation/redis data loss mid-session fails protected requests closed with 503 until rebuilt, while guest reads stay up`, `/redis failure after DB commit returns 503, revocation stands, and write is retried` |
+| Redis outage or cold recovery | `TestSessionsRefreshLogoutAndRevocation/redis data loss mid-session fails protected requests closed with 503 until rebuilt, while guest reads stay up`, `/redis failure after DB commit returns 503, revocation stands, and write is retried`; `TestStaleRedisSnapshotRevivesNoSession` |
 | Evaluation disabled, then enabled | `TestEvalAndAuth/eval route returns 404 when disabled`, `/setup creates opaque fixtures, seeds stock and outbox, issues RS256 tokens` |
 
 ## Flow 02: Location and store discovery

@@ -179,6 +179,9 @@ PostgreSQL is authoritative. If Redis writes fail after commit, return `503`,
 retry from persisted revocations and never undo the database revocation.
 Protect blacklist entries from eviction. After Redis state loss, rebuild all
 still-relevant entries from PostgreSQL before admitting protected traffic.
+A restart or failover counts as state loss, whatever Redis restores: mark
+completeness with the Redis `run_id` and rebuild when it differs. Run Redis
+without persistence.
 An unavailable or untrusted blacklist is **not** an empty blacklist.
 
 ## 1.8 Evaluation setup
@@ -237,6 +240,7 @@ for logout-all, `expires_at` for cleanup and `revoked_at` for recovery.
 | `auth:cooldown:{phone_digest}` | Resend guard | 30 s |
 | `auth:limit:phone:{phone_digest}`, `auth:limit:ip:{ip}` | Request counters | 15 min |
 | `auth:revoked:{sid}` | `1` | 900 s + clock skew |
+| `auth:revoked:complete` | Redis `run_id` at the last full rebuild | None |
 
 Authentication decisions are synchronous. No RabbitMQ event is required to
 accept a login or enforce logout. Record correlated outcomes in SigNoz without

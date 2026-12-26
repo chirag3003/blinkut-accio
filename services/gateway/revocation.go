@@ -33,6 +33,10 @@ var (
 	revocationCheckSource string
 	revocationCheckScript = goredis.NewScript(revocationCheckSource)
 
+	//go:embed scripts/revocation_begin.lua
+	revocationBeginSource string
+	revocationBeginScript = goredis.NewScript(revocationBeginSource)
+
 	//go:embed scripts/revocation_finalize.lua
 	revocationFinalizeSource string
 	revocationFinalizeScript = goredis.NewScript(revocationFinalizeSource)
@@ -46,8 +50,9 @@ type revocationChecker interface {
 }
 
 // revocationStore maintains Redis session revocation keys from authoritative
-// PostgreSQL rows, guards reads with a completeness marker, rebuilds after
-// Redis data loss, and retries failed post-commit Redis writes.
+// PostgreSQL rows, guards reads with a completeness marker tied to one Redis
+// process, rebuilds after a restart, failover or data loss, and retries failed
+// post-commit Redis writes.
 type revocationStore struct {
 	redis         *goredis.Client
 	pool          *pgxpool.Pool
@@ -163,7 +168,7 @@ func (r *revocationStore) wake() {
 }
 
 // check verifies that sid is not revoked and that the Redis completeness marker
-// is present. Missing marker or Redis failure fails closed with
+// is present and valid. Missing marker or Redis failure fails closed with
 // errRevocationUnavailable and triggers an asynchronous rebuild.
 func (r *revocationStore) check(ctx context.Context, sid string) error {
 	rctx, cancel := context.WithTimeout(ctx, r.storeTimeout)
@@ -213,13 +218,14 @@ func (r *revocationStore) blacklist(ctx context.Context, sids []uuid.UUID) error
 
 func (r *revocationStore) syncOnce(ctx context.Context) error {
 	rctx, cancel := context.WithTimeout(ctx, r.storeTimeout)
-	exists, err := r.redis.Exists(rctx, revokedCompleteKey).Result()
+	// No session has an empty ID, so only the marker decides.
+	state, err := revocationCheckScript.Run(rctx, r.redis, []string{revokedCompleteKey, revokedKey("")}).Int()
 	cancel()
 	if err != nil {
 		r.markPendingRetry()
 		return fmt.Errorf("check revocation completeness: %w", err)
 	}
-	if exists == 0 {
+	if state != 0 {
 		return r.rebuild(ctx)
 	}
 
@@ -270,7 +276,8 @@ func (r *revocationStore) rebuild(ctx context.Context) error {
 	rebuildKey := revokedRebuildKeyPrefix + uuid.NewString()
 
 	rctx, cancel := context.WithTimeout(ctx, r.storeTimeout)
-	err := r.redis.Set(rctx, rebuildKey, "1", max(30*time.Second, r.storeTimeout*4)).Err()
+	err := revocationBeginScript.Run(rctx, r.redis, []string{rebuildKey},
+		max(30*time.Second, r.storeTimeout*4).Milliseconds()).Err()
 	cancel()
 	if err != nil {
 		r.markPendingRetry()

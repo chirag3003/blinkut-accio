@@ -32,7 +32,6 @@ func (s *signIn) logout(c fiber.Ctx) error {
 		return errorResponse(c, fiber.StatusUnauthorized, "UNAUTHORIZED")
 	}
 
-	now := time.Now().UTC()
 	tctx, cancel := context.WithTimeout(ctx, s.cfg.StoreTimeout)
 	defer cancel()
 
@@ -53,8 +52,10 @@ func (s *signIn) logout(c fiber.Ctx) error {
 		return errorResponse(c, fiber.StatusServiceUnavailable, "SERVICE_UNAVAILABLE")
 	}
 	if err == nil && !row.RevokedAt.Valid {
+		// A refresh that held the session has issued its token by now, so the
+		// blacklist entry outlives that token.
 		if err := q.RevokeSession(tctx, authdb.RevokeSessionParams{
-			Now:    pgtype.Timestamptz{Time: now, Valid: true},
+			Now:    pgtype.Timestamptz{Time: time.Now().UTC(), Valid: true},
 			ID:     pgtype.UUID{Bytes: sessionID, Valid: true},
 			UserID: pgtype.UUID{Bytes: userID, Valid: true},
 		}); err != nil {
@@ -129,7 +130,7 @@ func (s *signIn) logoutAll(c fiber.Ctx) error {
 
 	if len(ids) > 0 {
 		if err := q.RevokeSessionsByIDs(tctx, authdb.RevokeSessionsByIDsParams{
-			Now: pgtype.Timestamptz{Time: now, Valid: true},
+			Now: pgtype.Timestamptz{Time: time.Now().UTC(), Valid: true}, // As in logout, after the lock.
 			Ids: ids,
 		}); err != nil {
 			log.Error("logout-all revoke sessions failed", "error", err)

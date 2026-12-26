@@ -17,6 +17,8 @@ services:
 
   redis:
     image: redis:8-alpine
+    # Everything here can be rebuilt. An old snapshot would revive revoked sessions.
+    command: ["redis-server", "--save", "", "--appendonly", "no"]
     healthcheck:
       test: ["CMD", "redis-cli", "ping"]
       interval: 2s
