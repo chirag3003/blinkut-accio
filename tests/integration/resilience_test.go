@@ -2,9 +2,12 @@ package integration
 
 import (
 	"bytes"
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"net/http/httputil"
+	"net/url"
 	"strings"
 	"sync"
 	"sync/atomic"
@@ -322,4 +325,139 @@ func TestGatewaySheds(t *testing.T) {
 	letThrough()
 	wantAll(t, products(), 200)
 	wantAll(t, hooks(), 200)
+}
+
+// Slow cart requests keep to their own places, so they cannot use up the
+// connections that reservations need.
+func TestCartRequestsLeaveRoomForReservations(t *testing.T) {
+	t.Parallel()
+	s := NewStackWithoutBroker(t)
+	sale := StartSale(t, s, 1)
+	inventory, gateway := sale.Inventories[0], sale.Gateways[0]
+	users := EvalSetup(t, gateway.URL, "s1", "milk", 100, 5)
+	cart := func(method, reservation, body string) answer {
+		path := "/api/cart"
+		if reservation != "" {
+			path += "/reservations/" + reservation
+		}
+		req, err := http.NewRequestWithContext(t.Context(), method, gateway.URL+path, strings.NewReader(body))
+		if err != nil {
+			t.Error(err)
+			return answer{}
+		}
+		req.Header.Set("Authorization", "Bearer "+users[0].Token)
+		req.Header.Set("Content-Type", "application/json")
+		resp, err := reserveClient.Do(req)
+		if err != nil {
+			t.Error(err)
+			return answer{}
+		}
+		defer resp.Body.Close()
+		raw, _ := io.ReadAll(resp.Body)
+		validateLive(t, resp, raw)
+		var out ReserveResult
+		_ = json.Unmarshal(raw, &out)
+		return answer{resp.StatusCode, out.Code, resp.Header.Get("Retry-After")}
+	}
+
+	target, err := url.Parse(inventory.URL)
+	if err != nil {
+		t.Fatal(err)
+	}
+	forward := httputil.NewSingleHostReverseProxy(target)
+	var held atomic.Int32
+	var open atomic.Pointer[chan struct{}]
+	slow := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodGet && r.URL.Path == "/api/cart" {
+			gate := *open.Load()
+			held.Add(1)
+			<-gate
+		}
+		forward.ServeHTTP(w, r)
+	}))
+	t.Cleanup(slow.Close)
+	// hold keeps cart reads at Inventory until the returned function is called.
+	hold := func() (letThrough func()) {
+		gate := make(chan struct{})
+		held.Store(0)
+		open.Store(&gate)
+		letThrough = sync.OnceFunc(func() { close(gate) })
+		t.Cleanup(letThrough) // Runs before Close, which waits for the handlers.
+		return letThrough
+	}
+	read := func(n int) <-chan answer {
+		answers := make(chan answer, n)
+		for range n {
+			go func() { answers <- cart(http.MethodGet, "", "") }()
+		}
+		return answers
+	}
+
+	t.Run("reservations go through while cart reads are stuck", func(t *testing.T) {
+		gateway.Restart(t, "INVENTORY_URL="+slow.URL)
+		letThrough := hold()
+		answers := read(700)
+		for range 500 { // Flow 07 §7.6: 200 in flight, 200 waiting for 100 ms.
+			if a := <-answers; !a.overloaded() {
+				t.Fatalf("cart read: %+v", a)
+			}
+		}
+		for _, u := range users[1:4] {
+			Reserve(t, gateway.URL, u.Token, "", reserveBody("s1", "milk", 1), 200, "")
+		}
+		letThrough()
+		for range 200 {
+			wantAll(t, []answer{<-answers}, 200)
+		}
+	})
+
+	t.Run("a Gateway without a free connection sheds the request", func(t *testing.T) {
+		gateway.Restart(t, "INVENTORY_URL="+slow.URL, "PROXY_MAX_CONNS=1")
+		letThrough := hold()
+		first := read(1)
+		Eventually(t, 10*time.Second, func() bool { return held.Load() == 1 })
+		if a := cart(http.MethodGet, "", ""); !a.overloaded() {
+			t.Fatalf("no free connection: %+v", a)
+		}
+		letThrough()
+		wantAll(t, []answer{<-first}, 200)
+	})
+
+	t.Run("Inventory sheds cart reads and edits itself", func(t *testing.T) {
+		inventory.Restart(t, "CART_READ_CONCURRENCY=1", "CART_READ_QUEUE_SIZE=1", "CART_READ_QUEUE_TIMEOUT=1h",
+			"CART_EDIT_CONCURRENCY=1", "CART_EDIT_QUEUE_SIZE=1", "CART_EDIT_QUEUE_TIMEOUT=1h")
+		gateway.Restart(t, "INVENTORY_URL="+inventory.URL, "PROXY_MAX_CONNS=512")
+		reservation := Reserve(t, gateway.URL, users[0].Token, "", reserveBody("s1", "milk", 1), 200, "").ReservationID
+		cs := &CheckoutStack{Pool: sale.Pool}
+		for _, send := range []func(int) answer{
+			func(int) answer { return cart(http.MethodGet, "", "") },
+			func(int) answer { return cart(http.MethodPatch, reservation, `{"qty":2}`) },
+		} {
+			release := lockTable(t, cs, "inventory.reservations")
+			rest := saturate(t, 1, blockedQueries(t, cs, 1), send)
+			release()
+			wantAll(t, rest(), 200)
+		}
+	})
+}
+
+// Redis is not needed to serve webhooks, browse a store, confirm or expire, so
+// a replica must come up without it.
+func TestServicesStartWithoutRedis(t *testing.T) {
+	t.Parallel()
+	s := NewStackWithoutBroker(t)
+	s.KillDependency(t, "redis")
+	sale := StartSale(t, s, 1)
+	gw := sale.Gateways[0].URL
+	user := EvalSetup(t, gw, "s1", "milk", 5, 1)[0]
+	Eventually(t, 10*time.Second, func() bool {
+		status, _, err := getStoreListing(t, gw, "s1", "")
+		return err == nil && status == http.StatusOK
+	})
+	Reserve(t, gw, user.Token, "", reserveBody("s1", "milk", 1), 503, "SERVICE_UNAVAILABLE")
+	s.RestartDependency(t, "redis")
+	Eventually(t, 15*time.Second, func() bool {
+		res, err := TryReserve(t.Context(), gw, user.Token, "", reserveBody("s1", "milk", 1))
+		return err == nil && res.Status == http.StatusOK
+	})
 }

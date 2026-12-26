@@ -222,3 +222,31 @@ func TestCatalogReadsStopAskingAFailedStore(t *testing.T) {
 		t.Fatalf("a failed store was asked %d times in 50 requests, want 10", asked)
 	}
 }
+
+// A read that can do without the store must not wait long for one that hangs.
+func TestCatalogReadsGiveUpOnAHangingStore(t *testing.T) {
+	cfg, err := loadRateLimitConfig()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var budgets []time.Duration
+	rl, err := newRateLimiterWithStore(cfg, stubBucketStore(func(ctx context.Context, _ string, _ tokenBudget) (limitDecision, error) {
+		if at, ok := ctx.Deadline(); ok {
+			budgets = append(budgets, time.Until(at))
+		}
+		return limitDecision{}, context.DeadlineExceeded
+	}))
+	if err != nil {
+		t.Fatal(err)
+	}
+	app := fiber.New()
+	app.Get("/catalog", rl.middleware("catalog"), func(c fiber.Ctx) error { return c.SendStatus(fiber.StatusOK) })
+	resp, err := app.Test(httptest.NewRequest("GET", "/catalog", nil))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != 200 || len(budgets) != 1 || budgets[0] > 200*time.Millisecond {
+		t.Fatalf("status %d after waiting up to %v, want 200 within 200ms", resp.StatusCode, budgets)
+	}
+}

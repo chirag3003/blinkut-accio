@@ -56,6 +56,9 @@ type evalHandler struct {
 	accessTTL     time.Duration
 }
 
+// errSetupConflict is Catalog's answer for a product that is inactive.
+var errSetupConflict = errors.New("product is inactive")
+
 func (h *evalHandler) setup(c fiber.Ctx) error {
 	var req evalSetupRequest
 	if err := decodeStrictJSON(c.Body(), &req); err != nil {
@@ -73,7 +76,9 @@ func (h *evalHandler) setup(c fiber.Ctx) error {
 	if err := h.postInternal(ctx, h.catalogURL+"/internal/eval/setup", map[string]any{
 		"store_id":   req.StoreID,
 		"product_id": req.ProductID,
-	}, &catalogResp); err != nil {
+	}, &catalogResp); errors.Is(err, errSetupConflict) {
+		return c.Status(fiber.StatusConflict).JSON(fiber.Map{"code": "PRODUCT_INACTIVE"})
+	} else if err != nil {
 		log.Error("catalog eval setup failed", "error", err)
 		return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{"code": "SERVICE_UNAVAILABLE"})
 	}
@@ -130,6 +135,9 @@ func (h *evalHandler) postInternal(ctx context.Context, targetURL string, payloa
 	respBody, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	if err != nil {
 		return err
+	}
+	if resp.StatusCode == http.StatusConflict {
+		return errSetupConflict
 	}
 	if resp.StatusCode != http.StatusOK {
 		return fmt.Errorf("internal call %s returned %d", targetURL, resp.StatusCode)

@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"time"
 
 	"blinkut/internal/events"
@@ -31,6 +32,9 @@ type productSnapshot struct {
 	IsFlashSale  bool    `json:"is_flash_sale"`
 }
 
+// errProductInactive refuses setup: metadata is kept, and no one could reserve.
+var errProductInactive = errors.New("product is inactive")
+
 func (s *catalogService) ensureEvalFixtures(ctx context.Context, storeID, productID string) (productSnapshot, error) {
 	tx, err := s.pool.Begin(ctx)
 	if err != nil {
@@ -49,6 +53,9 @@ func (s *catalogService) ensureEvalFixtures(ctx context.Context, storeID, produc
 	row, err := q.GetProduct(ctx, productID)
 	if err != nil {
 		return productSnapshot{}, err
+	}
+	if !row.IsActive {
+		return productSnapshot{}, errProductInactive
 	}
 	snap := productSnapshot{
 		ID:           row.ID,

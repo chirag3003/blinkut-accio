@@ -57,7 +57,7 @@ These tests cover the system as a whole:
 | Healthy idle stream vs. broken heartbeat | `TestOnlyTheBlockedStockKeyIsUnknown` for idle keys; `TestHeartbeatsDegradeAndRecover/a lost heartbeat degrades every key until it returns` |
 | Full replay vs. insufficient retention | `TestStockRebuildFromTheBaseline`; `TestStockRecoveryAfterRetentionOvertakesTheProjector` |
 | Filtered results span multiple pages | `TestProductBrowsing/store listing`, `/nearby listing` |
-| New non-UUID evaluator IDs; product consumer paused | `TestInventoryProductProjector`; `TestSetupDuringConfirmations` and `TestSetupEndsManyReservations` for setup during a sale |
+| New non-UUID evaluator IDs; product consumer paused | `TestInventoryProductProjector`; `TestEvalAndAuth/setup refuses a product that cannot be reserved`; `TestSetupDuringConfirmations` and `TestSetupEndsManyReservations` for setup during a sale |
 
 ## Flow 04: Inventory, reservations and the cart
 
@@ -119,9 +119,9 @@ These tests cover the system as a whole:
 | Many buyers contend for one last unit | `TestWaitingRoom/replicas share capacity and admit the queue in order`, `/congestion at the nearest store never moves to a farther one` for another pair |
 | Retry on another replica, abandon over 100 places, return after expiry | `TestWaitingRoom/replicas share capacity and admit the queue in order`, `/abandoned places are dropped 100 at a time`, `/an unused place expires` |
 | Nearest candidate congested | `TestWaitingRoom/congestion at the nearest store never moves to a farther one` |
-| Saturate reservation slots and the customer pool | `TestLoadShedding/a saturated reservation group leaves other work running`, `/waiting for a connection spends the wait budget` |
+| Saturate reservation slots and the customer pool | `TestLoadShedding/a saturated reservation group leaves other work running`, `/waiting for a connection spends the wait budget`; `TestCartRequestsLeaveRoomForReservations` |
 | 100 successes, 8,900 sold out, 900 overloaded, 100 failures interleaved without a failure streak | `TestSoldOutAndOverloadKeepItClosed` (`internal/resilience`) |
 | Trip each opening condition separately | `TestTenConsecutiveFailuresOpen`, `TestHalfOfTwentyOutcomesFailingOpens`, `TestOneProbeFailureReopens`, `TestThreeProbeSuccessesClose` (`internal/resilience`); live in `TestGatewayBreakers` |
 | Lose a response after a commit | `TestGatewayBreakers` |
-| Lose Redis during a sale | `TestDiscoveryUnavailableKeepsCatalogReadsOpen`; `TestRateLimitRefillIdleTTLAndRedisRecovery`; `TestCatalogReadsStopAskingAFailedStore` (`services/gateway`) |
+| Lose Redis during a sale | `TestDiscoveryUnavailableKeepsCatalogReadsOpen`; `TestRateLimitRefillIdleTTLAndRedisRecovery`; `TestCatalogReadsStopAskingAFailedStore`, `TestCatalogReadsGiveUpOnAHangingStore` (`services/gateway`); `TestServicesStartWithoutRedis` |
 | Oversized, malformed, forged and duplicate webhook deliveries | `TestWebhookProtection`; `TestWebhookConfirmation` for duplicates |

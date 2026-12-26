@@ -55,6 +55,7 @@ type rateLimitConfig struct {
 	CatalogFallback    tokenBudget
 	FallbackMaxEntries int
 	StoreTimeout       time.Duration
+	FallbackAfter      time.Duration // how long a route with a fallback waits for Redis
 	TrustedProxies     trustedProxies
 }
 
@@ -77,6 +78,9 @@ func loadRateLimitConfig() (rateLimitConfig, error) {
 		return rateLimitConfig{}, err
 	}
 	if c.StoreTimeout, err = config.Duration("RATE_LIMIT_STORE_TIMEOUT", 2*time.Second); err != nil {
+		return rateLimitConfig{}, err
+	}
+	if c.FallbackAfter, err = config.Duration("RATE_LIMIT_FALLBACK_AFTER", 200*time.Millisecond); err != nil {
 		return rateLimitConfig{}, err
 	}
 	if c.TrustedProxies, err = parseTrustedProxies(os.Getenv("TRUSTED_PROXIES")); err != nil {
@@ -304,6 +308,7 @@ type rateLimiter struct {
 	proxies  trustedProxies
 	policies map[string]routePolicy
 	fallback *memoryBuckets
+	patience time.Duration // for a store that has a fallback
 	degraded atomic.Bool
 	// circuit keeps the reads that have a fallback from waiting for a failed
 	// store. The others are refused either way.
@@ -329,6 +334,7 @@ func newRateLimiterWithStore(cfg rateLimitConfig, store bucketStore) (*rateLimit
 		proxies:  cfg.TrustedProxies,
 		policies: policies,
 		fallback: newMemoryBuckets(cfg.FallbackMaxEntries, nil),
+		patience: cfg.FallbackAfter,
 	}, nil
 }
 
@@ -384,6 +390,8 @@ func (rl *rateLimiter) allow(ctx context.Context, key string, p routePolicy) (de
 		return rl.store.allow(ctx, key, p.budget)
 	}
 	err = rl.circuit.Do(ctx, func() (int, error) {
+		ctx, cancel := context.WithTimeout(ctx, rl.patience)
+		defer cancel()
 		decision, err = rl.store.allow(ctx, key, p.budget)
 		return 0, err
 	})

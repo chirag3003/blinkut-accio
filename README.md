@@ -123,6 +123,10 @@ docker build --build-arg SERVICE=inventory -t blinkut-inventory .
 docker run --rm --network host --env-file .env blinkut-inventory
 ```
 
+On a container network of its own, let the other services reach it with
+`-e HTTP_ADDR=:8081`. Do not publish that port: only the Gateway checks revoked
+sessions and rate limits.
+
 ### Operator commands
 
 Run from the repository root with `DATABASE_URL` exported:
@@ -199,7 +203,7 @@ one it needs is unset, and answers internal calls with a wrong one with `401`.
 
 | Variable | Default | Notes |
 | --- | --- | --- |
-| `HTTP_ADDR` | `:8080`–`:8083` | Per-service listen address |
+| `HTTP_ADDR` | `:8080` for `gateway`, `127.0.0.1:8081`–`8083` for `inventory`, `checkout`, `catalog` | Listen address. Only the Gateway may be public. |
 | `CONNECT_TIMEOUT` | `5s` | Dependency connect timeout |
 | `HTTP_READ_TIMEOUT` | `5s` | HTTP server read timeout |
 | `PROXY_TIMEOUT` | `3s` | Upstream proxy timeout |
@@ -226,7 +230,8 @@ Per-workload PostgreSQL pool caps use `PG_<WORKLOAD>_MAX`. Defaults per replica:
 5).
 
 Concurrency limiters use `<GROUP>_CONCURRENCY`, `<GROUP>_QUEUE_SIZE`, and
-`<GROUP>_QUEUE_TIMEOUT`: `RESERVATION` (`100`, `200`, `200ms`), `CHECKOUT`
+`<GROUP>_QUEUE_TIMEOUT`: `RESERVATION` (`100`, `200`, `200ms`),
+`CART_READ` (`200`, `200`, `100ms`), `CART_EDIT` (`100`, `100`, `200ms`), `CHECKOUT`
 (`50`, `100`, `200ms`), `CATALOG` (`500`, `500`, `100ms`), `ORDERS` (`200`,
 `200`, `100ms`), and `WEBHOOK` (`100`, `100`, `200ms`).
 
@@ -282,6 +287,7 @@ or `CHECKOUT`: `BATCH_SIZE` (`100`), `PREFETCH` (`500`), `FLUSH_INTERVAL`
 | `RATE_LIMIT_CATALOG_FALLBACK_RATE` / `_BURST` | `200` / `400` |
 | `RATE_LIMIT_FALLBACK_MAX_ENTRIES` | `10000` |
 | `RATE_LIMIT_STORE_TIMEOUT` | `2s` |
+| `RATE_LIMIT_FALLBACK_AFTER` | `200ms` |
 
 ### Inventory
 

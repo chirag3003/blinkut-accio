@@ -74,6 +74,7 @@ func Load(service string) (Config, error) {
 	if c.DatabaseURL == "" {
 		return Config{}, fmt.Errorf("%s: DATABASE_URL is required", service)
 	}
+	// Only the Gateway is public. The others listen beyond the host if told to.
 	switch service {
 	case "gateway":
 		c.HTTPAddr, c.Pools = ":8080", map[string]int32{"auth": 10}
@@ -97,15 +98,15 @@ func Load(service string) (Config, error) {
 		}
 		c.JWTExtraPublicKeyFiles = extraKeys
 	case "inventory":
-		c.HTTPAddr, c.Pools = ":8081", map[string]int32{"customer": 35, "critical": 10, "background": 5}
+		c.HTTPAddr, c.Pools = "127.0.0.1:8081", map[string]int32{"customer": 35, "critical": 10, "background": 5}
 		c.JWKSURL = cmp.Or(os.Getenv("JWKS_URL"), "http://127.0.0.1:8080/.well-known/jwks.json")
 		c.CatalogURL = cmp.Or(os.Getenv("CATALOG_URL"), "http://127.0.0.1:8083")
 	case "checkout":
-		c.HTTPAddr, c.Pools = ":8082", map[string]int32{"customer": 20, "payments": 10, "background": 5}
+		c.HTTPAddr, c.Pools = "127.0.0.1:8082", map[string]int32{"customer": 20, "payments": 10, "background": 5}
 		c.InventoryURL = cmp.Or(os.Getenv("INVENTORY_URL"), "http://127.0.0.1:8081")
 		c.JWKSURL = cmp.Or(os.Getenv("JWKS_URL"), "http://127.0.0.1:8080/.well-known/jwks.json")
 	case "catalog":
-		c.HTTPAddr, c.Pools = ":8083", map[string]int32{"customer": 15, "background": 5}
+		c.HTTPAddr, c.Pools = "127.0.0.1:8083", map[string]int32{"customer": 15, "background": 5}
 		c.JWKSURL = cmp.Or(os.Getenv("JWKS_URL"), "http://127.0.0.1:8080/.well-known/jwks.json")
 	case "notification":
 		c.Pools = map[string]int32{"ingestion": 5, "delivery": 5}

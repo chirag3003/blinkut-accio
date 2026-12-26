@@ -338,6 +338,8 @@ even if asynchronous product propagation is delayed.
    existing metadata. Mark newly created fixtures as evaluation data. A missing
    product defaults to `Evaluation Product`, active, MRP and selling price
    both `10000` paise. Keep synthetic stores out of normal GEO discovery.
+   Refuse an existing inactive product with `409 PRODUCT_INACTIVE` before
+   seeding stock or creating users.
 2. Catalog returns the authoritative product snapshot and revision. Inventory
    synchronously initializes its product projection with the same version guard,
    sets stock to the requested quantity and writes its stock outbox record.

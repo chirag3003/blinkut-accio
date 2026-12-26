@@ -130,6 +130,8 @@ second full wait. Do not hold a database connection while queued.
 | Operation per replica | In flight | Waiting | Maximum wait |
 | --- | ---: | ---: | ---: |
 | Inventory reservations | 100 | 200 | 200 ms |
+| Cart reads | 200 | 200 | 100 ms |
+| Cart edits and cancellations | 100 | 100 | 200 ms |
 | Checkout initiation | 50 | 100 | 200 ms |
 | Catalog reads | 500 | 500 | 100 ms |
 | Order status reads | 200 | 200 | 100 ms |
@@ -138,6 +140,11 @@ second full wait. Do not hold a database connection while queued.
 If the queue is full or the wait budget expires before execution, return
 `429 SERVICE_OVERLOADED` with `Retry-After: 1`. An ambiguous timeout after
 dispatch is not a pre-execution rejection.
+
+The Gateway and the owning service apply the same limits. Groups that share
+a downstream service together stay below the Gateway's **512** connections to
+it, so slow cart reads leave room for reservations. A request that still finds
+no free connection was not sent and gets the same `429`.
 
 ### 7.6.1 Dedicated PostgreSQL pools
 
@@ -214,7 +221,7 @@ The Gateway makes **one downstream attempt**, including for reads. Respect
 
 | Affected dependency | Behaviour |
 | --- | --- |
-| Public Catalog IP buckets | Fall back to bounded, per-replica in-memory buckets: 200 requests/s per IP, burst 400. Evict inactive entries and resume distributed limiting on recovery. Aggregate allowance varies with replica count. |
+| Public Catalog IP buckets | Fall back to bounded, per-replica in-memory buckets: 200 requests/s per IP, burst 400. Wait at most 200 ms for Redis first. Evict inactive entries and resume distributed limiting on recovery. Aggregate allowance varies with replica count. |
 | Catalog cache or GEO index | Bound store-specific PostgreSQL reads. Location-dependent operations return `503` until discovery is trustworthy. |
 | OTP or session revocation | Fail closed with `503`. After state loss, [rebuild revocations](01-authentication.md#17-revoke-sessions) before protected traffic resumes. Guest reads bypass session checks. |
 | Waiting room only | Suspend new flash-sale admissions with `503 WAITING_ROOM_UNAVAILABLE` and `Retry-After: 5`. No per-replica replacement queues. |

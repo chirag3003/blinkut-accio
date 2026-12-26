@@ -30,12 +30,13 @@ func TestProductBrowsing(t *testing.T) {
 			('b', 'Bread', 'Amul Bakery', NULL, 1, 'unit', 200, 150, NULL, false, true),
 			('c', 'Curd', NULL, NULL, 1, 'unit', 0, 0, '`+dairyCategory+`', false, true),
 			('d', 'Dosa batter', 'Fresh', NULL, 1, 'unit', 100, 50, NULL, false, true),
-			('e', 'Amul Ghee', 'Amul', NULL, 1, 'unit', 100, 50, NULL, false, false);`)
+			('e', 'Amul Ghee', 'Amul', NULL, 1, 'unit', 100, 50, NULL, false, true);`)
 	sale := StartSale(t, s, 1)
 	gateway := sale.Gateways[0].URL
 	for product, units := range map[string]int64{"a": 10, "b": 3, "c": 0, "d": 10, "e": 10} {
 		EvalSetup(t, gateway, "s1", product, units, 1)
 	}
+	mustRunCommand(t, s, "update-product", "-product", "e", "-active=false") // Setup refuses it once inactive.
 	for product, state := range map[string]string{"a": "IN_STOCK", "c": "OUT_OF_STOCK", "d": "IN_STOCK"} {
 		WaitForAvailability(t, gateway, "s1", product, state, 0)
 	}

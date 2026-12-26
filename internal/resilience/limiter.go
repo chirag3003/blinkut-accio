@@ -19,6 +19,8 @@ type Group string
 
 const (
 	Reservations Group = "reservation"
+	CartReads    Group = "cart_read"
+	CartEdits    Group = "cart_edit"
 	Checkout     Group = "checkout"
 	Catalog      Group = "catalog"
 	Orders       Group = "orders"
@@ -31,9 +33,12 @@ type Limits struct {
 	MaxWait           time.Duration
 }
 
-// defaults are the table of Flow 07 §7.6.
+// defaults are the table of Flow 07 §7.6. The groups that the Gateway forwards
+// to one service together stay below its PROXY_MAX_CONNS.
 var defaults = map[Group]Limits{
 	Reservations: {100, 200, 200 * time.Millisecond},
+	CartReads:    {200, 200, 100 * time.Millisecond},
+	CartEdits:    {100, 100, 200 * time.Millisecond},
 	Checkout:     {50, 100, 200 * time.Millisecond},
 	Catalog:      {500, 500, 100 * time.Millisecond},
 	Orders:       {200, 200, 100 * time.Millisecond},
@@ -103,19 +108,20 @@ func (l *Limiter) Handler(c fiber.Ctx) error { return l.Run(c, c.Next) }
 func (l *Limiter) Run(c fiber.Ctx, next func() error) error {
 	ctx, release, ok := l.admit(c.Context())
 	if !ok {
-		return refuse(c)
+		return Refuse(c)
 	}
 	defer release()
 	c.SetContext(ctx)
 	err := next()
 	if budgetFrom(ctx).overloaded() {
 		l.reject(ctx, "pool_wait")
-		return refuse(c)
+		return Refuse(c)
 	}
 	return err
 }
 
-func refuse(c fiber.Ctx) error {
+// Refuse answers a request that was shed before it had any effect.
+func Refuse(c fiber.Ctx) error {
 	c.Set("Retry-After", "1")
 	return c.Status(fiber.StatusTooManyRequests).JSON(fiber.Map{"code": "SERVICE_OVERLOADED"})
 }

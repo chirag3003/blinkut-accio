@@ -38,8 +38,12 @@ func Logger(ctx context.Context) *slog.Logger {
 	return slog.Default().With("correlation_id", CorrelationID(ctx), "trace_id", trace.SpanContextFromContext(ctx).TraceID().String())
 }
 
+// DurationBuckets suit a request or call measured in seconds. OpenTelemetry's
+// own defaults are meant for milliseconds.
+var DurationBuckets = metric.WithExplicitBucketBoundaries(0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10)
+
 func HTTP() fiber.Handler {
-	duration, _ := otel.Meter("blinkut").Float64Histogram("http.server.request.duration", metric.WithUnit("s"))
+	duration, _ := otel.Meter("blinkut").Float64Histogram("http.server.request.duration", metric.WithUnit("s"), DurationBuckets)
 	tracer := otel.Tracer("blinkut")
 	return func(c fiber.Ctx) error {
 		start := time.Now()

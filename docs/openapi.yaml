@@ -671,6 +671,9 @@ paths:
         "404":
           description: Evaluation mode is disabled.
           content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
+        "409":
+          description: The product exists but is inactive (PRODUCT_INACTIVE), so it could not be reserved. Nothing was changed.
+          content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
         "503":
           description: Downstream seeding or authentication persistence failed.
           content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
@@ -1173,7 +1176,7 @@ components:
       description: Seconds before retrying.
       schema: {type: integer, minimum: 1}
     Limit:
-      description: Configured request rate per second.
+      description: Capacity of the applicable bucket, the most requests allowed at once. For OTP requests, the count allowed per 15 minutes.
       schema: {type: integer}
     Remaining:
       description: Whole tokens left in the applicable bucket.

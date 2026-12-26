@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"encoding/json"
+	"errors"
 	"io"
 	"strings"
 
@@ -34,6 +35,9 @@ func (h *catalogHandler) evalSetup(c fiber.Ctx) error {
 		return c.Status(fiber.StatusBadRequest).JSON(fiber.Map{"code": "INVALID_REQUEST"})
 	}
 	snap, err := h.svc.ensureEvalFixtures(c.Context(), req.StoreID, req.ProductID)
+	if errors.Is(err, errProductInactive) {
+		return c.Status(fiber.StatusConflict).JSON(fiber.Map{"code": "PRODUCT_INACTIVE"})
+	}
 	if err != nil {
 		telemetry.Logger(c.Context()).Error("eval setup failed", "error", err)
 		return c.Status(fiber.StatusServiceUnavailable).JSON(fiber.Map{"code": "SERVICE_UNAVAILABLE"})

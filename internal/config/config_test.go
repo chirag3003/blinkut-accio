@@ -41,6 +41,27 @@ func TestInventoryBudgets(t *testing.T) {
 	}
 }
 
+// Only the Gateway is public, so the others must be told to listen beyond the
+// host (Flow 01 §1.6).
+func TestInternalServicesListenOnLoopback(t *testing.T) {
+	t.Setenv("DATABASE_URL", "postgres://localhost/db")
+	t.Setenv("REDIS_URL", "redis://localhost")
+	t.Setenv("RABBITMQ_URL", "amqp://localhost")
+	setInternalSecrets(t)
+	for service, want := range map[string]string{
+		"gateway": ":8080", "inventory": "127.0.0.1:8081", "checkout": "127.0.0.1:8082", "catalog": "127.0.0.1:8083",
+	} {
+		t.Setenv("HTTP_ADDR", "")
+		if c, err := config.Load(service); err != nil || c.HTTPAddr != want {
+			t.Errorf("%s listens on %q (%v), want %q", service, c.HTTPAddr, err, want)
+		}
+		t.Setenv("HTTP_ADDR", ":9000")
+		if c, err := config.Load(service); err != nil || c.HTTPAddr != ":9000" {
+			t.Errorf("%s ignores HTTP_ADDR: %q (%v)", service, c.HTTPAddr, err)
+		}
+	}
+}
+
 func TestGatewayAuthConfig(t *testing.T) {
 	t.Setenv("DATABASE_URL", "postgres://localhost/db")
 	t.Setenv("REDIS_URL", "redis://localhost")

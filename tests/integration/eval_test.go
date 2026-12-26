@@ -83,6 +83,23 @@ func TestEvalAndAuth(t *testing.T) {
 		}
 	})
 
+	t.Run("setup refuses a product that cannot be reserved", func(t *testing.T) {
+		if _, err := pool.Exec(t.Context(), `INSERT INTO catalog.products
+			(id, name, quantity, unit, mrp, selling_price, is_active) VALUES ('retired', 'Retired', 1, 'unit', 1, 1, false)`); err != nil {
+			t.Fatal(err)
+		}
+		const body = `{"store_id":"retired-store","product_id":"retired","stock":10,"users":1}`
+		resp, raw := doJSON(t, gateway.URL+"/api/eval/setup", body)
+		if resp.StatusCode != 409 || !strings.Contains(string(raw), `"PRODUCT_INACTIVE"`) {
+			t.Fatalf("want 409 PRODUCT_INACTIVE, got %d %s", resp.StatusCode, raw)
+		}
+		validateLive(t, resp, raw)
+		var stocks int
+		if err := pool.QueryRow(t.Context(), `SELECT count(*) FROM inventory.stocks WHERE product_id = 'retired'`).Scan(&stocks); err != nil || stocks != 0 {
+			t.Fatalf("stock rows: %d %v", stocks, err)
+		}
+	})
+
 	var firstUsers []EvalUser
 	t.Run("setup creates opaque fixtures, seeds stock and outbox, issues RS256 tokens", func(t *testing.T) {
 		const storeID = "dark-store/blr:01"

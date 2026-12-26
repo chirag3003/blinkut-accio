@@ -24,9 +24,10 @@ func registerRoutes(app *fiber.App, r *service.Resources) error {
 	if err != nil {
 		return fmt.Errorf("CHECKOUT_URL: %w", err)
 	}
-	var reservations, checkouts, catalogReads, orderReads *resilience.Limiter
+	var reservations, cartReads, cartEdits, checkouts, catalogReads, orderReads *resilience.Limiter
 	for group, limiter := range map[resilience.Group]**resilience.Limiter{
-		resilience.Reservations: &reservations, resilience.Checkout: &checkouts,
+		resilience.Reservations: &reservations, resilience.CartReads: &cartReads,
+		resilience.CartEdits: &cartEdits, resilience.Checkout: &checkouts,
 		resilience.Catalog: &catalogReads, resilience.Orders: &orderReads,
 	} {
 		if *limiter, err = resilience.NewLimiter(group); err != nil {
@@ -104,10 +105,10 @@ func registerRoutes(app *fiber.App, r *service.Resources) error {
 		proxies:         rateLimitCfg.TrustedProxies,
 	}).register(app)
 	app.Post("/api/cart/reserve", requireCustomer, cartCheckoutLimit, reservations.Handler, cartChanges.forward("/api/cart/reserve"))
-	app.Get("/api/cart", requireCustomer, cartCheckoutLimit, inventory.via(cartCircuit).forward("/api/cart"))
+	app.Get("/api/cart", requireCustomer, cartCheckoutLimit, cartReads.Handler, inventory.via(cartCircuit).forward("/api/cart"))
 	app.Post("/api/cart/revalidate", requireCustomer, cartCheckoutLimit, reservations.Handler, cartChanges.forward("/api/cart/revalidate"))
-	app.Patch("/api/cart/reservations/:id", requireCustomer, cartCheckoutLimit, cartChanges.forwardParam("/api/cart/reservations/", "id"))
-	app.Delete("/api/cart/reservations/:id", requireCustomer, cartCheckoutLimit, cartChanges.forwardParam("/api/cart/reservations/", "id"))
+	app.Patch("/api/cart/reservations/:id", requireCustomer, cartCheckoutLimit, cartEdits.Handler, cartChanges.forwardParam("/api/cart/reservations/", "id"))
+	app.Delete("/api/cart/reservations/:id", requireCustomer, cartCheckoutLimit, cartEdits.Handler, cartChanges.forwardParam("/api/cart/reservations/", "id"))
 	app.Post("/api/checkout", requireCustomer, cartCheckoutLimit, checkouts.Handler, checkout.via(checkoutCircuit).forward("/api/checkout"))
 	app.Get("/api/orders/:id", requireCustomer, ordersLimit, orderReads.Handler, checkout.via(ordersCircuit).forwardParam("/api/orders/", "id"))
 

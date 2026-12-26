@@ -61,9 +61,13 @@ func registerRoutes(app *fiber.App, r *service.Resources) error {
 	if err != nil {
 		return err
 	}
-	reservations, err := resilience.NewLimiter(resilience.Reservations)
-	if err != nil {
-		return err
+	var reservations, cartReads, cartEdits *resilience.Limiter
+	for group, limiter := range map[resilience.Group]**resilience.Limiter{
+		resilience.Reservations: &reservations, resilience.CartReads: &cartReads, resilience.CartEdits: &cartEdits,
+	} {
+		if *limiter, err = resilience.NewLimiter(group); err != nil {
+			return err
+		}
 	}
 	stocks, err := snapshot.NewServer(r.Pools["background"], "inventory", stockSnapshotRows)
 	if err != nil {
@@ -105,9 +109,9 @@ func registerRoutes(app *fiber.App, r *service.Resources) error {
 	app.Post("/api/cart/reserve", auth.RequireCustomer(verifier), reservations.Handler, reserve.handle)
 	// A cancel is a Reservation Release, so it keeps the critical pool.
 	cart := &cartHandler{pool: r.Pools["customer"], critical: r.Pools["critical"], stores: stores}
-	app.Get("/api/cart", auth.RequireCustomer(verifier), cart.read)
+	app.Get("/api/cart", auth.RequireCustomer(verifier), cartReads.Handler, cart.read)
 	app.Post("/api/cart/revalidate", auth.RequireCustomer(verifier), reservations.Handler, cart.revalidate)
-	app.Patch("/api/cart/reservations/:id", auth.RequireCustomer(verifier), cart.changeQuantity)
-	app.Delete("/api/cart/reservations/:id", auth.RequireCustomer(verifier), cart.cancel)
+	app.Patch("/api/cart/reservations/:id", auth.RequireCustomer(verifier), cartEdits.Handler, cart.changeQuantity)
+	app.Delete("/api/cart/reservations/:id", auth.RequireCustomer(verifier), cartEdits.Handler, cart.cancel)
 	return nil
 }

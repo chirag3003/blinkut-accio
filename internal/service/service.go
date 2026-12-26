@@ -65,11 +65,15 @@ func start(name string, run Run) error {
 		return err
 	}
 	if cfg.RedisURL != "" {
-		r.Redis, err = redis.Open(connect, cfg.RedisURL, cfg.RedisPoolSize)
+		r.Redis, err = redis.New(cfg.RedisURL, cfg.RedisPoolSize)
 		if err != nil {
 			return err
 		}
 		defer r.Redis.Close()
+		// Much of every service works without Redis, so it starts without it too.
+		if err := r.Redis.Ping(connect).Err(); err != nil {
+			slog.Warn("redis is unavailable, starting without it", "error", err)
+		}
 	}
 	if cfg.RabbitMQURL != "" {
 		r.RabbitMQ, err = rabbitmq.New(cfg.RabbitMQURL, cfg.ConnectTimeout, cfg.RabbitMQReconnectMax)

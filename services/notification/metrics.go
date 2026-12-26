@@ -4,6 +4,7 @@ import (
 	"context"
 	"time"
 
+	"blinkut/internal/telemetry"
 	notificationdb "blinkut/services/notification/db/generated"
 
 	"github.com/google/uuid"
@@ -31,7 +32,7 @@ func newMetrics() (*notificationMetrics, error) {
 	if err != nil {
 		return nil, err
 	}
-	duration, err := meter.Float64Histogram("notification.delivery.duration", metric.WithUnit("s"))
+	duration, err := meter.Float64Histogram("notification.delivery.duration", metric.WithUnit("s"), telemetry.DurationBuckets)
 	if err != nil {
 		return nil, err
 	}
