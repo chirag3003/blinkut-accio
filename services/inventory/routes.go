@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"sync"
 	"time"
 
 	"blinkut/internal/auth"
@@ -73,26 +72,14 @@ func registerRoutes(app *fiber.App, r *service.Resources) error {
 	if err != nil {
 		return err
 	}
-	ctx, stop := context.WithCancel(context.Background())
-	verifier := auth.NewJWKSVerifier(ctx, auth.VerifierConfig{
-		JWKSURL:            r.Config.JWKSURL,
-		RefreshInterval:    r.Config.JWKSRefreshInterval,
-		MinRefreshInterval: r.Config.JWKSUnknownKeyCooldown,
-		HTTPTimeout:        r.Config.ProxyTimeout,
-		ClockSkew:          r.Config.JWTClockSkew,
-	})
-	var workers sync.WaitGroup
-	workers.Go(func() { deleteExpiredKeys(ctx, r.Pools["background"], keyCleanupInterval) })
-	workers.Go(func() { expiry.run(ctx) })
-	workers.Go(func() { products.run(ctx) })
-	workers.Go(func() { relay.Run(ctx) })
-	workers.Go(func() { beat.run(ctx) })
-	app.Hooks().OnPostShutdown(func(error) error {
-		stop()
-		workers.Wait()
-		stores.close()
-		return room.close()
-	})
+	verifier := r.CustomerVerifier()
+	r.Go(func(ctx context.Context) { deleteExpiredKeys(ctx, r.Pools["background"], keyCleanupInterval) })
+	r.Go(expiry.run)
+	r.Go(products.run)
+	r.Go(relay.Run)
+	r.Go(beat.run)
+	r.OnStop(stores.client.Close)
+	r.OnStop(func() { _ = room.close() })
 
 	internalAuth := auth.NewInternalAuth(r.Config.InternalSecrets)
 	h := &inventoryHandler{svc: &inventoryService{pool: r.Pools["customer"]}}

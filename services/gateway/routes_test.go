@@ -38,7 +38,7 @@ func TestEveryPublicRouteIsDocumented(t *testing.T) {
 	defer rdb.Close()
 	app := fiber.New()
 	app.Get("/healthz", middleware.Health) // As internal/service does.
-	if err := registerRoutes(app, &service.Resources{
+	resources := &service.Resources{
 		Pools: map[string]*pgxpool.Pool{"auth": pool}, Redis: rdb,
 		Config: config.Config{
 			CatalogURL: "http://127.0.0.1:1", InventoryURL: "http://127.0.0.1:1", CheckoutURL: "http://127.0.0.1:1",
@@ -47,10 +47,11 @@ func TestEveryPublicRouteIsDocumented(t *testing.T) {
 			JWTSigningKeyID: "k", JWTAccessTTL: time.Minute, JWTSigningKeyPEM: string(pem.EncodeToMemory(
 				&pem.Block{Type: "RSA PRIVATE KEY", Bytes: x509.MarshalPKCS1PrivateKey(key)})),
 		},
-	}); err != nil {
+	}
+	defer resources.Stop()
+	if err := registerRoutes(app, resources); err != nil {
 		t.Fatal(err)
 	}
-	defer app.Shutdown()
 
 	var served []string
 	for _, route := range app.GetRoutes(true) {

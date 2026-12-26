@@ -82,56 +82,50 @@ func newRevocationStore(redis *goredis.Client, pool *pgxpool.Pool, storeTimeout,
 
 func revokedKey(sid string) string { return revokedKeyPrefix + sid }
 
-// start runs an initial sync/rebuild so cold startups are ready before traffic
-// is accepted, then keeps syncing and retrying in the background until the
-// returned stop function is called.
-func (r *revocationStore) start() func() {
-	ctx, cancel := context.WithCancel(context.Background())
+// prime runs an initial sync/rebuild so cold startups are ready before traffic
+// is accepted. run retries it if it fails.
+func (r *revocationStore) prime(ctx context.Context) {
 	if err := r.syncOnce(ctx); err != nil && !errors.Is(err, context.Canceled) {
 		slog.Warn("initial revocation sync failed", "error", err)
 		r.markPendingRetry()
 	}
+}
 
-	var wg sync.WaitGroup
-	wg.Go(func() {
-		timer := time.NewTimer(r.nextWait())
-		defer timer.Stop()
-		for {
+// run keeps syncing and retrying until ctx ends.
+func (r *revocationStore) run(ctx context.Context) {
+	timer := time.NewTimer(r.nextWait())
+	defer timer.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-r.wakeCh:
+		case <-timer.C:
+		}
+		err := r.syncOnce(ctx)
+		if err != nil && !errors.Is(err, context.Canceled) {
+			slog.Warn("revocation sync failed", "error", err)
+			// Back off by retryInterval on errors so immediate connection-refused
+			// replies never busy-spin under incoming traffic.
+			backoff := time.NewTimer(r.retryInterval)
 			select {
 			case <-ctx.Done():
+				backoff.Stop()
 				return
+			case <-backoff.C:
+			}
+			select {
 			case <-r.wakeCh:
-			case <-timer.C:
+			default:
 			}
-			err := r.syncOnce(ctx)
-			if err != nil && !errors.Is(err, context.Canceled) {
-				slog.Warn("revocation sync failed", "error", err)
-				// Back off by retryInterval on errors so immediate connection-refused
-				// replies never busy-spin under incoming traffic.
-				backoff := time.NewTimer(r.retryInterval)
-				select {
-				case <-ctx.Done():
-					backoff.Stop()
-					return
-				case <-backoff.C:
-				}
-				select {
-				case <-r.wakeCh:
-				default:
-				}
-			}
-			if !timer.Stop() {
-				select {
-				case <-timer.C:
-				default:
-				}
-			}
-			timer.Reset(r.nextWait())
 		}
-	})
-	return func() {
-		cancel()
-		wg.Wait()
+		if !timer.Stop() {
+			select {
+			case <-timer.C:
+			default:
+			}
+		}
+		timer.Reset(r.nextWait())
 	}
 }
 

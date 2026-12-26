@@ -29,13 +29,10 @@ func Fetch(ctx context.Context, endpoint, caller string, each func(json.RawMessa
 	if secret == "" {
 		return errors.New(key + " is required")
 	}
-	// A redirect must not carry the secret elsewhere.
-	client := &http.Client{Timeout: timeout, CheckRedirect: func(*http.Request, []*http.Request) error {
-		return http.ErrUseLastResponse
-	}}
-	defer client.CloseIdleConnections()
+	client := auth.NewInternalClient(caller, secret, timeout)
+	defer client.Close()
 	for cursor := ""; ; {
-		p, err := fetchPage(ctx, client, endpoint+"?cursor="+url.QueryEscape(cursor), caller, secret)
+		p, err := fetchPage(ctx, client, endpoint+"?cursor="+url.QueryEscape(cursor))
 		if err != nil {
 			return fmt.Errorf("snapshot page: %w", err)
 		}
@@ -54,14 +51,9 @@ func Fetch(ctx context.Context, endpoint, caller string, each func(json.RawMessa
 	}
 }
 
-func fetchPage(ctx context.Context, client *http.Client, target, caller, secret string) (page, error) {
+func fetchPage(ctx context.Context, client *auth.InternalClient, target string) (page, error) {
 	var p page
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, target, nil)
-	if err != nil {
-		return p, err
-	}
-	auth.SetInternalHeaders(req, caller, secret)
-	resp, err := client.Do(req)
+	resp, err := client.Do(ctx, http.MethodGet, target, nil)
 	if err != nil {
 		return p, err
 	}

@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"log/slog"
-	"sync"
 
 	"blinkut/internal/dlq"
 	"blinkut/internal/service"
@@ -45,12 +44,10 @@ func run(ctx context.Context, r *service.Resources) error {
 	provider := newMockProvider(r.Pools["delivery"], cfg)
 	worker := newDeliveryWorker(r.Pools["delivery"], provider, cfg, metrics)
 
-	var workers sync.WaitGroup
-	workers.Go(func() { ingestor.run(ctx) })
-	workers.Go(func() { worker.run(ctx) })
+	r.Go(ingestor.run)
+	r.Go(worker.run)
 
 	slog.Info("ready")
 	<-ctx.Done()
-	workers.Wait()
 	return nil
 }

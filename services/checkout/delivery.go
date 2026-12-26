@@ -129,7 +129,7 @@ func (d *dispatcher) send(ctx context.Context, body []byte) (int, time.Duration)
 	stamp := strconv.FormatInt(time.Now().Unix(), 10)
 	req.Header.Set("Content-Type", "application/json")
 	req.Header.Set("X-Signature", "t="+stamp+",v1="+hex.EncodeToString(digest(d.secret, stamp, body)))
-	req.Header.Set(telemetry.CorrelationHeader, telemetry.CorrelationID(ctx))
+	telemetry.Propagate(ctx, req.Header)
 	resp, err := d.client.Do(req)
 	if err != nil {
 		return 0, 0

@@ -14,9 +14,6 @@ import (
 
 // Bounded Redis calls behind the breaker, and collapsed loads.
 
-// wait returns after the loads in flight have finished with the pool.
-func (c *cache) wait() { c.loading.Wait() }
-
 // call runs one bounded Redis operation behind the breaker.
 func (c *cache) call(ctx context.Context, operation string, fn func(context.Context) error) error {
 	err := c.breaker.Do(ctx, func() (int, error) {

@@ -1,7 +1,6 @@
 package main
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -13,17 +12,13 @@ import (
 
 	"blinkut/internal/auth"
 	"blinkut/internal/resilience"
-	"blinkut/internal/telemetry"
 
 	"github.com/google/uuid"
-	"go.opentelemetry.io/otel"
-	"go.opentelemetry.io/otel/propagation"
 )
 
 type inventoryClient struct {
 	baseURL string
-	secret  string
-	http    *http.Client
+	http    *auth.InternalClient
 	// One circuit each for binding, confirmation and release (Flow 07 §7.7).
 	// An open one leaves the saga where it is, to be tried again.
 	binding, confirmation, release *resilience.Breaker
@@ -60,8 +55,7 @@ func (e *bindRejection) Unwrap() error { return e.err }
 func newInventoryClient(baseURL, secret string, timeout time.Duration) (*inventoryClient, error) {
 	c := &inventoryClient{
 		baseURL: strings.TrimRight(baseURL, "/"),
-		secret:  secret,
-		http:    &http.Client{Timeout: timeout},
+		http:    auth.NewInternalClient("checkout", secret, timeout),
 	}
 	var err error
 	for circuit, breaker := range map[resilience.Circuit]**resilience.Breaker{
@@ -75,10 +69,6 @@ func newInventoryClient(baseURL, secret string, timeout time.Duration) (*invento
 	return c, nil
 }
 
-func (c *inventoryClient) closeIdleConnections() {
-	c.http.CloseIdleConnections()
-}
-
 // command sends one reservation command through its circuit. read turns the
 // answer into the command's result; its error counts as that of the call.
 func (c *inventoryClient) command(ctx context.Context, circuit *resilience.Breaker, resID uuid.UUID, action string, body any, read func(status int, raw []byte) error) error {
@@ -86,19 +76,9 @@ func (c *inventoryClient) command(ctx context.Context, circuit *resilience.Break
 	if err != nil {
 		return err
 	}
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, c.baseURL+"/internal/reservations/"+resID.String()+"/"+action, bytes.NewReader(payload))
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	auth.SetInternalHeaders(req, "checkout", c.secret)
-	if corrID := telemetry.CorrelationID(ctx); corrID != "" {
-		req.Header.Set(telemetry.CorrelationHeader, corrID)
-	}
-	otel.GetTextMapPropagator().Inject(ctx, propagation.HeaderCarrier(req.Header))
-
+	url := c.baseURL + "/internal/reservations/" + resID.String() + "/" + action
 	return circuit.Do(ctx, func() (int, error) {
-		resp, err := c.http.Do(req)
+		resp, err := c.http.Do(ctx, http.MethodPost, url, payload)
 		if err != nil {
 			return 0, err
 		}

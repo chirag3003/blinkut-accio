@@ -5,12 +5,26 @@ import (
 	"log/slog"
 	"net"
 
+	"blinkut/internal/auth"
 	"blinkut/internal/middleware"
 	"blinkut/internal/telemetry"
 
 	"github.com/gofiber/fiber/v3"
 )
 
+// CustomerVerifier checks customer tokens against the Gateway's published keys.
+func (r *Resources) CustomerVerifier() *auth.Verifier {
+	return auth.NewJWKSVerifier(r.Context(), auth.VerifierConfig{
+		JWKSURL:            r.Config.JWKSURL,
+		RefreshInterval:    r.Config.JWKSRefreshInterval,
+		MinRefreshInterval: r.Config.JWKSUnknownKeyCooldown,
+		HTTPTimeout:        r.Config.ProxyTimeout,
+		ClockSkew:          r.Config.JWTClockSkew,
+	})
+}
+
+// HTTP serves the routes that register adds until ctx ends. It returns once
+// the server has drained or could not start.
 func HTTP(register func(*fiber.App, *Resources) error) Run {
 	return func(ctx context.Context, r *Resources) error {
 		app := fiber.New(fiber.Config{ReadTimeout: r.Config.ReadTimeout, DisablePreParseMultipartForm: true})

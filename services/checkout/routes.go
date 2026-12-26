@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"sync"
 	"time"
 
 	"blinkut/internal/auth"
@@ -102,37 +101,29 @@ func registerRoutes(app *fiber.App, r *service.Resources) error {
 		return err
 	}
 
-	vCtx, stopVerifier := context.WithCancel(context.Background())
-	verifier := auth.NewJWKSVerifier(vCtx, auth.VerifierConfig{
-		JWKSURL:            r.Config.JWKSURL,
-		RefreshInterval:    r.Config.JWKSRefreshInterval,
-		MinRefreshInterval: r.Config.JWKSUnknownKeyCooldown,
-		HTTPTimeout:        r.Config.ProxyTimeout,
-		ClockSkew:          r.Config.JWTClockSkew,
-	})
-
-	var workers sync.WaitGroup
-	workers.Go(func() { scan(vCtx, recovery.interval, recovery.recoverSagas) })
-	workers.Go(func() { scan(vCtx, recovery.interval, recovery.findLateCaptures) })
-	workers.Go(func() { scan(vCtx, monitor.interval, monitor.check) })
-	workers.Go(func() { scan(vCtx, dispatcher.interval, dispatcher.dispatch) })
-	workers.Go(func() { scan(vCtx, dispatcher.interval, refunds.provider.settleRefunds) })
-	workers.Go(func() { scan(vCtx, worker.interval, worker.processReceipts) })
-	workers.Go(func() { scan(vCtx, worker.interval, worker.confirmPayments) })
-	workers.Go(func() { scan(vCtx, worker.interval, worker.compensateFailures) })
-	workers.Go(func() { scan(vCtx, worker.interval, refunds.refundPayments) })
-	workers.Go(func() { scan(vCtx, worker.interval, worker.expireTimedOutPayments) })
-	workers.Go(func() { scan(vCtx, lapsed.interval, lapsed.closeLapsedOrders) })
-	workers.Go(func() { relay.Run(vCtx) })
-	workers.Go(func() { reservations.Run(vCtx) })
-
-	app.Hooks().OnPostShutdown(func(error) error {
-		stopVerifier()
-		workers.Wait()
-		dispatcher.client.CloseIdleConnections()
-		invClient.closeIdleConnections()
-		return nil
-	})
+	verifier := r.CustomerVerifier()
+	for _, w := range []struct {
+		interval time.Duration
+		scan     func(context.Context) error
+	}{
+		{recovery.interval, recovery.recoverSagas},
+		{recovery.interval, recovery.findLateCaptures},
+		{monitor.interval, monitor.check},
+		{dispatcher.interval, dispatcher.dispatch},
+		{dispatcher.interval, refunds.provider.settleRefunds},
+		{worker.interval, worker.processReceipts},
+		{worker.interval, worker.confirmPayments},
+		{worker.interval, worker.compensateFailures},
+		{worker.interval, refunds.refundPayments},
+		{worker.interval, worker.expireTimedOutPayments},
+		{lapsed.interval, lapsed.closeLapsedOrders},
+	} {
+		r.Go(func(ctx context.Context) { scan(ctx, w.interval, w.scan) })
+	}
+	r.Go(relay.Run)
+	r.Go(reservations.Run)
+	r.OnStop(dispatcher.client.CloseIdleConnections)
+	r.OnStop(invClient.http.Close)
 
 	h := &checkoutHandler{svc: newService(r.Pools["customer"])}
 

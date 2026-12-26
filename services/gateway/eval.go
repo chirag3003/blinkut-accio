@@ -10,7 +10,6 @@ import (
 	"log/slog"
 	"net/http"
 	"strings"
-	"sync"
 	"time"
 
 	"blinkut/internal/auth"
@@ -21,8 +20,6 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgtype"
 	"github.com/jackc/pgx/v5/pgxpool"
-	"go.opentelemetry.io/otel"
-	"go.opentelemetry.io/otel/propagation"
 )
 
 type evalSetupRequest struct {
@@ -47,13 +44,12 @@ type catalogEvalResponse struct {
 }
 
 type evalHandler struct {
-	pool          *pgxpool.Pool
-	signer        *auth.Signer
-	catalogURL    string
-	inventoryURL  string
-	gatewaySecret string
-	client        *http.Client
-	accessTTL     time.Duration
+	pool         *pgxpool.Pool
+	signer       *auth.Signer
+	catalogURL   string
+	inventoryURL string
+	internal     *auth.InternalClient
+	accessTTL    time.Duration
 }
 
 // errSetupConflict is Catalog's answer for a product that is inactive.
@@ -110,24 +106,7 @@ func (h *evalHandler) postInternal(ctx context.Context, targetURL string, payloa
 	if err != nil {
 		return err
 	}
-	reqCtx, cancel := context.WithTimeout(ctx, h.client.Timeout)
-	defer cancel()
-	req, err := http.NewRequestWithContext(reqCtx, http.MethodPost, targetURL, bytes.NewReader(body))
-	if err != nil {
-		return err
-	}
-	req.Header.Set("Content-Type", "application/json")
-	req.Header.Set("Accept", "application/json")
-	auth.SetInternalHeaders(req, "gateway", h.gatewaySecret)
-	if corrID := telemetry.CorrelationID(ctx); corrID != "" {
-		req.Header.Set(telemetry.CorrelationHeader, corrID)
-	}
-	trace := propagation.MapCarrier{}
-	otel.GetTextMapPropagator().Inject(ctx, trace)
-	for k, v := range trace {
-		req.Header.Set(k, v)
-	}
-	resp, err := h.client.Do(req)
+	resp, err := h.internal.Do(ctx, http.MethodPost, targetURL, body)
 	if err != nil {
 		return err
 	}
@@ -199,31 +178,22 @@ func (h *evalHandler) createEvalUsers(ctx context.Context, count int) ([]evalUse
 	return result, nil
 }
 
-func startEvalCleanup(pool *pgxpool.Pool, interval time.Duration) func() {
-	ctx, cancel := context.WithCancel(context.Background())
-	var wg sync.WaitGroup
-	wg.Add(1)
-	go func() {
-		defer wg.Done()
-		ticker := time.NewTicker(interval)
-		defer ticker.Stop()
-		for {
-			select {
-			case <-ctx.Done():
-				return
-			case <-ticker.C:
-				runCtx, runCancel := context.WithTimeout(ctx, 5*time.Second)
-				err := cleanupExpiredEvaluationAccounts(runCtx, pool, time.Now().UTC())
-				runCancel()
-				if err != nil && !errors.Is(err, context.Canceled) {
-					slog.Warn("evaluation account cleanup failed", "error", err)
-				}
+// cleanUpEvaluation deletes expired evaluation accounts until ctx ends.
+func cleanUpEvaluation(ctx context.Context, pool *pgxpool.Pool, interval time.Duration) {
+	ticker := time.NewTicker(interval)
+	defer ticker.Stop()
+	for {
+		select {
+		case <-ctx.Done():
+			return
+		case <-ticker.C:
+			runCtx, cancel := context.WithTimeout(ctx, 5*time.Second)
+			err := cleanupExpiredEvaluationAccounts(runCtx, pool, time.Now().UTC())
+			cancel()
+			if err != nil && !errors.Is(err, context.Canceled) {
+				slog.Warn("evaluation account cleanup failed", "error", err)
 			}
 		}
-	}()
-	return func() {
-		cancel()
-		wg.Wait()
 	}
 }
 

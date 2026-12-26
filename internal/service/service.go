@@ -1,5 +1,5 @@
-// Package service owns process startup and shutdown. Run returns after all
-// handlers and workers have drained, before their clients are closed.
+// Package service owns process startup and shutdown. Workers belong to the
+// Resources, which outlive every handler and end before the clients are closed.
 package service
 
 import (
@@ -7,6 +7,7 @@ import (
 	"log/slog"
 	"os"
 	"os/signal"
+	"sync"
 	"syscall"
 
 	"blinkut/internal/config"
@@ -20,11 +21,45 @@ import (
 	"go.opentelemetry.io/otel"
 )
 
+// Resources are a service's clients and the lifetime of its workers.
 type Resources struct {
 	Config   config.Config
 	Pools    map[string]*pgxpool.Pool
 	Redis    *goredis.Client
 	RabbitMQ *rabbitmq.Client
+
+	init     sync.Once
+	ctx      context.Context
+	cancel   context.CancelFunc
+	workers  sync.WaitGroup
+	cleanups []func()
+}
+
+// Context ends when the workers must stop: after the run has returned, and so
+// after the last handler, whether it ended by a signal or an error.
+func (r *Resources) Context() context.Context {
+	r.init.Do(func() { r.ctx, r.cancel = context.WithCancel(context.Background()) })
+	return r.ctx
+}
+
+// Go runs a worker, which must return once its context ends. The clients stay
+// open until it has.
+func (r *Resources) Go(worker func(context.Context)) {
+	ctx := r.Context()
+	r.workers.Go(func() { worker(ctx) })
+}
+
+// OnStop adds a cleanup that runs after every worker has returned.
+func (r *Resources) OnStop(cleanup func()) { r.cleanups = append(r.cleanups, cleanup) }
+
+// Stop ends the workers, waits for them and cleans up.
+func (r *Resources) Stop() {
+	r.Context()
+	r.cancel()
+	r.workers.Wait()
+	for _, cleanup := range r.cleanups {
+		cleanup()
+	}
 }
 
 type Run func(context.Context, *Resources) error
@@ -87,5 +122,6 @@ func start(name string, run Run) error {
 		return err
 	}
 	starts.Add(ctx, 1)
+	defer r.Stop() // Before the clients above are closed.
 	return run(ctx, r)
 }

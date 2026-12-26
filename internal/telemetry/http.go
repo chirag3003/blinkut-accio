@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"net/http"
 	"regexp"
 	"strings"
 	"time"
@@ -32,6 +33,14 @@ func CorrelationID(ctx context.Context) string {
 // WithCorrelationID restores the correlation of a request from durable work.
 func WithCorrelationID(ctx context.Context, id string) context.Context {
 	return context.WithValue(ctx, correlationKey{}, id)
+}
+
+// Propagate puts the correlation ID and trace of ctx on an outgoing request.
+func Propagate(ctx context.Context, header http.Header) {
+	if id := CorrelationID(ctx); id != "" {
+		header.Set(CorrelationHeader, id)
+	}
+	otel.GetTextMapPropagator().Inject(ctx, propagation.HeaderCarrier(header))
 }
 
 func Logger(ctx context.Context) *slog.Logger {

@@ -1,14 +1,15 @@
 package main
 
 import (
-	"blinkut/internal/config"
 	"blinkut/internal/resilience"
+	"blinkut/internal/service"
 	"blinkut/internal/webhook"
 
 	"github.com/gofiber/fiber/v3"
 )
 
-func registerWebhook(app *fiber.App, cfg config.Config) error {
+func registerWebhook(app *fiber.App, r *service.Resources) error {
+	cfg := r.Config
 	limiter, err := resilience.NewLimiter(resilience.Webhooks)
 	if err != nil {
 		return err
@@ -31,9 +32,6 @@ func registerWebhook(app *fiber.App, cfg config.Config) error {
 		return err
 	}
 	app.Post(webhook.Path, handler)
-	app.Hooks().OnPostShutdown(func(error) error {
-		p.client.CloseIdleConnections()
-		return nil
-	})
+	r.OnStop(p.client.CloseIdleConnections)
 	return nil
 }

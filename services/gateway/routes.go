@@ -1,8 +1,8 @@
 package main
 
 import (
+	"context"
 	"fmt"
-	"net/http"
 
 	"blinkut/internal/auth"
 	"blinkut/internal/resilience"
@@ -60,24 +60,22 @@ func registerRoutes(app *fiber.App, r *service.Resources) error {
 	if err != nil {
 		return err
 	}
-	internalClient := &http.Client{Timeout: r.Config.ProxyTimeout}
+	internalClient := auth.NewInternalClient("gateway", r.Config.InternalSecrets["gateway"], r.Config.ProxyTimeout)
 	revocations := newRevocationStore(
 		r.Redis, r.Pools["auth"], signInCfg.StoreTimeout,
 		r.Config.JWTAccessTTL+r.Config.JWTClockSkew,
 		signInCfg.RevocationSyncInterval, signInCfg.RevocationRetryInterval,
 	)
-	stopRevocations := revocations.start()
-	stopCleanup := startEvalCleanup(r.Pools["auth"], r.Config.EvalCleanupInterval)
+	revocations.prime(r.Context())
+	r.Go(revocations.run)
+	r.Go(func(ctx context.Context) { cleanUpEvaluation(ctx, r.Pools["auth"], r.Config.EvalCleanupInterval) })
 	requireCustomer := requireCustomerSession(auth.NewStaticVerifier(signer.PublicKeys(), r.Config.JWTClockSkew), revocations)
 
-	app.Hooks().OnPostShutdown(func(error) error {
-		stopRevocations()
-		stopCleanup()
-		internalClient.CloseIdleConnections()
+	r.OnStop(func() {
+		internalClient.Close()
 		catalog.client.CloseIdleConnections()
 		inventory.client.CloseIdleConnections()
 		checkout.client.CloseIdleConnections()
-		return nil
 	})
 
 	cartCheckoutLimit := limits.middleware("cart_checkout")
@@ -114,15 +112,14 @@ func registerRoutes(app *fiber.App, r *service.Resources) error {
 
 	if r.Config.EvalEnabled {
 		eval := &evalHandler{
-			pool:          r.Pools["auth"],
-			signer:        signer,
-			catalogURL:    catalog.origin,
-			inventoryURL:  inventory.origin,
-			gatewaySecret: r.Config.InternalSecrets["gateway"],
-			client:        internalClient,
-			accessTTL:     r.Config.JWTAccessTTL,
+			pool:         r.Pools["auth"],
+			signer:       signer,
+			catalogURL:   catalog.origin,
+			inventoryURL: inventory.origin,
+			internal:     internalClient,
+			accessTTL:    r.Config.JWTAccessTTL,
 		}
 		app.Post("/api/eval/setup", eval.setup)
 	}
-	return registerWebhook(app, r.Config)
+	return registerWebhook(app, r)
 }

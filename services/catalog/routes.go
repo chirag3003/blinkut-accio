@@ -2,7 +2,6 @@ package main
 
 import (
 	"context"
-	"sync"
 
 	"blinkut/internal/auth"
 	"blinkut/internal/config"
@@ -21,7 +20,7 @@ const productSnapshotRows = `SELECT id AS product_id, name, brand, image_url, qu
 	selling_price, is_active, is_flash_sale, price_version AS version
 	FROM catalog.products ORDER BY id`
 
-func registerRoutes(app *fiber.App, r *service.Resources, cache *cache) error {
+func registerRoutes(app *fiber.App, r *service.Resources) error {
 	threshold, err := config.PositiveInt("LOW_STOCK_THRESHOLD", 5)
 	if err != nil {
 		return err
@@ -50,16 +49,30 @@ func registerRoutes(app *fiber.App, r *service.Resources, cache *cache) error {
 	if err != nil {
 		return err
 	}
-	ctx, stop := context.WithCancel(context.Background())
-	index.refresh(ctx, false)
-	var workers sync.WaitGroup
-	workers.Go(func() { relay.Run(ctx) })
-	workers.Go(func() { index.run(ctx) })
-	app.Hooks().OnPostShutdown(func(error) error {
-		stop()
-		workers.Wait()
-		return nil
-	})
+	settings, err := loadCacheSettings()
+	if err != nil {
+		return err
+	}
+	cache, err := newCache(r.Redis, r.Pools["customer"], settings)
+	if err != nil {
+		return err
+	}
+	if cache.health, err = newStockHealth(r.Pools["background"]); err != nil {
+		return err
+	}
+	stock, err := newStockProjector(r.Config, r.RabbitMQ, cache)
+	if err != nil {
+		return err
+	}
+	// Serve from a known state; the workers retry a failed first load.
+	_ = cache.health.load(r.Context())
+	index.refresh(r.Context(), false)
+	r.Go(stock.run)
+	r.Go(cache.health.run)
+	r.Go(func(ctx context.Context) { cache.runInvalidations(ctx, r.Pools["background"]) })
+	r.Go(relay.Run)
+	r.Go(index.run)
+	r.OnStop(cache.loading.Wait) // Loads outlive the requests that started them.
 
 	internalAuth := auth.NewInternalAuth(r.Config.InternalSecrets)
 	h := &catalogHandler{svc: &catalogService{pool: r.Pools["customer"], cache: cache}}

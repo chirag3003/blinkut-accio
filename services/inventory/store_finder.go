@@ -14,9 +14,6 @@ import (
 	"blinkut/internal/geodiscovery"
 	"blinkut/internal/service"
 	"blinkut/internal/telemetry"
-
-	"go.opentelemetry.io/otel"
-	"go.opentelemetry.io/otel/propagation"
 )
 
 // storeFinder resolves a location to stores through Catalog's Redis index, so
@@ -24,8 +21,7 @@ import (
 type storeFinder struct {
 	index      *geodiscovery.Discovery
 	rebuildURL string
-	secret     string
-	http       *http.Client
+	client     *auth.InternalClient
 }
 
 func newStoreFinder(r *service.Resources) (*storeFinder, error) {
@@ -44,12 +40,9 @@ func newStoreFinder(r *service.Resources) (*storeFinder, error) {
 	return &storeFinder{
 		index:      geodiscovery.New(r.Redis, maxRadiusM),
 		rebuildURL: rebuildURL,
-		secret:     r.Config.InternalSecrets["inventory"],
-		http:       &http.Client{Timeout: timeout},
+		client:     auth.NewInternalClient("inventory", r.Config.InternalSecrets["inventory"], timeout),
 	}, nil
 }
-
-func (f *storeFinder) close() { f.http.CloseIdleConnections() }
 
 // serving returns the stores that deliver to a location, nearest first. A
 // missing index is reported to Catalog. Every error means nothing is known, so
@@ -72,14 +65,7 @@ func (f *storeFinder) serving(ctx context.Context, at geodiscovery.Coordinate) (
 }
 
 func (f *storeFinder) requestRebuild(ctx context.Context) error {
-	req, err := http.NewRequestWithContext(ctx, http.MethodPost, f.rebuildURL, nil)
-	if err != nil {
-		return err
-	}
-	auth.SetInternalHeaders(req, "inventory", f.secret)
-	req.Header.Set(telemetry.CorrelationHeader, telemetry.CorrelationID(ctx))
-	otel.GetTextMapPropagator().Inject(ctx, propagation.HeaderCarrier(req.Header))
-	resp, err := f.http.Do(req)
+	resp, err := f.client.Do(ctx, http.MethodPost, f.rebuildURL, nil)
 	if err != nil {
 		return err
 	}
