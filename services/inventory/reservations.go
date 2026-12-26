@@ -12,7 +12,7 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-// lockLiveReservation locks and returns the customer's live hold on a product,
+// lockLiveReservation locks and returns the customer's live reservation of a product,
 // or pgx.ErrNoRows. Overdue is judged by the database clock after the lock.
 func lockLiveReservation(ctx context.Context, q *inventorydb.Queries, userID uuid.UUID, productID string) (inventorydb.LockLiveReservationRow, error) {
 	return q.LockLiveReservation(ctx, inventorydb.LockLiveReservationParams{UserID: postgres.UUID(userID), ProductID: productID})
@@ -39,7 +39,7 @@ type newReservation struct {
 }
 
 // claimReservation takes the customer's live slot for the product and returns
-// the new hold's deadline. ok is false if another request holds the slot. The
+// its deadline. ok is false if another request holds the slot. The
 // caller must then debit the stock.
 func claimReservation(ctx context.Context, q *inventorydb.Queries, r newReservation) (id uuid.UUID, expiresAt time.Time, ok bool, err error) {
 	id = uuid.New()
@@ -63,7 +63,7 @@ func claimReservation(ctx context.Context, q *inventorydb.Queries, r newReservat
 	return id, deadline.Time, err == nil, err
 }
 
-// repriceReservation corrects the price of a hold claimed in this transaction.
+// repriceReservation corrects the price of a reservation claimed in this transaction.
 func repriceReservation(ctx context.Context, q *inventorydb.Queries, id uuid.UUID, price inventorydb.GetReservationPriceRow) error {
 	return q.RepriceReservation(ctx, inventorydb.RepriceReservationParams{
 		ID: postgres.UUID(id), UnitPrice: price.SellingPrice, PriceVersion: price.Version,

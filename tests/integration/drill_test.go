@@ -21,15 +21,15 @@ const (
 	drillUnits    = 100  // Of each product at each store.
 	hotRush       = 1000 // More units of the hot product when the sale opens.
 	hotRestock    = 150  // Units of it added before each failure. They sell out.
-	rushBuyers    = 1400 // Customers who want one hot unit each.
-	shoppers      = 200  // Customers who keep shopping until the drill ends.
+	rushCustomers = 1400 // Customers who want one hot unit each.
+	customerCount = 200  // Customers who keep shopping until the drill ends.
 	salesPerStep  = 100  // Orders to confirm before, during and after a failure.
 )
 
 // TestSaleDrill runs a contended sale on two replicas of every service, takes
 // Redis, RabbitMQ and one replica of each service away in turn, and checks that
 // every promise of the flows still holds. It uses the services' defaults except
-// for shorter holds, which let expiry take part. Run it with `make drill`.
+// for shorter Reservations, which let expiry take part. Run it with `make drill`.
 func TestSaleDrill(t *testing.T) {
 	if os.Getenv("BLINKUT_DRILL") == "" {
 		t.Skip("set BLINKUT_DRILL=1, or run make drill")
@@ -55,13 +55,13 @@ func TestSaleDrill(t *testing.T) {
 	}
 	restock(hotRush)
 	told := newLedger()
-	customers := make([]*shopper, shoppers)
+	customers := make([]*customer, customerCount)
 	var signingIn sync.WaitGroup
 	for i := range customers {
 		phone := fmt.Sprintf("+9198%08d", i)
 		signingIn.Go(func() {
 			token, cookie := sys.signIn(t, phone, fmt.Sprintf("203.0.%d.%d", 113+i/200, 1+i%200))
-			customers[i] = &shopper{t: t, gw: gw, token: token, ledger: told}
+			customers[i] = &customer{t: t, gw: gw, token: token, ledger: told}
 			if i < 50 { // Enough to search the logs for.
 				told.mu.Lock()
 				sys.Secrets = append(sys.Secrets, cookie, phone[1:])
@@ -94,14 +94,14 @@ func TestSaleDrill(t *testing.T) {
 	}
 	sys.Checkouts[1].Restart(t, "MOCK_PAYMENT_PROFILE=duplicate")
 
-	// The opening rush: every buyer wants the same product at one store.
+	// The opening rush: every Customer wants the same product at one store.
 	hotEvents := watchBacklog(t, pool)
-	buyers := EvalSetup(t, gw, "store-tokens", "product-tokens", 0, rushBuyers)
+	rushing := EvalSetup(t, gw, "store-tokens", "product-tokens", 0, rushCustomers)
 	opened := time.Now()
 	var rush sync.WaitGroup
-	for _, buyer := range buyers {
+	for _, user := range rushing {
 		rush.Go(func() {
-			c := &shopper{t: t, gw: gw, token: buyer.Token, ledger: told}
+			c := &customer{t: t, gw: gw, token: user.Token, ledger: told}
 			if reservation := c.reserve(hot, 1); reservation != "" {
 				if order := c.checkout(gw, reservation); order != "" {
 					c.await(order)
@@ -110,7 +110,7 @@ func TestSaleDrill(t *testing.T) {
 		})
 	}
 	rush.Wait()
-	t.Logf("%.0fs: rush of %d buyers for %d units ended after %.1fs", time.Since(began).Seconds(), rushBuyers, seeded[hot], time.Since(opened).Seconds())
+	t.Logf("%.0fs: rush of %d Customers for %d units ended after %.1fs", time.Since(began).Seconds(), rushCustomers, seeded[hot], time.Since(opened).Seconds())
 	hotEvents.cleared(t, "after the rush")
 
 	// The sale goes on while everything fails once.

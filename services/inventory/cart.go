@@ -18,7 +18,7 @@ type cartHandler struct {
 	stores         *storeFinder
 }
 
-type cartItem struct {
+type cartLine struct {
 	ReservationID   uuid.UUID  `json:"reservation_id"`
 	ProductID       string     `json:"product_id"`
 	StoreID         string     `json:"store_id"`
@@ -33,7 +33,7 @@ type cartItem struct {
 }
 
 type cartResponse struct {
-	Items         []cartItem `json:"items"`
+	Items         []cartLine `json:"items"`
 	TotalItems    int        `json:"total_items"`
 	TotalQuantity *big.Int   `json:"total_quantity"`
 	TotalAmount   *big.Int   `json:"total_amount"`
@@ -53,7 +53,7 @@ func (h *cartHandler) read(c fiber.Ctx) error {
 	}
 
 	cart := cartResponse{
-		Items:         make([]cartItem, 0, len(rows)),
+		Items:         make([]cartLine, 0, len(rows)),
 		TotalItems:    len(rows),
 		TotalQuantity: new(big.Int),
 		TotalAmount:   new(big.Int),
@@ -63,7 +63,7 @@ func (h *cartHandler) read(c fiber.Ctx) error {
 	for _, row := range rows {
 		// Per-line prices and quantities are int64; products and sums need not be.
 		qty := big.NewInt(row.Qty)
-		item := cartItem{
+		item := cartLine{
 			ReservationID: row.ID.Bytes,
 			ProductID:     row.ProductID,
 			StoreID:       row.StoreID,

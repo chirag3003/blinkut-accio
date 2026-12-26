@@ -33,7 +33,7 @@ func flagContradiction(ctx context.Context, contradictions metric.Int64Counter, 
 	telemetry.Logger(ctx).Error("reservation ended for a confirmed order", "order_id", orderID, "event_type", eventType)
 }
 
-// reservationEnd is a reservation event that ends an order's hold.
+// reservationEnd is the event that ended the Reservation of an order.
 type reservationEnd struct {
 	eventID, reservationID uuid.UUID
 	eventType              string

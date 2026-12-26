@@ -170,7 +170,7 @@ func TestWaitingRoom(t *testing.T) {
 		expectCartResponse(t, gw, users[0].Token, http.MethodPatch, first.ReservationID, `{"qty":3}`, 200, "")
 		expectCartResponse(t, gw, users[0].Token, http.MethodDelete, first.ReservationID, "", 204, "")
 
-		// Without a live Reservation they are new buyers again.
+		// Without a live Reservation they are new Customers again.
 		wantPlace(t, gw, users[0].Token, body, 2)
 		makeOverdue(t, sale, second.ReservationID)
 		wantPlace(t, gw, users[1].Token, body, 3)

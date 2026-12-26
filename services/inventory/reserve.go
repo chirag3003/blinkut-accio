@@ -65,7 +65,7 @@ func (s *reserver) reserve(ctx context.Context, userID uuid.UUID, key string, re
 	}
 	targets := stores
 	if len(targets) == 0 {
-		targets = []string{""} // An existing hold is still judged.
+		targets = []string{""} // An existing Reservation is still judged.
 	}
 	needsAdmission, err := inventorydb.New(s.pool).NeedsAdmission(resilience.ReadOnly(ctx),
 		inventorydb.NeedsAdmissionParams{ProductID: req.ProductID, UserID: postgres.UUID(userID)})
@@ -85,7 +85,7 @@ func (s *reserver) reserve(ctx context.Context, userID uuid.UUID, key string, re
 
 // reserveAdmitted passes the waiting room of target, if needed, before the
 // transaction (ADR 0001). The need is confirmed inside the transaction: the
-// customer's hold may have ended since, and then they queue like anyone else.
+// reservation may have ended since, and then they queue like anyone else.
 func (s *reserver) reserveAdmitted(ctx context.Context, userID uuid.UUID, target string, stores []string, idem idempotentRequest, req reserveRequest, needed bool) (res reserveResponse, err error) {
 	if !needed || target == "" {
 		res, err = s.reserveAt(ctx, userID, target, stores, idem, req, false)
@@ -99,10 +99,10 @@ func (s *reserver) reserveAdmitted(ctx context.Context, userID uuid.UUID, target
 	return s.reserveAt(ctx, userID, target, stores, idem, req, true)
 }
 
-// errNotAdmitted rolls back a new flash hold that skipped the waiting room.
+// errNotAdmitted rolls back a new flash reservation that skipped the waiting room.
 var errNotAdmitted = errors.New("not admitted")
 
-// reserveAt commits a hold at target, or returns the customer's existing one.
+// reserveAt commits a reservation at target, or returns the customer's existing one.
 func (s *reserver) reserveAt(ctx context.Context, userID uuid.UUID, target string, stores []string, idem idempotentRequest, req reserveRequest, admitted bool) (res reserveResponse, err error) {
 	attempt := func(q *inventorydb.Queries) error {
 		if err := idem.lock(ctx, q); err != nil {
@@ -111,24 +111,24 @@ func (s *reserver) reserveAt(ctx context.Context, userID uuid.UUID, target strin
 		if replayed, err := idem.replay(ctx, q, &res); replayed || err != nil {
 			return err
 		}
-		held, err := s.holdAtStore(ctx, q, userID, target, stores, req, admitted)
+		live, err := s.reserveAtStore(ctx, q, userID, target, stores, req, admitted)
 		if err != nil {
 			return err
 		}
-		res = reserveResponse{ReservationID: held.id}
+		res = reserveResponse{ReservationID: live.id}
 		if req.StoreID == nil {
-			expiresAt := held.expiresAt.UTC()
-			res.StoreID, res.ExpiresAt = held.storeID, &expiresAt
+			expiresAt := live.expiresAt.UTC()
+			res.StoreID, res.ExpiresAt = live.storeID, &expiresAt
 		}
 		return idem.save(ctx, q, res, s.keyTTL)
 	}
 	for {
 		err = withTx(ctx, s.pool, attempt)
-		var overdue *overdueHold
+		var overdue *overdueReservation
 		if !errors.As(err, &overdue) {
 			return res, err
 		}
-		// Committed on its own, so the old hold expires even if the
+		// Committed on its own, so the old one expires even if the
 		// replacement is refused.
 		err = withTx(ctx, s.pool, func(q *inventorydb.Queries) error {
 			return expireReservation(ctx, q, overdue.id, true)
@@ -139,81 +139,83 @@ func (s *reserver) reserveAt(ctx context.Context, userID uuid.UUID, target strin
 	}
 }
 
-// overdueHold rolls a reserve back so that the hold in its way expires first.
-type overdueHold struct{ id uuid.UUID }
+// overdueReservation rolls a reserve back so that the one in its way expires
+// first.
+type overdueReservation struct{ id uuid.UUID }
 
-func (*overdueHold) Error() string { return "overdue reservation" }
+func (*overdueReservation) Error() string { return "overdue reservation" }
 
-type heldReservation struct {
+type liveReservation struct {
 	id        uuid.UUID
 	storeID   string
 	expiresAt time.Time
 }
 
-// holdAtStore returns the customer's matching live hold, which may be at any of
+// reserveAtStore returns the customer's matching live reservation, which may be at
+// any of
 // stores, or creates one at target. An empty target has nothing to sell.
-func (s *reserver) holdAtStore(ctx context.Context, q *inventorydb.Queries, userID uuid.UUID, target string, stores []string, req reserveRequest, admitted bool) (held heldReservation, err error) {
+func (s *reserver) reserveAtStore(ctx context.Context, q *inventorydb.Queries, userID uuid.UUID, target string, stores []string, req reserveRequest, admitted bool) (live liveReservation, err error) {
 	for {
-		// An existing hold comes first: a retry must find it even when the
+		// An existing one comes first: a retry must find it even when the
 		// stock is gone or the price has moved on.
-		hold, err := lockLiveReservation(ctx, q, userID, req.ProductID)
+		existing, err := lockLiveReservation(ctx, q, userID, req.ProductID)
 		if err == nil {
-			// Flow 04 §4.7: an overdue hold is never reusable. Until it is
+			// Flow 04 §4.7: an overdue reservation is never reusable. Until it is
 			// expired it still occupies the customer's slot.
-			if hold.Overdue {
-				return held, &overdueHold{id: hold.ID.Bytes}
+			if existing.Overdue {
+				return live, &overdueReservation{id: existing.ID.Bytes}
 			}
-			if hold.Status != "ACTIVE" || hold.Qty != req.Qty || !slices.Contains(stores, hold.StoreID) {
-				return held, errReservationConflict
+			if existing.Status != "ACTIVE" || existing.Qty != req.Qty || !slices.Contains(stores, existing.StoreID) {
+				return live, errReservationConflict
 			}
-			return heldReservation{id: hold.ID.Bytes, storeID: hold.StoreID, expiresAt: hold.ExpiresAt.Time}, nil
+			return liveReservation{id: existing.ID.Bytes, storeID: existing.StoreID, expiresAt: existing.ExpiresAt.Time}, nil
 		}
 		if !errors.Is(err, pgx.ErrNoRows) {
-			return held, err
+			return live, err
 		}
 		if target == "" {
-			return held, errInsufficientStock
+			return live, errInsufficientStock
 		}
 
 		// Refuses most bad prices before any stock lock is taken.
 		price, err := currentPrice(ctx, q, req.ProductID, req.PriceVersion)
 		if err != nil {
-			return held, err
+			return live, err
 		}
 		if price.IsFlashSale && !admitted {
-			return held, errNotAdmitted
+			return live, errNotAdmitted
 		}
 		id, expiresAt, claimed, err := claimReservation(ctx, q, newReservation{
 			UserID: userID, StoreID: target, ProductID: req.ProductID, Qty: req.Qty,
 			UnitPrice: price.SellingPrice, PriceVersion: price.Version, TTL: s.ttl,
 		})
 		if err != nil {
-			return held, err
+			return live, err
 		}
 		if !claimed {
-			continue // A concurrent request won the slot. Judge its hold.
+			continue // A concurrent request won the slot. Judge its reservation.
 		}
 		stock, err := reserveStock(ctx, q, target, req.ProductID, req.Qty)
 		if err != nil {
-			return held, err
+			return live, err
 		}
 		// Setup may have changed the price and the stock while the debit waited.
 		// It commits both under the stock lock now held, so this read is final.
 		current, err := currentPrice(ctx, q, req.ProductID, req.PriceVersion)
 		if err != nil {
-			return held, err
+			return live, err
 		}
 		if current.Version != price.Version {
 			if err := repriceReservation(ctx, q, id, current); err != nil {
-				return held, err
+				return live, err
 			}
 		}
-		held = heldReservation{id: id, storeID: target, expiresAt: expiresAt}
-		return held, insertStockReservedOutbox(ctx, q, target, req.ProductID, stock, id, req.Qty, telemetry.CorrelationID(ctx), time.Now())
+		live = liveReservation{id: id, storeID: target, expiresAt: expiresAt}
+		return live, insertStockReservedOutbox(ctx, q, target, req.ProductID, stock, id, req.Qty, telemetry.CorrelationID(ctx), time.Now())
 	}
 }
 
-// currentPrice returns the projected price if a new hold may use it.
+// currentPrice returns the projected price if a new reservation may use it.
 func currentPrice(ctx context.Context, q *inventorydb.Queries, productID string, observed *int64) (inventorydb.GetReservationPriceRow, error) {
 	price, err := q.GetReservationPrice(ctx, productID)
 	switch {

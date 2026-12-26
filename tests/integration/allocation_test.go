@@ -178,7 +178,7 @@ func TestReserveByLocation(t *testing.T) {
 
 	t.Run("a nearer store that loses a race is rolled back before the next", func(t *testing.T) {
 		users := stockStores(t, gw, "race", 2, 2, 1)
-		// Another buyer takes near's units while this request waits on them.
+		// Another Customer takes near's units while this request waits on them.
 		tx, err := sale.Pool.Begin(t.Context())
 		if err != nil {
 			t.Fatal(err)

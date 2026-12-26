@@ -17,7 +17,7 @@ import (
 
 // expireReservation ends a live reservation as EXPIRED, returns its units and
 // writes ReservationExpired, or does nothing. With onlyIfDue false it also ends
-// a payment-pending hold whose original deadline has passed.
+// a payment-pending one whose original deadline has passed.
 func expireReservation(ctx context.Context, q *inventorydb.Queries, id uuid.UUID, onlyIfDue bool) error {
 	_, err := expireReservationResult(ctx, q, id, onlyIfDue)
 	return err

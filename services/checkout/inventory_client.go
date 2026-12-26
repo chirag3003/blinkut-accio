@@ -167,3 +167,71 @@ func (c *inventoryClient) bindReservation(ctx context.Context, resID, userID, or
 	})
 	return snap, err
 }
+
+type failInventoryResult struct {
+	Outcome   string    `json:"outcome"`
+	ExpiresAt time.Time `json:"expires_at"`
+}
+
+func (c *inventoryClient) failPayment(ctx context.Context, resID, orderID, attemptID uuid.UUID) (failInventoryResult, error) {
+	var out failInventoryResult
+	body := map[string]uuid.UUID{"order_id": orderID, "payment_attempt_id": attemptID}
+	err := c.command(ctx, c.release, resID, "fail", body, func(status int, raw []byte) error {
+		switch status {
+		case http.StatusOK:
+			if err := json.Unmarshal(raw, &out); err != nil {
+				return fmt.Errorf("decode inventory fail response: %w", err)
+			}
+			if out.Outcome != "RESTORED" && out.Outcome != "EXPIRED" {
+				return fmt.Errorf("unexpected inventory fail outcome %q", out.Outcome)
+			}
+			return nil
+		case http.StatusConflict:
+			var body struct {
+				Code string `json:"code"`
+			}
+			_ = json.Unmarshal(raw, &body)
+			switch body.Code {
+			case "RESERVATION_RELEASED":
+				return errReservationReleased
+			case "RESERVATION_CONFLICT":
+				return errReservationConflict
+			}
+		case http.StatusNotFound:
+			return errReservationNotFound
+		}
+		return fmt.Errorf("inventory fail returned %d", status)
+	})
+	if err != nil {
+		return failInventoryResult{}, err
+	}
+	return out, nil
+}
+
+var errReservationNotDue = errors.New("reservation payment deadline not yet due")
+
+func (c *inventoryClient) expirePayment(ctx context.Context, resID, orderID, attemptID uuid.UUID) error {
+	body := map[string]uuid.UUID{"order_id": orderID, "payment_attempt_id": attemptID}
+	return c.command(ctx, c.release, resID, "expire", body, func(status int, raw []byte) error {
+		switch status {
+		case http.StatusOK:
+			return nil
+		case http.StatusConflict:
+			var body struct {
+				Code string `json:"code"`
+			}
+			_ = json.Unmarshal(raw, &body)
+			switch body.Code {
+			case "RESERVATION_NOT_DUE":
+				return errReservationNotDue
+			case "RESERVATION_RELEASED":
+				return errReservationReleased
+			case "RESERVATION_CONFLICT":
+				return errReservationConflict
+			}
+		case http.StatusNotFound:
+			return errReservationNotFound
+		}
+		return fmt.Errorf("inventory expire returned %d", status)
+	})
+}

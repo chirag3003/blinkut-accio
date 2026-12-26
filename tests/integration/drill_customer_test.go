@@ -63,9 +63,9 @@ func (l *ledger) lostWithGateway(sent time.Time) bool {
 	return !l.gatewayLost.IsZero() && time.Now().After(l.gatewayLost) && sent.Before(l.gatewayLost.Add(time.Second))
 }
 
-// shopper is one signed-in Customer who repeats every request with the same
+// customer is one signed-in Customer who repeats every request with the same
 // key until it gets a definite answer.
-type shopper struct {
+type customer struct {
 	t      *testing.T
 	gw     string
 	token  string
@@ -74,7 +74,7 @@ type shopper struct {
 
 type listing struct{ store, product string }
 
-// patience bounds how long a shopper waits for the system to recover.
+// patience bounds how long a Customer waits for the system to recover.
 const patience = 2 * time.Minute
 
 // answered is what a Customer received.
@@ -101,7 +101,7 @@ func (a answered) check() error {
 // persist repeats call until it is answered with something other than a reason
 // to try again. It fails the drill if a status is not in expected, if any
 // answer is not a documented one, or if there is none for no known reason.
-func (c *shopper) persist(call func() answered, expected ...int) (status int) {
+func (c *customer) persist(call func() answered, expected ...int) (status int) {
 	deadline := time.Now().Add(patience)
 	for {
 		sent := time.Now()
@@ -139,7 +139,7 @@ func (c *shopper) persist(call func() answered, expected ...int) (status int) {
 func pause(d time.Duration) { time.Sleep(d*3/4 + rand.N(d/2)) }
 
 // reserve returns no ID if the units are gone.
-func (c *shopper) reserve(at listing, qty int) (id string) {
+func (c *customer) reserve(at listing, qty int) (id string) {
 	key := uuid.NewString()
 	status := c.persist(func() answered {
 		res, err := TryReserve(c.t.Context(), c.gw, c.token, key, reserveBody(at.store, at.product, qty))
@@ -153,13 +153,13 @@ func (c *shopper) reserve(at listing, qty int) (id string) {
 	return id
 }
 
-func (c *shopper) checkout(gw, reservation string) (order string) {
+func (c *customer) checkout(gw, reservation string) (order string) {
 	key := uuid.NewString()
 	status := c.persist(func() answered {
 		res, err := TryCheckout(c.t.Context(), gw, c.token, key, checkoutBody(reservation))
 		order = res.ID
 		return answered{res.Status, res.Header, res.Body, err, http.MethodPost, "/api/checkout"}
-	}, 200, 409) // 409: the hold expired while the system was down.
+	}, 200, 409) // 409: the Reservation expired while the system was down.
 	if status != 200 {
 		return ""
 	}
@@ -167,7 +167,7 @@ func (c *shopper) checkout(gw, reservation string) (order string) {
 	return order
 }
 
-func (c *shopper) cancel(reservation string) {
+func (c *customer) cancel(reservation string) {
 	c.persist(func() answered {
 		res, err := tryCart(c.t.Context(), c.gw, c.token, http.MethodDelete, reservation, "")
 		return answered{res.Status, res.Header, res.Body, err, http.MethodDelete, "/api/cart/reservations/{id}"}
@@ -175,7 +175,7 @@ func (c *shopper) cancel(reservation string) {
 }
 
 // await polls an order until its payment ended one way or another.
-func (c *shopper) await(order string) (status string) {
+func (c *customer) await(order string) (status string) {
 	for deadline := time.Now().Add(patience); time.Now().Before(deadline); pause(time.Second) {
 		if c.persist(func() answered {
 			res, err := TryGetOrder(c.t.Context(), c.gw, c.token, order)
@@ -193,8 +193,8 @@ func (c *shopper) await(order string) (status string) {
 	return status
 }
 
-// shop is one visit: browse, hold, then buy, cancel or walk away.
-func (c *shopper) shop(at listing, qty int) {
+// shop is one visit: browse, reserve, then pay, cancel or walk away.
+func (c *customer) shop(at listing, qty int) {
 	c.persist(func() answered { return browse(c.t.Context(), c.gw, at.store) }, 200)
 	reservation := c.reserve(at, qty)
 	if reservation == "" {
@@ -205,7 +205,7 @@ func (c *shopper) shop(at listing, qty int) {
 		c.cancel(reservation)
 		return
 	case choice == 1:
-		return // The hold expires.
+		return // The Reservation expires.
 	}
 	order := c.checkout(c.gw, reservation)
 	if order == "" {
@@ -221,7 +221,7 @@ func (c *shopper) shop(at listing, qty int) {
 		if c.checkout(c.gw, reservation) != "" {
 			c.await(order)
 		}
-	default: // The order ends with its hold.
+	default: // The order ends with its Reservation.
 	}
 }
 

@@ -105,7 +105,7 @@ func revalidateTx(ctx context.Context, q *inventorydb.Queries, id, owner uuid.UU
 	for _, row := range rows {
 		available[row.StoreID] = row.Available
 	}
-	// Waiting for those rows may have outlasted the hold.
+	// Waiting for those rows may have outlasted the reservation.
 	if expired, err := expireReservationResult(ctx, q, id, true); err != nil || expired {
 		return nil, err
 	}
@@ -120,7 +120,7 @@ func revalidateTx(ctx context.Context, q *inventorydb.Queries, id, owner uuid.UU
 
 // moveReservation requires the caller to have locked an unexpired ACTIVE
 // reservation and both stock rows. It writes no release event: the units stay
-// held, at another store.
+// reserved, at another store.
 func moveReservation(ctx context.Context, q *inventorydb.Queries, res inventorydb.LockOwnedReservationRow, destination string) error {
 	taken, err := reserveStock(ctx, q, destination, res.ProductID, res.Qty)
 	if err != nil {

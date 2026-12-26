@@ -16,7 +16,7 @@ var notDone = map[string]string{
 	"orders":        `SELECT id::text || ' ' || status FROM checkout.orders WHERE status NOT IN ('CONFIRMED', 'EXPIRED', 'CANCELLED', 'REFUNDED')`,
 	"sagas":         `SELECT id::text || ' ' || current_step FROM checkout.sagas WHERE status IN ('IN_PROGRESS', 'COMPENSATING', 'STUCK')`,
 	"refunds":       `SELECT id::text FROM checkout.payment_attempts WHERE refund_status IN ('PENDING', 'FAILED')`,
-	"holds":         `SELECT id::text || ' ' || status FROM inventory.reservations WHERE status IN ('ACTIVE', 'PAYMENT_PENDING')`,
+	"reservations":  `SELECT id::text || ' ' || status FROM inventory.reservations WHERE status IN ('ACTIVE', 'PAYMENT_PENDING')`,
 	"receipts":      `SELECT event_id || ' ' || status FROM checkout.webhook_inbox WHERE status <> 'PROCESSED'`,
 	"notifications": `SELECT id::text || ' ' || status FROM notification.deliveries WHERE status NOT IN ('DELIVERED', 'SUPERSEDED')`,
 	"stock outbox":  `SELECT event_id::text || ' ' || status FROM inventory.outbox_events WHERE status <> 'PUBLISHED' AND aggregate_type <> 'heartbeat'`,

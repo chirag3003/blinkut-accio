@@ -127,7 +127,7 @@ func TestLoadShedding(t *testing.T) {
 		restartInventory(t, "PG_CUSTOMER_MAX=2", "RESERVATION_CONCURRENCY=2",
 			"RESERVATION_QUEUE_SIZE=1", "RESERVATION_QUEUE_TIMEOUT=1h",
 			"OTEL_EXPORTER_OTLP_ENDPOINT="+collector.URL, "OTEL_METRIC_EXPORT_INTERVAL=200")
-		buyers := EvalSetup(t, gw, "s1", "hot", 10, 5)
+		hot := EvalSetup(t, gw, "s1", "hot", 10, 5)
 		calm := EvalSetup(t, gw, "s1", "calm", 10, 3)
 		hold := func(u EvalUser) string {
 			return Reserve(t, gw, u.Token, "", reserveBody("s1", "calm", 2), 200, "").ReservationID
@@ -137,7 +137,7 @@ func TestLoadShedding(t *testing.T) {
 
 		release := lockStock(t, sale, "s1", "hot")
 		rest := saturate(t, 2, blockedQueries(t, cs, 2), func(i int) answer {
-			return reserveAnswer(t, gw, buyers[i].Token, "", reserveBody("s1", "hot", 1))
+			return reserveAnswer(t, gw, hot[i].Token, "", reserveBody("s1", "hot", 1))
 		})
 
 		body := manualSuccess(t, cs, order)
