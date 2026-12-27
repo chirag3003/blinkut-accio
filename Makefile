@@ -91,7 +91,7 @@ up:
 down:
 	docker compose down
 
-.PHONY: bootstrap prod-seed prod-restock prod-update-product rehearse rehearse-clean lint-deploy
+.PHONY: backup restore restore-switch bootstrap prod-seed prod-restock prod-update-product rehearse rehearse-clean lint-deploy
 
 # Production commands. They act on the Swarm that the docker command talks to,
 # with the settings in deploy/.env or DEPLOY_ENV_FILE.
@@ -100,6 +100,16 @@ bootstrap:
 
 prod-seed prod-restock prod-update-product:
 	@deploy/scripts/admin.sh $(@:prod-%=%) $(ARGS)
+
+# A verified, encrypted, off-host copy of the database, and the way back.
+backup:
+	@deploy/scripts/backup.sh
+
+restore:
+	@deploy/scripts/restore.sh load "$(BACKUP)"
+
+restore-switch:
+	@deploy/scripts/restore.sh switch "$(DATABASE)"
 
 # The production commands against a throwaway Swarm inside a container.
 # SCENARIOS="rerun restart-node" runs only those, after bootstrap.

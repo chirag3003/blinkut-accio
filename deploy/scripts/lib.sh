@@ -66,7 +66,8 @@ require_swarm() {
 # lock lets one command at a time change the system, until this process ends.
 lock() {
     mkdir -p "$STATE_DIR/logs" "$STATE_DIR/releases"
-    exec 9>"$STATE_DIR/deploy.lock"
+    # A command that another one runs shares its lock.
+    [[ /dev/fd/9 -ef $STATE_DIR/deploy.lock ]] || exec 9>"$STATE_DIR/deploy.lock"
     flock -n 9 || die "another deployment command is running"
 }
 
