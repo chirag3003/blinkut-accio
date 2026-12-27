@@ -31,10 +31,12 @@ mv "$WORK/secrets-away" "$SECRETS_DIR"
 snapshot >"$WORK/after"
 assert "bootstrap changed nothing" diff "$WORK/before" "$WORK/after"
 
-log "another revision needs a deployment"
+log "a newer commit replaces the services and keeps the orders"
+orders=$(sql "SELECT id, status FROM checkout.orders ORDER BY id")
 git -C "$CHECKOUT" -c user.name=rehearsal -c user.email=rehearsal@blinkut.test commit --quiet --allow-empty -m "Another release"
-refused 'use make deploy' operator bootstrap
-git -C "$CHECKOUT" reset --quiet --hard HEAD~1
+operator bootstrap
+assert "the newer commit is running" test "$(current_release)" = "$(git -C "$CHECKOUT" rev-parse --short=12 HEAD)"
+assert "the orders survived" test "$orders" = "$(sql "SELECT id, status FROM checkout.orders ORDER BY id")"
 
 refused 'another deployment command is running' flock "$STATE_DIR/deploy.lock" make -C "$CHECKOUT" bootstrap
 assert_healthy

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Takes an empty single-node Swarm to a running, seeded system (Flow 09 §9.9).
 # Run it again after a failure: it continues, and it never seeds a second time,
-# replaces a volume or touches orders. Later releases use deploy.sh.
+# replaces a volume or touches orders. On a newer commit it migrates, then
+# updates the running services one at a time.
 # shellcheck source=lib.sh
 . "$(dirname "$0")/lib.sh"
 
@@ -17,8 +18,7 @@ require_swarm
 lock
 use_revision
 current=$(current_release)
-[[ -z $current || $current == "$IMAGE_TAG" ]] ||
-    die "release $current is running: bootstrap does not change releases, use make deploy"
+[[ -z $current || $current == "$IMAGE_TAG" ]] || log "replacing release $current with $IMAGE_TAG"
 stack=$RELEASE_DIR/stack.yaml
 
 publish_secrets
