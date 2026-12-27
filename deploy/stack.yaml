@@ -49,6 +49,9 @@ x-app-environment: &app-environment
   ENVIRONMENT: ${ENVIRONMENT:-production}
   OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT-http://otel-collector:4318}
   OTEL_METRIC_EXPORT_INTERVAL: ${OTEL_METRIC_EXPORT_INTERVAL:-15000}
+  # Each export carries what happened since the last, so SigNoz counts a series
+  # from its first observation. Its totals would hide that one.
+  OTEL_EXPORTER_OTLP_METRICS_TEMPORALITY_PREFERENCE: delta
   SHUTDOWN_TIMEOUT: ${SHUTDOWN_TIMEOUT:-10s}
   DATABASE_URL_FILE: /run/secrets/database_url
 
