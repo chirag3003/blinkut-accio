@@ -90,7 +90,8 @@ func (w *deliveryWorker) deliverOne(ctx context.Context, row notificationdb.Clai
 		decodeErr = json.Unmarshal(env.Data, &data)
 	}
 	corrID := env.CorrelationID
-	logCtx := telemetry.WithCorrelationID(ctx, corrID)
+	_, ids := telemetry.RecordIDs(row.Payload)
+	logCtx := telemetry.With(telemetry.WithCorrelationID(ctx, corrID), ids...)
 	logCtx, span := otel.Tracer("blinkut").Start(logCtx, "notification.deliver")
 	defer span.End()
 
@@ -102,7 +103,7 @@ func (w *deliveryWorker) deliverOne(ctx context.Context, row notificationdb.Clai
 	if env.CausationID != nil {
 		spanAttrs = append(spanAttrs, attribute.String("causation_id", env.CausationID.String()))
 	}
-	span.SetAttributes(spanAttrs...)
+	span.SetAttributes(append(spanAttrs, telemetry.Attributes(ids...)...)...)
 
 	jobID := uuid.UUID(row.ID.Bytes)
 

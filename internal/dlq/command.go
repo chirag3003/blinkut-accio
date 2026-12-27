@@ -159,13 +159,14 @@ func (c command) replay(ctx context.Context, id string) error {
 	log.Info("dead-letter replay attempted")
 	op, cancel := context.WithTimeout(ctx, c.timeout)
 	defer cancel()
-	outcome, err := c.store.replay(op, c.pool, id)
+	outcome, records, err := c.store.replay(op, c.pool, id)
+	ctx = restore(ctx, records...)
 	if err != nil {
 		err = databaseError("replay", err)
-		log.Error("dead-letter replay result", "outcome", "failed", "error", err)
+		log.ErrorContext(ctx, "dead-letter replay result", "outcome", "failed", "error", err)
 		return err
 	}
-	log.Info("dead-letter replay result", "outcome", outcome)
+	log.InfoContext(ctx, "dead-letter replay result", "outcome", outcome)
 	if outcome == "rejected" {
 		return errors.New("consumer still rejects the record; inspect replay_history for the reason")
 	}

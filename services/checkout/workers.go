@@ -82,7 +82,8 @@ func (w *outcomeWorker) processReceipts(ctx context.Context) error {
 	}
 	var jobs sync.WaitGroup
 	for _, row := range rows {
-		job := jobContext(ctx, row.CorrelationID, "event_id", row.EventID, "order_id", row.OrderID, "payment_attempt_id", row.PaymentAttemptID)
+		job := jobContext(ctx, row.CorrelationID, "event_id", row.EventID, "order_id", row.OrderID,
+			"payment_id", row.PaymentID, "payment_attempt_id", row.PaymentAttemptID)
 		jobs.Go(func() { w.processReceipt(job, row) })
 	}
 	jobs.Wait()

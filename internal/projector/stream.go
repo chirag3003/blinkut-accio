@@ -1,6 +1,7 @@
 package projector
 
 import (
+	"blinkut/internal/rabbitmq"
 	"blinkut/internal/resilience"
 	"context"
 	"errors"
@@ -9,6 +10,8 @@ import (
 
 	"github.com/jackc/pgx/v5"
 	amqp "github.com/rabbitmq/amqp091-go"
+	"go.opentelemetry.io/otel/codes"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // deadLetter is one delivery the consumer cannot apply. The loop stores its
@@ -164,6 +167,13 @@ func (r *Runner) flush(ctx context.Context, db *pgx.Conn, checkpoint int64, deli
 	b := r.newBatch()
 	end := checkpoint
 	var letters []deadLetter
+	// Each delivery's span lasts until the batch that holds it is committed.
+	var spans []trace.Span
+	defer func() {
+		for _, span := range spans {
+			span.End()
+		}
+	}()
 	for _, d := range deliveries {
 		offset, err := r.streamOffset(d)
 		if err != nil {
@@ -176,13 +186,19 @@ func (r *Runner) flush(ctx context.Context, db *pgx.Conn, checkpoint int64, deli
 			return checkpoint, errors.New(r.stream + " offsets are out of order")
 		}
 		end = offset
+		_, span := rabbitmq.StartConsume(ctx, "process "+r.stream, d)
+		spans = append(spans, span)
 		if reason := b.Add(d.Body); reason != "" {
+			span.SetStatus(codes.Error, "quarantined")
 			letters = append(letters, deadLetter{offset: offset, body: d.Body, reason: reason})
 		}
 	}
 	r.batchSizes.Record(ctx, int64(len(deliveries)))
 	if end > checkpoint {
 		if err := r.persist(ctx, db, b, letters, end); err != nil {
+			for _, span := range spans {
+				span.SetStatus(codes.Error, "not committed")
+			}
 			return checkpoint, err
 		}
 	}

@@ -71,9 +71,12 @@ func With(ctx context.Context, args ...any) context.Context {
 }
 
 // Annotate adds keys and values to the request or job that ctx belongs to, so
-// that its later lines, the request log included, carry them. It does nothing
-// on a context that neither came from HTTP nor from With.
+// that its later lines, the request log included, carry them, and to the span
+// of ctx. A context that neither came from HTTP nor from With gains no lines.
 func Annotate(ctx context.Context, args ...any) {
+	if span := trace.SpanFromContext(ctx); span.IsRecording() {
+		span.SetAttributes(Attributes(args...)...)
+	}
 	if f, ok := ctx.Value(fieldsKey{}).(*fields); ok {
 		f.add(args)
 	}

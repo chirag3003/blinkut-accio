@@ -26,11 +26,12 @@ func (r *Resources) CustomerVerifier() *auth.Verifier {
 func Health(c fiber.Ctx) error { return c.SendString("ok") }
 
 // HTTP serves the routes that register adds until ctx ends. It returns once
-// the server has drained or could not start.
-func HTTP(register func(*fiber.App, *Resources) error) Run {
+// the server has drained or could not start. A request to a path in ownTrace
+// does not continue its caller's trace.
+func HTTP(register func(*fiber.App, *Resources) error, ownTrace ...string) Run {
 	return func(ctx context.Context, r *Resources) error {
 		app := fiber.New(fiber.Config{ReadTimeout: r.Config.ReadTimeout, DisablePreParseMultipartForm: true})
-		app.Use(telemetry.HTTP())
+		app.Use(telemetry.HTTP(ownTrace...))
 		app.Get("/healthz", Health)
 		ready, err := r.readiness()
 		if err != nil {

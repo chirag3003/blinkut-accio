@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"regexp"
+	"slices"
 	"strings"
 	"time"
 
@@ -46,7 +47,10 @@ func Propagate(ctx context.Context, header http.Header) {
 // own defaults are meant for milliseconds.
 var DurationBuckets = metric.WithExplicitBucketBoundaries(0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10)
 
-func HTTP() fiber.Handler {
+// HTTP traces, measures and logs each request. A request continues its caller's
+// trace, except on a path in ownTrace: anyone can call those, and so no caller
+// may choose the trace they appear in.
+func HTTP(ownTrace ...string) fiber.Handler {
 	duration, _ := otel.Meter("blinkut").Float64Histogram("http.server.request.duration", metric.WithUnit("s"), DurationBuckets)
 	tracer := otel.Tracer("blinkut")
 	return func(c fiber.Ctx) error {
@@ -56,9 +60,13 @@ func HTTP() fiber.Handler {
 			id = uuid.NewString()
 		}
 		ctx := With(WithCorrelationID(c.Context(), id))
-		ctx = otel.GetTextMapPropagator().Extract(ctx, propagation.MapCarrier{
-			"traceparent": c.Get("traceparent"), "tracestate": strings.Clone(c.Get("tracestate")),
-		})
+		// Routing ignores case and a trailing slash.
+		path := strings.TrimSuffix(c.Path(), "/")
+		if !slices.ContainsFunc(ownTrace, func(own string) bool { return strings.EqualFold(own, path) }) {
+			ctx = otel.GetTextMapPropagator().Extract(ctx, propagation.MapCarrier{
+				"traceparent": c.Get("traceparent"), "tracestate": strings.Clone(c.Get("tracestate")),
+			})
+		}
 		ctx, span := tracer.Start(ctx, "HTTP", trace.WithSpanKind(trace.SpanKindServer))
 		defer span.End()
 		c.SetContext(ctx)

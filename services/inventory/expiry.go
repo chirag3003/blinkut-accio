@@ -93,7 +93,9 @@ func (s *sweeper) run(ctx context.Context) {
 
 // sweep claims and expires one batch in one transaction.
 func (s *sweeper) sweep(ctx context.Context, claim claimDue) (n int, err error) {
-	var expired []uuid.UUID
+	// No correlation is saved with a Reservation, so each expiry gets its own,
+	// which its event and log line share.
+	var expired []context.Context
 	err = withTx(ctx, s.pool, func(q *inventorydb.Queries) error {
 		expired = nil
 		due, err := claim(ctx, q, s.batchSize)
@@ -106,12 +108,13 @@ func (s *sweeper) sweep(ctx context.Context, claim claimDue) (n int, err error) 
 			return cmp.Or(cmp.Compare(a.StoreID, b.StoreID), cmp.Compare(a.ProductID, b.ProductID))
 		})
 		for _, r := range due {
-			ok, err := expireReservationResult(ctx, q, r.ID.Bytes, true)
+			job := telemetry.With(telemetry.WithCorrelationID(ctx, uuid.NewString()), "reservation_id", uuid.UUID(r.ID.Bytes))
+			ok, err := expireReservationResult(job, q, r.ID.Bytes, true)
 			if err != nil {
 				return err
 			}
 			if ok {
-				expired = append(expired, r.ID.Bytes)
+				expired = append(expired, job)
 			}
 		}
 		return nil
@@ -123,8 +126,8 @@ func (s *sweeper) sweep(ctx context.Context, claim claimDue) (n int, err error) 
 	if len(expired) > 0 {
 		s.metrics.expired.Add(ctx, int64(len(expired)))
 	}
-	for _, id := range expired {
-		slog.Info("reservation expired", "reservation_id", id)
+	for _, job := range expired {
+		telemetry.Logger(job).Info("reservation expired")
 	}
 	return n, nil
 }

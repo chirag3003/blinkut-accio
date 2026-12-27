@@ -10,11 +10,14 @@ import (
 
 	"blinkut/internal/events"
 	"blinkut/internal/rabbitmq"
+	"blinkut/internal/telemetry"
 
 	"github.com/google/uuid"
 	amqp "github.com/rabbitmq/amqp091-go"
 	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/metric"
+	"go.opentelemetry.io/otel/trace"
 )
 
 const (
@@ -33,6 +36,8 @@ type batcher struct {
 	ch      *amqp.Channel
 	returns chan amqp.Return
 	closed  chan *amqp.Error
+	// correlations of the claimed rows, for the lines about their failures.
+	correlations map[uuid.UUID]string
 }
 
 // next publishes the next version of up to batchSize aggregates, records each
@@ -49,7 +54,9 @@ func (b *batcher) next(ctx context.Context) (int, error) {
 	}
 
 	var valid []row
+	b.correlations = make(map[uuid.UUID]string, len(rows))
 	for _, r := range rows {
+		b.correlations[r.EventID] = r.CorrelationID
 		problem := invalidity(r)
 		if problem == "" {
 			valid = append(valid, r)
@@ -153,6 +160,7 @@ func (b *batcher) send(ctx context.Context, rows []row) (outcome, error) {
 	var out outcome
 	var brokerErr error
 	confirms := make([]*amqp.DeferredConfirmation, len(rows))
+	spans := make([]trace.Span, len(rows))
 	deadline, _ := ctx.Deadline()
 	for i, r := range rows {
 		// Compare the clock: after a pause, ctx's own timer may not have run yet.
@@ -163,15 +171,17 @@ func (b *batcher) send(ctx context.Context, rows []row) (outcome, error) {
 		if len(correlationID) > maxShortString {
 			correlationID = "" // The envelope still has it.
 		}
-		var err error
-		confirms[i], err = b.ch.PublishWithDeferredConfirm(b.relay.exchange, r.RoutingKey, true, false, amqp.Publishing{
+		msg := amqp.Publishing{
 			ContentType:   "application/json",
 			DeliveryMode:  amqp.Persistent,
 			MessageId:     r.EventID.String(),
 			Type:          r.EventType,
 			CorrelationId: correlationID,
 			Body:          r.Payload,
-		})
+		}
+		spans[i] = rabbitmq.StartPublish(ctx, b.relay.exchange, &msg)
+		var err error
+		confirms[i], err = b.ch.PublishWithDeferredConfirm(b.relay.exchange, r.RoutingKey, true, false, msg)
 		if err != nil {
 			brokerErr = fmt.Errorf("publish: %w", err)
 			break
@@ -204,6 +214,12 @@ func (b *batcher) send(ctx context.Context, rows []row) (outcome, error) {
 		}
 	}
 	for i, r := range rows {
+		if spans[i] != nil {
+			if returned[r.EventID.String()] || !settled[i] || !acked[i] {
+				spans[i].SetStatus(codes.Error, "not published")
+			}
+			spans[i].End()
+		}
 		switch {
 		case returned[r.EventID.String()]:
 			out.returned = append(out.returned, r.EventID)
@@ -243,7 +259,7 @@ func (b *batcher) reject(ctx context.Context, claim uuid.UUID, ids []uuid.UUID, 
 		if f.Status == "DEAD_LETTER" {
 			level = slog.LevelError
 		}
-		slog.Log(ctx, level, "outbox event not published", "exchange", b.relay.exchange, "event_id", f.EventID.String(),
+		telemetry.Logger(telemetry.WithCorrelationID(ctx, b.correlations[f.EventID])).Log(ctx, level, "outbox event not published", "exchange", b.relay.exchange, "event_id", f.EventID.String(),
 			"event_type", f.EventType, "status", f.Status, "attempts", f.Attempts, "reason", reason)
 	}
 	return err

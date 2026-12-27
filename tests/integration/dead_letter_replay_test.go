@@ -44,14 +44,21 @@ func TestReplayOutboxRestoresAggregateOrder(t *testing.T) {
 	}
 
 	id := onlyDeadLetterID(t, s, "inventory", "outbox")
-	if out := mustRunCommand(t, s, "inventory", "dlq", "replay", "-source", "outbox", "-id", id); !strings.Contains(out, "rescheduled") {
+	out := mustRunCommand(t, s, "inventory", "dlq", "replay", "-source", "outbox", "-id", id)
+	if !strings.Contains(out, "rescheduled") {
 		t.Fatalf("expected reschedule, got %s", out)
+	}
+	// The result is followed by the row's own correlation and event.
+	for _, field := range []string{`"correlation_id":"`, `"event_id":"` + id + `"`} {
+		if !strings.Contains(out, field) {
+			t.Errorf("replay log has no %s: %s", field, out)
+		}
 	}
 	got := OfStock(ReadStream(t, s, inventoryStream, 10*time.Second, StockVersion(store, product, 3)), store, product)
 	if !slices.Equal(versions(got), []int64{1, 2, 3}) || got[1].EventID.String() != id {
 		t.Fatalf("expected original event in version order, got %v", got)
 	}
-	out := mustRunCommand(t, s, "inventory", "dlq", "inspect", "-source", "outbox", "-id", id)
+	out = mustRunCommand(t, s, "inventory", "dlq", "inspect", "-source", "outbox", "-id", id)
 	if !strings.Contains(out, "broker rejected publication") {
 		t.Fatalf("failure history was lost: %s", out)
 	}

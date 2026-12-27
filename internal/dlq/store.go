@@ -4,6 +4,8 @@ import (
 	"context"
 	"errors"
 
+	"blinkut/internal/telemetry"
+
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -100,48 +102,58 @@ func (s Source) remaining(ctx context.Context, pool *pgxpool.Pool) (int64, error
 	return count, err
 }
 
+// restore gives ctx the correlation and business IDs that a failed record was
+// saved with.
+func restore(ctx context.Context, records ...[]byte) context.Context {
+	correlationID, ids := telemetry.RecordIDs(records...)
+	return telemetry.With(telemetry.WithCorrelationID(ctx, correlationID), ids...)
+}
+
 // Each replay claims one row. The owner effect and its acknowledgement share
-// the transaction, so a crash releases the claim and rolls back both.
-func (s Source) replay(ctx context.Context, pool *pgxpool.Pool, id string) (string, error) {
+// the transaction, so a crash releases the claim and rolls back both. The
+// claimed records are returned even with an error, for their IDs.
+func (s Source) replay(ctx context.Context, pool *pgxpool.Pool, id string) (outcome string, records [][]byte, err error) {
 	tx, err := pool.Begin(ctx)
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
 	defer tx.Rollback(context.Background())
-	var claimed int
-	err = tx.QueryRow(ctx, `SELECT 1 FROM `+s.table+` WHERE `+s.column+` = $1`+s.cast+
-		` AND status = $2 FOR UPDATE SKIP LOCKED`, id, s.deadStatus).Scan(&claimed)
+	var row []byte
+	err = tx.QueryRow(ctx, `SELECT to_jsonb(d) FROM `+s.table+` AS d WHERE `+s.column+` = $1`+s.cast+
+		` AND status = $2 FOR UPDATE SKIP LOCKED`, id, s.deadStatus).Scan(&row)
 	if errors.Is(err, pgx.ErrNoRows) {
-		return "not_claimed", nil
+		return "not_claimed", nil, nil
 	}
 	if err != nil {
-		return "", err
+		return "", nil, err
 	}
-	var outcome string
+	records = [][]byte{row}
 	if s.handler != nil {
-		outcome, err = s.replayConsumer(ctx, tx, id)
+		var raw []byte
+		outcome, raw, err = s.replayConsumer(ctx, tx, id, row)
+		records = append(records, raw)
 	} else {
 		outcome, err = s.reschedule(ctx, tx, id)
 	}
 	if err != nil {
-		return "", err
+		return "", records, err
 	}
-	return outcome, tx.Commit(ctx)
+	return outcome, records, tx.Commit(ctx)
 }
 
-func (s Source) replayConsumer(ctx context.Context, tx pgx.Tx, id string) (string, error) {
+func (s Source) replayConsumer(ctx context.Context, tx pgx.Tx, id string, row []byte) (string, []byte, error) {
 	var consumer string
 	var raw []byte
 	if err := tx.QueryRow(ctx, `SELECT consumer_name, raw_payload FROM `+s.table+
 		` WHERE id = $1::text::uuid`, id).Scan(&consumer, &raw); err != nil {
-		return "", err
+		return "", nil, err
 	}
 	rejection := "unrecognized consumer"
 	if consumer == s.consumerName {
 		var err error
-		rejection, err = s.handler(ctx, tx, raw)
+		rejection, err = s.handler(restore(ctx, row, raw), tx, raw)
 		if err != nil {
-			return "", err
+			return "", raw, err
 		}
 	}
 	outcome, status := "replayed", "REPLAYED"
@@ -153,7 +165,7 @@ func (s Source) replayConsumer(ctx context.Context, tx pgx.Tx, id string) (strin
 		replay_history = replay_history || jsonb_build_array(jsonb_build_object(
 			'at', clock_timestamp(), 'outcome', $3::text, 'reason', NULLIF($4::text, '')))
 		WHERE id = $1::text::uuid`, id, status, outcome, rejection)
-	return outcome, err
+	return outcome, raw, err
 }
 
 func (s Source) reschedule(ctx context.Context, tx pgx.Tx, id string) (string, error) {

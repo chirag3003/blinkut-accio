@@ -13,8 +13,8 @@ import (
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5/pgxpool"
 	amqp "github.com/rabbitmq/amqp091-go"
-	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
+	"go.opentelemetry.io/otel/trace"
 )
 
 type ingestor struct {
@@ -68,6 +68,8 @@ func (i *ingestor) consume(ctx context.Context, conn *amqp.Connection) error {
 // before acknowledging the AMQP delivery. If PostgreSQL is unavailable, it
 // pauses consumption without ACK until the database recovers or the channel/ctx ends.
 func (i *ingestor) handleDelivery(ctx context.Context, d amqp.Delivery, chClosed <-chan *amqp.Error) error {
+	ctx, span := rabbitmq.StartConsume(ctx, "notification.ingest", d)
+	defer span.End()
 	for retries := int32(0); ; retries++ {
 		attemptCtx, cancel := context.WithTimeout(ctx, i.cfg.IngestTimeout)
 		res, err := ingestMessage(attemptCtx, i.pool, d.Body)
@@ -100,9 +102,10 @@ func (i *ingestor) recordIngest(ctx context.Context, d amqp.Delivery, res ingest
 	if res.Event.Envelope.CorrelationID != "" {
 		corrID = res.Event.Envelope.CorrelationID
 	}
-	ctx = telemetry.WithCorrelationID(ctx, corrID)
-	ctx, span := otel.Tracer("blinkut").Start(ctx, "notification.ingest")
-	defer span.End()
+	_, ids := telemetry.RecordIDs(d.Body)
+	ctx = telemetry.With(telemetry.WithCorrelationID(ctx, corrID), ids...)
+	span := trace.SpanFromContext(ctx)
+	span.SetAttributes(telemetry.Attributes(ids...)...)
 
 	if res.Quarantined {
 		kind := res.EventType

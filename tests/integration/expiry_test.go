@@ -208,6 +208,13 @@ func TestExpiry(t *testing.T) {
 		waitForStatus(t, sale, late, "EXPIRED")
 		CheckStock(t, sale.Pool, "s1", "unpaid", 5)
 		wantExpired(t, sale, "s1", "unpaid", late) // The other is still pending.
+		// The sweeper's line is found by the correlation its event carries.
+		for _, env := range StockEvents(t, sale.Pool, "s1", "unpaid") {
+			if env.EventType == "ReservationExpired" {
+				awaitLine(t, sale.Inventories, map[string]any{"message": "reservation expired",
+					"reservation_id": late, "correlation_id": env.CorrelationID})
+			}
+		}
 	})
 
 	// A sweeper owns an overdue hold while something else wants to end it. The

@@ -91,7 +91,8 @@ func (d *dispatcher) dispatch(ctx context.Context) error {
 		}
 		var jobs sync.WaitGroup
 		for _, row := range rows {
-			jobs.Go(func() { d.deliver(telemetry.WithCorrelationID(ctx, row.CorrelationID), row) })
+			_, ids := telemetry.RecordIDs(row.Payload)
+			jobs.Go(func() { d.deliver(jobContext(ctx, row.CorrelationID, ids...), row) })
 		}
 		jobs.Wait()
 		if len(rows) < n {

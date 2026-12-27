@@ -66,7 +66,8 @@ func receiveWebhook(pool *pgxpool.Pool, timeout time.Duration, secret []byte) (f
 		if !utf8.Valid(body) || json.Unmarshal(body, &e) != nil || !e.valid() {
 			return c.SendStatus(400)
 		}
-		telemetry.Annotate(c.Context(), "event_id", e.EventID, "order_id", e.OrderID, "payment_attempt_id", e.PaymentAttemptID)
+		telemetry.Annotate(c.Context(), "event_id", e.EventID, "order_id", e.OrderID,
+			"payment_id", e.PaymentID, "payment_attempt_id", e.PaymentAttemptID)
 		ctx, cancel := context.WithTimeout(c.Context(), timeout)
 		defer cancel()
 		// One autocommitted statement: a concurrent duplicate waits for the
