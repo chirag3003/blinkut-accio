@@ -1,7 +1,8 @@
 # Feature flows
 
 This index tracks finalized Blinkut user flows and their backend designs.
-Start with the [system overview diagram](../architecture/00-system-overview.svg).
+Start with the [architecture](../../ARCHITECTURE.md). There is also a
+[system overview diagram](../architecture/00-system-overview.svg).
 
 | Flow | Scope | Implementation |
 | --- | --- | --- |

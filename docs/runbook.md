@@ -257,7 +257,7 @@ curl -s $B/api/orders/<order-id> -H "Authorization: Bearer $T"    # until CONFIR
 | Incident timeline, MCP prompt and answer, recovery, comparison with cause | `fault-slow-inventory`, then [the prompt](../deploy/observability/README.md#the-prompt) without naming the cause | `investigation.md` |
 | Browsing continues while Inventory is slow | `mixed` run during the same fault | `degradation.md` |
 | **G1:** consumer killed mid-flow, takeover and convergence | `make fault-kill-consumer` output | `consumer-kill.md` |
-| Dead-letter inspection and replay (controlled record) | [Commands](../README.md#dead-letters), in a container: `docker exec <container> service dlq list -source <source>` | `dead-letters.md` |
+| Dead-letter inspection and replay (controlled record) | [Commands](commands.md#dead-letters), in a container: `docker exec <container> service dlq list -source <source>` | `dead-letters.md` |
 | Public repository, HTTPS address, deployed SHA, CI run | Section 10; `git rev-parse HEAD` | `deployment.md` |
 | OpenAPI, event contracts, architecture, setup, evaluation hooks | Links to [openapi.yaml](openapi.yaml), [events.md](events.md), [architecture](architecture/00-system-overview.svg), this file, [brief](brief.md#test-hooks) | `deployment.md` |
 | Idempotent checkout, delayed signed callback, compensation | Purchase above; a `mixed`-profile decline and its returned stock | `purchase.md` |

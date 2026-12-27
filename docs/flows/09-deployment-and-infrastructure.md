@@ -119,7 +119,7 @@ Keep PostgreSQL memory settings, Redis `maxmemory`, RabbitMQ alarms and
 Collector buffering below their container limits. Reserve host and rollout
 headroom. Swarm reservations must fit during temporary overlap.
 
-The [current application pool caps](../../README.md#configuration) total
+The [current application pool caps](../configuration.md) total
 **240** at steady state and **290** with one extra Inventory task. The local
 PostgreSQL default of 300 is not proof that the deployment fits. Preflight
 the peak pool budget plus dedicated connections, monitoring, administrative
