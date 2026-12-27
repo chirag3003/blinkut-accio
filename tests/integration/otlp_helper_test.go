@@ -12,7 +12,9 @@ import (
 	"strings"
 	"sync"
 	"testing"
+	"time"
 
+	collogs "go.opentelemetry.io/proto/otlp/collector/logs/v1"
 	colmetrics "go.opentelemetry.io/proto/otlp/collector/metrics/v1"
 	coltrace "go.opentelemetry.io/proto/otlp/collector/trace/v1"
 	common "go.opentelemetry.io/proto/otlp/common/v1"
@@ -20,8 +22,9 @@ import (
 	"google.golang.org/protobuf/proto"
 )
 
-// Receiver is an OTLP/HTTP collector that keeps what the services export.
-// Pass Env to the processes whose telemetry a test reads. Exports are
+// Receiver is an OTLP/HTTP collector that keeps what is exported to it, by the
+// services or by the real Collector. Pass Env to the processes whose telemetry
+// a test reads. Exports are
 // asynchronous, so wait for them with Eventually.
 type Receiver struct {
 	server *httptest.Server
@@ -29,7 +32,10 @@ type Receiver struct {
 
 	mu      sync.Mutex
 	stalled bool
+	refused map[string]bool
+	header  http.Header // Of the latest export.
 	spans   []Span
+	logs    []Log
 	// The last point of each series: the services report totals since they started.
 	points map[string]Point
 }
@@ -41,8 +47,17 @@ type Span struct {
 	Links                                            []string // Trace IDs.
 }
 
-// Point is the latest value of one series of one process: the value of a sum
-// or gauge, or the count of a histogram.
+// Log is one exported log record. IDs are in hex.
+type Log struct {
+	Resource, Attributes                map[string]string
+	Body, SeverityText, TraceID, SpanID string
+	Severity                            int
+	Time                                time.Time
+}
+
+// Point is the latest value of one series of one process: the value of a
+// cumulative sum or gauge, the total of a delta sum, or the count of a
+// histogram.
 type Point struct {
 	Service, Instance, Metric string
 	Attributes                map[string]string
@@ -51,7 +66,7 @@ type Point struct {
 
 func NewReceiver(t *testing.T) *Receiver {
 	t.Helper()
-	r := &Receiver{points: map[string]Point{}, stall: make(chan struct{})}
+	r := &Receiver{points: map[string]Point{}, refused: map[string]bool{}, stall: make(chan struct{})}
 	r.server = httptest.NewServer(http.HandlerFunc(r.receive))
 	t.Cleanup(func() {
 		close(r.stall)
@@ -72,6 +87,13 @@ func (r *Receiver) Stall() {
 	r.stalled = true
 }
 
+// Refuse answers later exports to a path with an error that is not retried.
+func (r *Receiver) Refuse(path string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.refused[path] = true
+}
+
 // Stop refuses every later export.
 func (r *Receiver) Stop() {
 	r.server.Listener.Close()
@@ -80,8 +102,13 @@ func (r *Receiver) Stop() {
 
 func (r *Receiver) receive(w http.ResponseWriter, req *http.Request) {
 	r.mu.Lock()
-	stalled := r.stalled
+	stalled, refused := r.stalled, r.refused[req.URL.Path]
+	r.header = req.Header.Clone()
 	r.mu.Unlock()
+	if refused {
+		w.WriteHeader(http.StatusBadRequest)
+		return
+	}
 	if stalled {
 		select {
 		case <-r.stall:
@@ -105,6 +132,8 @@ func (r *Receiver) receive(w http.ResponseWriter, req *http.Request) {
 			err = r.addSpans(data)
 		case "/v1/metrics":
 			err = r.addPoints(data)
+		case "/v1/logs":
+			err = r.addLogs(data)
 		}
 	}
 	if err != nil {
@@ -155,9 +184,13 @@ func (r *Receiver) addPoints(data []byte) error {
 		source := attributes(resource.Resource.GetAttributes())
 		for _, scope := range resource.ScopeMetrics {
 			for _, m := range scope.Metrics {
+				delta := m.GetSum().GetAggregationTemporality() == metrics.AggregationTemporality_AGGREGATION_TEMPORALITY_DELTA
 				add := func(attrs []*common.KeyValue, value float64) {
 					p := Point{Service: source["service.name"], Instance: source["service.instance.id"], Metric: m.Name, Attributes: attributes(attrs), Value: value}
 					series, _ := json.Marshal([]any{p.Service, p.Instance, p.Metric, p.Attributes})
+					if delta {
+						p.Value += r.points[string(series)].Value
+					}
 					r.points[string(series)] = p
 				}
 				var numbers []*metrics.NumberDataPoint
@@ -178,6 +211,42 @@ func (r *Receiver) addPoints(data []byte) error {
 		}
 	}
 	return nil
+}
+
+func (r *Receiver) addLogs(data []byte) error {
+	var export collogs.ExportLogsServiceRequest
+	if err := proto.Unmarshal(data, &export); err != nil {
+		return err
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	for _, resource := range export.ResourceLogs {
+		source := attributes(resource.Resource.GetAttributes())
+		for _, scope := range resource.ScopeLogs {
+			for _, l := range scope.LogRecords {
+				r.logs = append(r.logs, Log{
+					Resource: source, Attributes: attributes(l.Attributes), Body: l.Body.GetStringValue(),
+					SeverityText: l.SeverityText, Severity: int(l.SeverityNumber), Time: time.Unix(0, int64(l.TimeUnixNano)).UTC(),
+					TraceID: hex.EncodeToString(l.TraceId), SpanID: hex.EncodeToString(l.SpanId),
+				})
+			}
+		}
+	}
+	return nil
+}
+
+// Logs returns the log records received so far.
+func (r *Receiver) Logs() []Log {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return slices.Clone(r.logs)
+}
+
+// Header returns a header of the latest export.
+func (r *Receiver) Header(name string) string {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	return r.header.Get(name)
 }
 
 func attributes(list []*common.KeyValue) map[string]string {
@@ -242,6 +311,11 @@ func (r *Receiver) Texts() []string {
 	for _, s := range r.Spans() {
 		out = append(out, s.Name, s.Status)
 		add(s.Attributes)
+	}
+	for _, l := range r.Logs() {
+		out = append(out, l.Body)
+		add(l.Attributes)
+		add(l.Resource)
 	}
 	r.mu.Lock()
 	defer r.mu.Unlock()

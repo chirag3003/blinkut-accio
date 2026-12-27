@@ -1,0 +1,385 @@
+# The one Collector (Flow 08), for deployment and the optional local mode.
+# Run it with the Collector Contrib image that compose.yaml pins. Every setting
+# is an environment variable with the flows' value as its default.
+#
+# Required: SIGNOZ_ENDPOINT, the regional OTLP/HTTP ingestion URL.
+# The ingestion key is read from the file SIGNOZ_INGESTION_KEY_FILE names.
+
+extensions:
+  health_check:
+    endpoint: ${env:COLLECTOR_HEALTH_ADDR:-0.0.0.0:13133}
+  # Where the log reader saves how far it has read. Keep it on a volume.
+  file_storage/offsets:
+    directory: ${env:COLLECTOR_OFFSETS_DIR:-/var/lib/otelcol/offsets}
+    create_directory: true
+
+  # Sends the ingestion key, trimmed, and reads the file again when it changes.
+  bearertokenauth/signoz:
+    header: signoz-ingestion-key
+    scheme: ""
+    filename: ${env:SIGNOZ_INGESTION_KEY_FILE:-/dev/null}
+
+receivers:
+  otlp:
+    protocols:
+      http:
+        endpoint: ${env:COLLECTOR_OTLP_ADDR:-0.0.0.0:4318}
+
+  # Docker json-file logs, one export path for every log record.
+  file_log:
+    include:
+      - ${env:COLLECTOR_LOG_GLOB:-/var/lib/docker/containers/*/*-json.log*}
+    exclude:
+      - /var/lib/docker/containers/*/*.gz
+    start_at: beginning
+    include_file_name: false
+    include_file_path: true
+    storage: file_storage/offsets
+    # A refused batch is read again, so the files are the buffer.
+    retry_on_failure:
+      enabled: true
+      max_elapsed_time: 0
+    operators:
+      # Unwraps Docker's envelope and joins the parts of a long line. A plain
+      # line, as `make run` prints, passes through.
+      - type: router
+        default: record
+        routes:
+          - expr: body matches '^\\{"log":'
+            output: envelope
+      - type: json_parser
+        id: envelope
+        parse_to: attributes.docker
+        timestamp:
+          parse_from: attributes.docker.time
+          layout_type: gotime
+          layout: "2006-01-02T15:04:05.999999999Z07:00"
+      - type: recombine
+        combine_field: attributes.docker.log
+        combine_with: ""
+        is_last_entry: attributes.docker.log endsWith "\n"
+        source_identifier: attributes["log.file.path"]
+        max_log_size: 1MiB
+      # The names that the logging options of the container carry.
+      - type: move
+        if: attributes.docker.attrs != nil && attributes.docker.attrs["com.docker.swarm.service.name"] != nil
+        from: attributes.docker.attrs["com.docker.swarm.service.name"]
+        to: resource["service.name"]
+      - type: move
+        if: attributes.docker.attrs != nil && attributes.docker.attrs["com.docker.compose.service"] != nil
+        from: attributes.docker.attrs["com.docker.compose.service"]
+        to: resource["service.name"]
+      - type: move
+        from: attributes.docker.log
+        to: body
+      - type: remove
+        field: attributes.docker
+      - type: remove
+        if: attributes["log.file.path"] != nil
+        field: attributes["log.file.path"]
+      - type: add
+        id: record
+        field: attributes["log.source"]
+        value: infrastructure
+      - type: regex_replace
+        field: body
+        regex: \r?\n$
+        replace_with: ""
+      # An application record: the JSON that the shared logger writes.
+      - type: json_parser
+        if: body matches '^\\{'
+        parse_to: attributes
+        on_error: send_quiet
+      - type: time_parser
+        if: attributes.timestamp != nil
+        parse_from: attributes.timestamp
+        layout_type: gotime
+        layout: "2006-01-02T15:04:05.999999999Z07:00"
+        on_error: send_quiet
+      - type: severity_parser
+        if: attributes.severity != nil
+        parse_from: attributes.severity
+        on_error: send_quiet
+      - type: trace_parser
+        if: attributes.trace_id != nil
+        trace_id:
+          parse_from: attributes.trace_id
+        span_id:
+          parse_from: attributes.span_id
+        on_error: send_quiet
+      # What the record's own fields now carry.
+      - type: remove
+        if: attributes.timestamp != nil && attributes.service != nil
+        field: attributes.timestamp
+      - type: remove
+        if: attributes.severity != nil && attributes.service != nil
+        field: attributes.severity
+      - type: remove
+        if: attributes.trace_id != nil && attributes.service != nil
+        field: attributes.trace_id
+      - type: remove
+        if: attributes.span_id != nil && attributes.service != nil
+        field: attributes.span_id
+      - type: add
+        if: attributes.service != nil && attributes.message != nil
+        field: attributes["log.source"]
+        value: application
+      - type: move
+        if: attributes.service != nil
+        from: attributes.service
+        to: resource["service.name"]
+      - type: move
+        if: attributes.environment != nil
+        from: attributes.environment
+        to: resource["deployment.environment.name"]
+      - type: move
+        if: attributes.message != nil
+        from: attributes.message
+        to: body
+
+  # The Collector's own drops, queue use and failed exports.
+  prometheus/self:
+    config:
+      scrape_configs:
+        - job_name: otel-collector
+          scrape_interval: ${env:COLLECTION_INTERVAL:-15s}
+          static_configs:
+            - targets: ["127.0.0.1:${env:COLLECTOR_METRICS_PORT:-8888}"]
+
+processors:
+  memory_limiter:
+    check_interval: 1s
+    limit_mib: ${env:COLLECTOR_MEMORY_LIMIT_MIB:-384}
+    spike_limit_mib: ${env:COLLECTOR_MEMORY_SPIKE_MIB:-96}
+
+  resource:
+    attributes:
+      - key: deployment.environment.name
+        value: ${env:ENVIRONMENT:-local}
+        action: insert
+
+  # Traces (Flow 08 §8.7). A trace is kept if any policy keeps it, so each rate
+  # excludes the kinds that have a lower one.
+  tail_sampling:
+    decision_wait: ${env:COLLECTOR_DECISION_WAIT:-10s}
+    num_traces: ${env:COLLECTOR_TRACE_BUFFER:-50000}
+    decision_cache:
+      sampled_cache_size: 200000
+      non_sampled_cache_size: 200000
+    policies:
+      - name: errors
+        type: status_code
+        status_code:
+          status_codes: [ERROR]
+      - name: slow
+        type: latency
+        latency:
+          threshold_ms: ${env:COLLECTOR_SLOW_MS:-1000}
+      - name: checkout
+        type: and
+        and:
+          and_sub_policy:
+            - name: is-checkout
+              type: string_attribute
+              string_attribute:
+                key: service.name
+                values: [checkout]
+            - &not-refusal
+              name: not-refusal
+              type: not
+              not:
+                not_sub_policy: &refusal
+                  name: refusal
+                  type: string_attribute
+                  string_attribute:
+                    key: outcome
+                    values: [INSUFFICIENT_STOCK, WAITING_ROOM, RATE_LIMIT_EXCEEDED, SERVICE_OVERLOADED]
+            - &not-health
+              name: not-health
+              type: not
+              not:
+                not_sub_policy:
+                  name: health
+                  type: string_attribute
+                  string_attribute:
+                    key: http.route
+                    values: [/healthz, /healthz/catalog, /readyz]
+            - name: rate
+              type: probabilistic
+              probabilistic:
+                sampling_percentage: ${env:COLLECTOR_SAMPLE_CHECKOUT:-10}
+      - name: ordinary
+        type: and
+        and:
+          and_sub_policy:
+            - *not-refusal
+            - *not-health
+            - name: rate
+              type: probabilistic
+              probabilistic:
+                sampling_percentage: ${env:COLLECTOR_SAMPLE_ORDINARY:-5}
+      - name: refused
+        type: and
+        and:
+          and_sub_policy:
+            - *refusal
+            - name: rate
+              type: probabilistic
+              probabilistic:
+                sampling_percentage: ${env:COLLECTOR_SAMPLE_REFUSAL:-1}
+
+  # Logs: each record gets the percentage of its kind, the last statement that
+  # applies being the highest. A record of no listed kind is kept.
+  transform/classify_logs:
+    error_mode: ignore
+    log_statements:
+      - context: log
+        statements:
+          - set(log.attributes["sampling_priority"], 100)
+          - set(log.attributes["sampling_priority"], ${env:COLLECTOR_SAMPLE_ORDINARY:-5}) where log.body == "request" or log.body == "otp challenge issued" or log.body == "customer signed in" or log.body == "session refreshed" or log.body == "session logged out" or log.body == "all sessions logged out"
+          - set(log.attributes["sampling_priority"], ${env:COLLECTOR_SAMPLE_REFUSAL:-1}) where log.body == "otp request limited" or (log.body == "request" and (log.attributes["outcome"] == "INSUFFICIENT_STOCK" or log.attributes["outcome"] == "WAITING_ROOM" or log.attributes["outcome"] == "RATE_LIMIT_EXCEEDED" or log.attributes["outcome"] == "SERVICE_OVERLOADED"))
+          - set(log.attributes["sampling_priority"], 0) where log.body == "request" and log.attributes["status"] < 400 and (log.attributes["route"] == "/healthz" or log.attributes["route"] == "/healthz/catalog" or log.attributes["route"] == "/readyz")
+          # Business transitions: initiation, the reservation handoff and payment receipts.
+          - set(log.attributes["sampling_priority"], 100) where log.body == "request" and log.attributes["status"] < 400 and log.attributes["method"] == "POST" and (log.attributes["route"] == "/api/checkout" or log.attributes["route"] == "/api/payments/webhook" or IsMatch(log.attributes["route"], "^/internal/reservations/"))
+          - set(log.attributes["sampling_priority"], 0) where log.severity_number >= SEVERITY_NUMBER_TRACE and log.severity_number < SEVERITY_NUMBER_INFO
+          - set(log.attributes["sampling_priority"], 100) where log.severity_number >= SEVERITY_NUMBER_WARN or (log.body == "request" and (log.attributes["status"] >= 500 or log.attributes["duration"] * 1000 > ${env:COLLECTOR_SLOW_MS:-1000}))
+          - set(log.attributes["sampling_key"], "none")
+          - set(log.attributes["sampling_key"], log.trace_id.string) where log.trace_id.string != "00000000000000000000000000000000"
+          - set(log.attributes["sampling_key"], log.attributes["correlation_id"]) where log.attributes["correlation_id"] != nil
+
+  # The sampler ignores a priority of 0 rather than dropping the record.
+  filter/unsampled:
+    error_mode: ignore
+    log_conditions:
+      - log.attributes["sampling_priority"] == 0
+
+  # Deterministic by correlation ID, so every replica and service decides alike.
+  probabilistic_sampler:
+    attribute_source: record
+    from_attribute: sampling_key
+    sampling_priority: sampling_priority
+    sampling_percentage: 100
+
+  # What makes two failures the same one: everything but what differs from one
+  # request to the next. An infrastructure line has a time and process numbers
+  # in its text, so its numbers are left out.
+  transform/storm_key:
+    error_mode: ignore
+    log_statements:
+      - context: log
+        statements:
+          - set(log.cache["fields"], log.attributes)
+          - delete_matching_keys(log.cache["fields"], "^(correlation_id|duration|error|reason|detail|retry_in|user_id|session_id|sampling.*)$")
+          - set(log.attributes["dedup_key"], Concat([log.severity_text, log.body, String(log.cache["fields"])], "|")) where log.attributes["log.source"] == "application"
+          - set(log.cache["line"], log.body) where log.attributes["log.source"] == "infrastructure"
+          - replace_pattern(log.cache["line"], "[0-9]+", "N") where log.cache["line"] != nil
+          - set(log.attributes["dedup_key"], log.cache["line"]) where log.cache["line"] != nil
+
+  log_dedup:
+    interval: ${env:COLLECTOR_STORM_INTERVAL:-1s}
+    timestamp_mode: preserved
+    include_fields: [attributes.dedup_key]
+    conditions:
+      - log.severity_number >= SEVERITY_NUMBER_WARN
+      - log.body == "request" and log.attributes["status"] >= 500
+      - log.attributes["log.source"] == "infrastructure"
+
+  transform/clean_logs:
+    error_mode: ignore
+    log_statements:
+      - context: log
+        statements:
+          - delete_key(log.attributes, "sampling_priority")
+          - delete_key(log.attributes, "sampling_key")
+          - delete_key(log.attributes, "dedup_key")
+          - delete_key(log.attributes, "sampling.randomness")
+          - delete_key(log.attributes, "sampling.threshold")
+          - set(log.attributes["suppressed_count"], log.attributes["log_count"] - 1) where log.attributes["log_count"] > 1
+
+  # Redacts again what the services redact at source (internal/telemetry/redact.go).
+  redaction:
+    allow_all_keys: true
+    redact_all_types: true
+    summary: silent
+    blocked_key_patterns:
+      - (?i).*(authorization|cookie|otp|password|payload|phone|secret|signature|token).*
+    blocked_values: &secrets
+      - eyJ[A-Za-z0-9_-]{6,}(?:\.[A-Za-z0-9_-]*)*
+      - (?i)\bbearer [^\s"',]+
+      - -----BEGIN [A-Z ]*PRIVATE KEY-----(?s:.)*
+      - ://[^/\s"@]*:[^/\s"@]*@
+      - \bv1=[0-9a-fA-F]{16,}
+      - \+[1-9]\d{7,14}\b
+      - \{[^{}]*"(?:payment_id|payment_attempt_id)"(?s:.)*\}
+      - (?i)\b(?:otp|password|secret|signature|[a-z_]*token)=[^\s&;"',]+
+      - (?i)"(?:otp|phone|password|secret|signature|[a-z_]*token)"\s*:\s*(?:"(?:[^"\\]|\\.)*"|\d+)
+
+  # The redaction processor leaves span names and status messages alone.
+  transform/redact_spans:
+    error_mode: ignore
+    trace_statements:
+      - context: span
+        statements:
+          - replace_pattern(span.name, "(eyJ[A-Za-z0-9_-]{6,}(\\.[A-Za-z0-9_-]*)*|(?i)bearer [^\\s\"',]+)", "[REDACTED]")
+          - set(span.status.message, "[REDACTED]") where IsMatch(span.status.message, "eyJ|(?i)bearer |PRIVATE KEY|://[^/\\s\"@]*:[^/\\s\"@]*@|v1=[0-9a-fA-F]{16,}|\\+[1-9]\\d{7,14}|payment_id|payment_attempt_id|(?i)(otp|password|secret|signature|token)[\"']?\\s*[=:]")
+
+connectors:
+  # Counts what storm bounding suppressed.
+  sum/suppressed:
+    logs:
+      blinkut.collector.suppressed_log_records:
+        source_attribute: suppressed_count
+        conditions:
+          - log.attributes["suppressed_count"] != nil
+
+exporters:
+  otlp_http/signoz:
+    endpoint: ${env:SIGNOZ_ENDPOINT}
+    auth:
+      authenticator: bearertokenauth/signoz
+    compression: gzip
+    timeout: 10s
+    retry_on_failure:
+      initial_interval: 1s
+      max_interval: 30s
+      max_elapsed_time: ${env:COLLECTOR_RETRY_MAX:-5m}
+    # Bounded in memory. What does not fit is refused and counted.
+    sending_queue:
+      num_consumers: 4
+      sizer: items
+      queue_size: ${env:COLLECTOR_QUEUE_ITEMS:-20000}
+      batch:
+        flush_timeout: 1s
+        min_size: 1000
+        max_size: 2000
+
+service:
+  extensions: [health_check, file_storage/offsets, bearertokenauth/signoz]
+  pipelines:
+    traces:
+      receivers: [otlp]
+      processors: [memory_limiter, tail_sampling, redaction, transform/redact_spans, resource]
+      exporters: [otlp_http/signoz]
+    metrics:
+      receivers: [otlp, prometheus/self, sum/suppressed]
+      processors: [memory_limiter, redaction, resource]
+      exporters: [otlp_http/signoz]
+    logs:
+      receivers: [file_log]
+      processors: [memory_limiter, redaction, transform/classify_logs, filter/unsampled, probabilistic_sampler, transform/storm_key, log_dedup, transform/clean_logs, resource]
+      exporters: [otlp_http/signoz, sum/suppressed]
+  telemetry:
+    resource:
+      service.name: otel-collector
+    logs:
+      encoding: json
+    metrics:
+      level: normal
+      readers:
+        - pull:
+            exporter:
+              prometheus:
+                host: 127.0.0.1
+                port: ${env:COLLECTOR_METRICS_PORT:-8888}
+                without_type_suffix: true
+                without_units: true

@@ -42,6 +42,35 @@ services:
     volumes:
       - rabbitmq-data:/var/lib/rabbitmq
 
+  # The optional local mode, off unless asked for:
+  #   SIGNOZ_ENDPOINT=... docker compose --profile observability up -d otel-collector
+  # Point services at it with OTEL_EXPORTER_OTLP_ENDPOINT=http://127.0.0.1:4318.
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.167.0@sha256:f563e1c93442c64c14b6922c9ec92ef611b74af509987e17014e685d64f2b8d0
+    profiles: [observability]
+    command: ["--config=/etc/otelcol/collector.yaml"]
+    # Root can read Docker's log files and write its offsets volume.
+    user: "0:0"
+    environment:
+      SIGNOZ_ENDPOINT: ${SIGNOZ_ENDPOINT:-}
+      SIGNOZ_INGESTION_KEY_FILE: /run/secrets/signoz_ingestion_key
+      ENVIRONMENT: ${ENVIRONMENT:-local}
+      COLLECTION_INTERVAL: ${COLLECTION_INTERVAL:-30s}
+      # Files in deploy/observability/logs, not other containers' logs.
+      COLLECTOR_LOG_GLOB: /var/log/blinkut/*.log
+      GOMEMLIMIT: 400MiB
+    volumes:
+      - ./deploy/observability/collector.yaml:/etc/otelcol/collector.yaml:ro
+      - ./deploy/observability/logs:/var/log/blinkut:ro
+      - ${SIGNOZ_INGESTION_KEY_FILE:-/dev/null}:/run/secrets/signoz_ingestion_key:ro
+      - otel-offsets:/var/lib/otelcol/offsets
+    ports:
+      - "127.0.0.1:4318:4318"
+    mem_limit: 512m
+    stop_grace_period: 30s
+    restart: unless-stopped
+
 volumes:
   postgres-data:
   rabbitmq-data:
+  otel-offsets:
