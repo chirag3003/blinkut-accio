@@ -432,7 +432,7 @@ services:
     # Root can read Docker's log files, host paths and write its offsets volume.
     user: "0:0"
     environment:
-      SIGNOZ_ENDPOINT: ${SIGNOZ_ENDPOINT:-http://signoz.invalid}
+      SIGNOZ_ENDPOINT: ${SIGNOZ_ENDPOINT-}
       SIGNOZ_INGESTION_KEY_FILE: /run/secrets/signoz_ingestion_key
       ENVIRONMENT: ${ENVIRONMENT:-production}
       COLLECTION_INTERVAL: ${COLLECTION_INTERVAL:-15s}
