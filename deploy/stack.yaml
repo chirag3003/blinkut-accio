@@ -47,7 +47,8 @@ x-liveness: &liveness
 
 x-app-environment: &app-environment
   ENVIRONMENT: ${ENVIRONMENT:-production}
-  OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT:-}
+  OTEL_EXPORTER_OTLP_ENDPOINT: ${OTEL_EXPORTER_OTLP_ENDPOINT-http://otel-collector:4318}
+  OTEL_METRIC_EXPORT_INTERVAL: ${OTEL_METRIC_EXPORT_INTERVAL:-15000}
   SHUTDOWN_TIMEOUT: ${SHUTDOWN_TIMEOUT:-10s}
   DATABASE_URL_FILE: /run/secrets/database_url
 
@@ -315,7 +316,9 @@ services:
       POSTGRES_DB: ${POSTGRES_DB:?}
       POSTGRES_USER: ${POSTGRES_USER:?}
       POSTGRES_PASSWORD_FILE: /run/secrets/postgres_password
-    secrets: [postgres_password]
+    secrets:
+      - postgres_password
+      - {source: postgres_monitor_password, uid: "70", gid: "70", mode: 0400}
     volumes:
       - postgres-data:/var/lib/postgresql
       # Docker's 64 MB is too small for parallel queries.
@@ -356,10 +359,12 @@ services:
       - |
         exec redis-server - --save "" --appendonly no \
           --maxmemory ${REDIS_MAXMEMORY:-384mb} --maxmemory-policy noeviction <<CONF
-        requirepass $$(cat /run/secrets/redis_password)
+        user default on >$$(cat /run/secrets/redis_password) ~* &* +@all
+        user ${REDIS_MONITOR_USER:-blinkut_monitor} on >$$(cat /run/secrets/redis_monitor_password) -@all +info +ping +hello
         CONF
     secrets:
       - {source: redis_password, uid: "999", gid: "1000", mode: 0400}
+      - {source: redis_monitor_password, uid: "999", gid: "1000", mode: 0400}
     volumes:
       - {type: tmpfs, target: /data}
     networks: [data]
@@ -393,6 +398,7 @@ services:
         target: /etc/rabbitmq/conf.d/50-blinkut.conf
     secrets:
       - {source: rabbitmq_login, target: /etc/rabbitmq/conf.d/60-login.conf, uid: "100", gid: "101", mode: 0400}
+      - {source: rabbitmq_monitor_password, uid: "100", gid: "101", mode: 0400}
     volumes:
       - rabbitmq-data:/var/lib/rabbitmq
     networks: [data]
@@ -417,6 +423,61 @@ services:
           cpus: "${RABBITMQ_CPU_LIMIT:-1}"
           memory: ${RABBITMQ_MEMORY_LIMIT:-1G}
 
+  otel-collector:
+    image: otel/opentelemetry-collector-contrib:0.167.0@sha256:f563e1c93442c64c14b6922c9ec92ef611b74af509987e17014e685d64f2b8d0
+    command: ["--config=/etc/otelcol/collector.yaml"]
+    # Root can read Docker's log files, host paths and write its offsets volume.
+    user: "0:0"
+    environment:
+      SIGNOZ_ENDPOINT: ${SIGNOZ_ENDPOINT:-http://signoz.invalid}
+      SIGNOZ_INGESTION_KEY_FILE: /run/secrets/signoz_ingestion_key
+      ENVIRONMENT: ${ENVIRONMENT:-production}
+      COLLECTION_INTERVAL: ${COLLECTION_INTERVAL:-15s}
+      COLLECTOR_HOST_ROOT: /hostfs
+      COLLECTOR_DECISION_WAIT: ${COLLECTOR_DECISION_WAIT:-10s}
+      COLLECTOR_MEMORY_LIMIT_MIB: ${COLLECTOR_MEMORY_LIMIT_MIB:-384}
+      COLLECTOR_MEMORY_SPIKE_MIB: ${COLLECTOR_MEMORY_SPIKE_MIB:-96}
+      GOMEMLIMIT: ${COLLECTOR_GOMEMLIMIT:-400MiB}
+      POSTGRES_DB: ${POSTGRES_DB:?}
+      POSTGRES_MONITOR_USER: ${POSTGRES_MONITOR_USER:-blinkut_monitor}
+      POSTGRES_MONITOR_PASSWORD_FILE: /run/secrets/postgres_monitor_password
+      REDIS_MONITOR_USER: ${REDIS_MONITOR_USER:-blinkut_monitor}
+      REDIS_MONITOR_PASSWORD_FILE: /run/secrets/redis_monitor_password
+      RABBITMQ_MONITOR_USER: ${RABBITMQ_MONITOR_USER:-blinkut_monitor}
+      RABBITMQ_MONITOR_PASSWORD_FILE: /run/secrets/rabbitmq_monitor_password
+    configs:
+      - source: collector_yaml
+        target: /etc/otelcol/collector.yaml
+    secrets:
+      - {source: signoz_ingestion_key, uid: "0", gid: "0", mode: 0400}
+      - {source: postgres_monitor_password, uid: "0", gid: "0", mode: 0400}
+      - {source: redis_monitor_password, uid: "0", gid: "0", mode: 0400}
+      - {source: rabbitmq_monitor_password, uid: "0", gid: "0", mode: 0400}
+    volumes:
+      - otel-offsets:/var/lib/otelcol/offsets
+      - type: bind
+        source: /var/lib/docker/containers
+        target: /var/lib/docker/containers
+        read_only: true
+      - type: bind
+        source: /
+        target: /hostfs
+        read_only: true
+    networks: [app, data]
+    logging: *logging
+    stop_grace_period: ${STOP_GRACE_PERIOD:-30s}
+    deploy:
+      replicas: 1
+      restart_policy: *restart
+      update_config: *singleton-update
+      resources:
+        reservations:
+          cpus: "${COLLECTOR_CPU_RESERVATION:-0.1}"
+          memory: ${COLLECTOR_MEMORY_RESERVATION:-256M}
+        limits:
+          cpus: "${COLLECTOR_CPU_LIMIT:-0.5}"
+          memory: ${COLLECTOR_MEMORY_LIMIT:-512M}
+
 # The scripts create all of these, so that nothing in this file can replace a
 # volume, and publish secrets and configs under versioned names.
 networks:
@@ -429,16 +490,22 @@ volumes:
   rabbitmq-data: {external: true, name: blinkut-rabbitmq-data}
   caddy-data: {external: true, name: blinkut-caddy-data}
   caddy-config: {external: true, name: blinkut-caddy-config}
+  otel-offsets: {external: true, name: blinkut-otel-offsets}
 
 configs:
   caddy_conf: {external: true, name: "${CADDY_CONF_CONFIG:?}"}
   rabbitmq_conf: {external: true, name: "${RABBITMQ_CONF_CONFIG:?}"}
   jwt_previous_key: {external: true, name: "${JWT_PREVIOUS_KEY_CONFIG:?}"}
+  collector_yaml: {external: true, name: "${COLLECTOR_YAML_CONFIG:?}"}
 
 secrets:
   postgres_password: {external: true, name: "${POSTGRES_PASSWORD_SECRET:?}"}
+  postgres_monitor_password: {external: true, name: "${POSTGRES_MONITOR_PASSWORD_SECRET:?}"}
   redis_password: {external: true, name: "${REDIS_PASSWORD_SECRET:?}"}
+  redis_monitor_password: {external: true, name: "${REDIS_MONITOR_PASSWORD_SECRET:?}"}
   rabbitmq_login: {external: true, name: "${RABBITMQ_LOGIN_SECRET:?}"}
+  rabbitmq_monitor_password: {external: true, name: "${RABBITMQ_MONITOR_PASSWORD_SECRET:?}"}
+  signoz_ingestion_key: {external: true, name: "${SIGNOZ_INGESTION_KEY_SECRET:?}"}
   database_url: {external: true, name: "${DATABASE_URL_SECRET:?}"}
   redis_url: {external: true, name: "${REDIS_URL_SECRET:?}"}
   rabbitmq_url: {external: true, name: "${RABBITMQ_URL_SECRET:?}"}

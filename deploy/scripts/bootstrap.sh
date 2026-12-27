@@ -37,6 +37,15 @@ for service in "${DEPENDENCIES[@]}"; do
     wait_service "$service"
 done
 check_connection_budget "$stack"
+ensure_monitoring_accounts
+
+if [[ -n $MONITORING ]]; then
+    log "starting otel-collector"
+    deploy_services "$stack" otel-collector
+    wait_service otel-collector
+else
+    log "no SIGNOZ_ENDPOINT: running without monitoring"
+fi
 
 run_job "$IMAGE_TAG" migrate
 is_seeded=$(seeded)

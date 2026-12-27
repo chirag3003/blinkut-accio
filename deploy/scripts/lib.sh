@@ -9,10 +9,11 @@ DEPENDENCIES=(postgres redis rabbitmq)
 # In starting order: Inventory is ready once Catalog's relay has published the
 # products, and customers arrive through the Gateway.
 APP_SERVICES=(catalog inventory checkout notification gateway)
-VOLUMES=(blinkut-postgres-data blinkut-rabbitmq-data blinkut-caddy-data blinkut-caddy-config)
+VOLUMES=(blinkut-postgres-data blinkut-rabbitmq-data blinkut-caddy-data blinkut-caddy-config blinkut-otel-offsets)
 # The secrets that the stack mounts as the operator supplies them. Those that
 # hold a password inside a URL or a file are derived in publish_secrets.
-PLAIN_SECRETS=(postgres_password redis_password jwt_signing_key otp_hmac_secret
+PLAIN_SECRETS=(postgres_password postgres_monitor_password redis_password redis_monitor_password
+    rabbitmq_monitor_password jwt_signing_key otp_hmac_secret
     payment_webhook_secret internal_secret_gateway internal_secret_inventory
     internal_secret_checkout internal_secret_catalog)
 
@@ -46,10 +47,20 @@ load_settings() {
     SECRETS_DIR=${SECRETS_DIR:-$STATE_DIR/secrets}
     POSTGRES_DB=${POSTGRES_DB:-blinkut}
     POSTGRES_USER=${POSTGRES_USER:-blinkut}
+    POSTGRES_MONITOR_USER=${POSTGRES_MONITOR_USER:-blinkut_monitor}
+    REDIS_MONITOR_USER=${REDIS_MONITOR_USER:-blinkut_monitor}
     RABBITMQ_USER=${RABBITMQ_USER:-blinkut}
+    RABBITMQ_MONITOR_USER=${RABBITMQ_MONITOR_USER:-blinkut_monitor}
     EDGE_SUBNET=${EDGE_SUBNET:-10.90.0.0/24}
     ALLOWED_ORIGIN=${ALLOWED_ORIGIN:-https://${DOMAIN:?is not set in the settings}}
     JWT_EXTRA_PUBLIC_KEYS=${JWT_PREVIOUS_KEY_ID:+$JWT_PREVIOUS_KEY_ID=/etc/blinkut/jwt-previous-key.pem}
+    # Without a SigNoz address there is no Collector and nothing is exported.
+    MONITORING=${SIGNOZ_ENDPOINT:+on}
+    if [[ -n $MONITORING ]]; then
+        OTEL_EXPORTER_OTLP_ENDPOINT=${OTEL_EXPORTER_OTLP_ENDPOINT:-http://otel-collector:4318}
+    else
+        OTEL_EXPORTER_OTLP_ENDPOINT=
+    fi
     set +a
     WAIT_TIMEOUT=${WAIT_TIMEOUT:-300}
     JOB_TIMEOUT=${JOB_TIMEOUT:-900}
@@ -192,7 +203,11 @@ publish() {
     salt=$(openssl rand -hex 16)
     current=blinkut_${name}_v$((version + 1))
     log "publishing $kind $current"
-    printf '%s\n' "$content" | docker "$kind" create \
+    if [[ $kind == config || $content == *$'\n'* ]]; then
+        printf '%s\n' "$content"
+    else
+        printf '%s' "$content"
+    fi | docker "$kind" create \
         --label "blinkut.digest=$salt:$(printf '%s' "$salt$content" | sha256sum | cut -d' ' -f1)" "$current" - >/dev/null
     echo "$current"
 }
@@ -221,9 +236,19 @@ publish_secrets() {
     if [[ -d $SECRETS_DIR && -n $(find -L "$SECRETS_DIR" -mindepth 1 -perm /077) ]]; then
         die "others can read files in $SECRETS_DIR: chmod 600 them"
     fi
+    # Nobody needs to know these, so they are made here if they are missing.
+    for name in postgres_monitor_password redis_monitor_password rabbitmq_monitor_password; do
+        [[ -e $SECRETS_DIR/$name || -n $(latest secret "$name") ]] ||
+            (umask 077 && openssl rand -hex 32 >"$SECRETS_DIR/$name")
+    done
     for name in "${PLAIN_SECRETS[@]}"; do
         publish_secret "$name" "$name"
     done
+    if [[ -n $MONITORING ]]; then
+        publish_secret signoz_ingestion_key signoz_ingestion_key
+    else
+        export SIGNOZ_INGESTION_KEY_SECRET=unused
+    fi
     publish_secret database_url postgres_password "postgres://$POSTGRES_USER:%s@postgres:5432/$POSTGRES_DB?sslmode=disable"
     publish_secret redis_url redis_password 'redis://:%s@redis:6379'
     publish_secret rabbitmq_url rabbitmq_password "amqp://$RABBITMQ_USER:%s@rabbitmq:5672/"
@@ -233,6 +258,7 @@ publish_secrets() {
 publish_configs() {
     RABBITMQ_CONF_CONFIG=$(publish config rabbitmq_conf <"$ROOT/deploy/rabbitmq/rabbitmq.conf")
     CADDY_CONF_CONFIG=$(publish config caddy_conf <"$ROOT/deploy/proxy/Caddyfile")
+    COLLECTOR_YAML_CONFIG=$(publish config collector_yaml <"$ROOT/deploy/observability/collector.yaml")
     # Public, and only read when JWT_PREVIOUS_KEY_ID names it.
     if [[ -n ${JWT_PREVIOUS_KEY_ID:-} ]]; then
         [[ -r ${JWT_PREVIOUS_PUBLIC_KEY_FILE:-} ]] || die "JWT_PREVIOUS_KEY_ID needs a readable JWT_PREVIOUS_PUBLIC_KEY_FILE"
@@ -240,7 +266,7 @@ publish_configs() {
     else
         JWT_PREVIOUS_KEY_CONFIG=$(echo none | publish config jwt_previous_key)
     fi
-    export CADDY_CONF_CONFIG RABBITMQ_CONF_CONFIG JWT_PREVIOUS_KEY_CONFIG
+    export CADDY_CONF_CONFIG RABBITMQ_CONF_CONFIG COLLECTOR_YAML_CONFIG JWT_PREVIOUS_KEY_CONFIG
 }
 
 # --- Stack ------------------------------------------------------------------
@@ -392,6 +418,35 @@ wait_ready() { wait_until "${2:-$WAIT_TIMEOUT}" "every replica of $1 to be ready
 # sql QUERY runs in the PostgreSQL container, where the local socket is trusted.
 sql() {
     docker exec "$(containers postgres)" psql -XAtq -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" -c "$1"
+}
+
+# ensure_monitoring_accounts creates or updates the least-privilege Collector
+# accounts in PostgreSQL and RabbitMQ from their mounted secrets. Redis defines
+# its ACL user directly in its startup command.
+ensure_monitoring_accounts() {
+    docker exec -i "$(containers postgres)" psql -XAtq -v ON_ERROR_STOP=1 -U "$POSTGRES_USER" -d "$POSTGRES_DB" \
+        -v "user=$POSTGRES_MONITOR_USER" <<'SQL' >/dev/null
+SET client_min_messages = warning;
+SELECT format(
+    CASE WHEN EXISTS (SELECT 1 FROM pg_roles WHERE rolname = :'user')
+         THEN 'ALTER ROLE %I WITH LOGIN PASSWORD %L'
+         ELSE 'CREATE ROLE %I WITH LOGIN PASSWORD %L' END,
+    :'user',
+    trim(both E' \n\r\t' from pg_read_file('/run/secrets/postgres_monitor_password'))
+) \gexec
+SELECT format('GRANT pg_monitor TO %I', :'user') \gexec
+SQL
+    docker exec "$(containers rabbitmq)" sh -eu -c '
+        u=$1
+        p=$(cat /run/secrets/rabbitmq_monitor_password)
+        if rabbitmqctl -q list_users | awk -v u="$u" "\$1 == u {found=1} END {exit !found}"; then
+            rabbitmqctl -q change_password "$u" "$p" >/dev/null
+        else
+            rabbitmqctl -q add_user "$u" "$p" >/dev/null
+        fi
+        rabbitmqctl -q set_user_tags "$u" monitoring >/dev/null
+        rabbitmqctl -q set_permissions -p / "$u" "" "" "" >/dev/null
+    ' -- "$RABBITMQ_MONITOR_USER"
 }
 
 # --- One-off jobs -----------------------------------------------------------

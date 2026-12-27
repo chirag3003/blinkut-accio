@@ -76,7 +76,7 @@ mkdir "$work/run"
 (
     umask 077
     cd "$work/state/secrets"
-    for name in postgres_password redis_password rabbitmq_password otp_hmac_secret payment_webhook_secret \
+    for name in postgres_password redis_password rabbitmq_password signoz_ingestion_key otp_hmac_secret payment_webhook_secret \
         internal_secret_gateway internal_secret_inventory internal_secret_checkout internal_secret_catalog; do
         openssl rand -hex 32 >"$name"
     done

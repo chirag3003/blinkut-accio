@@ -25,6 +25,7 @@ checkout 2 start-first 37
 gateway 2 start-first 10
 inventory 2 start-first 52
 notification 1 stop-first 10
+otel-collector 1 stop-first 0
 postgres 1 stop-first 0
 rabbitmq 1 stop-first 0
 redis 1 stop-first 0"
