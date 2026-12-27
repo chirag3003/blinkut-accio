@@ -32,6 +32,16 @@
 {$DOMAIN} {
 	import tls_{$TLS_ISSUER}
 
+	# The start page and the API reference, which read no data.
+	@site path / /docs /openapi.yaml /architecture.svg
+	handle @site {
+		root /srv
+		rewrite /docs /docs.html
+		# Otherwise a browser downloads it instead of showing it.
+		header /openapi.yaml Content-Type "text/plain; charset=utf-8"
+		file_server
+	}
+
 	# The public routes of docs/openapi.yaml. Nothing else reaches the Gateway,
 	# so readiness and internal routes stay private.
 	@public path /api/* /.well-known/jwks.json /healthz /healthz/catalog

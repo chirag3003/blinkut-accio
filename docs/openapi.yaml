@@ -3,15 +3,20 @@ info:
   title: Blinkut API
   version: 0.1.0
 tags:
+  - name: Catalog
+    description: Products, categories and places.
   - name: Auth
-    description: Flow 01 authentication, JWKS publication and evaluation setup.
+    description: Sign-in, sessions and the test setup call.
   - name: Inventory
-    description: Flows 02, 04 and 07 cart and reservation routes.
+    description: The cart, and holding units for a customer.
   - name: Checkout
-    description: Flow 05 checkout, order and payment webhook routes.
+    description: Orders and payment results.
+  - name: Health
+    description: Whether the system is running.
 paths:
   /api/categories:
     get:
+      tags: [Catalog]
       summary: List active categories
       security: []
       responses:
@@ -39,6 +44,7 @@ paths:
           content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
   /api/stores/{storeId}/products:
     get:
+      tags: [Catalog]
       summary: List an active store's products with projected stock availability
       security: []
       parameters:
@@ -143,6 +149,7 @@ paths:
           content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
   /api/locations:
     get:
+      tags: [Catalog]
       summary: List localities for manual location selection
       security: []
       responses:
@@ -172,6 +179,7 @@ paths:
           content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
   /api/products:
     get:
+      tags: [Catalog]
       summary: Browse products at stores that deliver to the selected coordinates
       description: Each product suggests the nearest serviceable store with stock. Stock is never combined across stores.
       security: []
@@ -241,6 +249,7 @@ paths:
           content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
   /api/products/{id}:
     get:
+      tags: [Catalog]
       summary: Product details, with availability when coordinates are given
       security: []
       parameters:
@@ -302,6 +311,7 @@ paths:
           content: {application/json: {schema: {$ref: "#/components/schemas/Error"}}}
   /healthz:
     get:
+      tags: [Health]
       summary: Check process liveness
       responses:
         "200":
@@ -313,6 +323,7 @@ paths:
                 example: ok
   /healthz/catalog:
     get:
+      tags: [Health]
       summary: Check Catalog liveness through the Gateway
       responses:
         "200":

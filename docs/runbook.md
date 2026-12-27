@@ -101,6 +101,7 @@ It builds, migrates, seeds once, starts every service and the HTTPS proxy last.
 The last line says `release <tag> is running`. Check from your own machine:
 
 ```sh
+curl -i https://<domain>/                   # 200: the start page; /docs has the API
 curl -i https://<domain>/healthz            # 200
 curl -i https://<domain>/healthz/catalog    # 200
 curl -i https://<domain>/readyz             # 404: private

@@ -83,6 +83,14 @@ services:
     configs:
       - source: caddy_conf
         target: /etc/caddy/Caddyfile
+      - source: site_index
+        target: /srv/index.html
+      - source: site_docs
+        target: /srv/docs.html
+      - source: site_openapi
+        target: /srv/openapi.yaml
+      - source: site_diagram
+        target: /srv/architecture.svg
     volumes:
       # Certificates, their keys and the ACME account.
       - caddy-data:/data
@@ -499,6 +507,10 @@ volumes:
 
 configs:
   caddy_conf: {external: true, name: "${CADDY_CONF_CONFIG:?}"}
+  site_index: {external: true, name: "${SITE_INDEX_CONFIG:?}"}
+  site_docs: {external: true, name: "${SITE_DOCS_CONFIG:?}"}
+  site_openapi: {external: true, name: "${SITE_OPENAPI_CONFIG:?}"}
+  site_diagram: {external: true, name: "${SITE_DIAGRAM_CONFIG:?}"}
   rabbitmq_conf: {external: true, name: "${RABBITMQ_CONF_CONFIG:?}"}
   jwt_previous_key: {external: true, name: "${JWT_PREVIOUS_KEY_CONFIG:?}"}
   collector_yaml: {external: true, name: "${COLLECTOR_YAML_CONFIG:?}"}

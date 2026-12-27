@@ -59,6 +59,16 @@ assert "HTTP redirects to HTTPS" equal \
     "$(outside exec "$a" curl -s -m 10 -o /dev/null --resolve "$DOMAIN:80:$node_ip" -w '%{http_code} %{redirect_url}' "http://$DOMAIN/api/products?lat=1&lng=2")" \
     "308 https://$DOMAIN/api/products?lat=1&lng=2"
 
+log "the start page and the API reference"
+page() { # PATH TEXT
+    visit "$a" "$1"
+    assert "$1 is served" equal "$STATUS $(grep -cF "$2" <<<"$BODY")" "200 1"
+}
+page / '<title>Blinkut: flash sale backend</title>'
+page /docs '<title>Blinkut API reference</title>'
+page /openapi.yaml 'openapi: 3.0.3'
+page /architecture.svg '</svg>'
+
 log "private routes"
 http GET /readyz
 assert "the Gateway itself answers readiness" equal "$STATUS" 200

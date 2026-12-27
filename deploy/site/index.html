@@ -1,0 +1,40 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Blinkut: flash sale backend</title>
+  <meta name="description" content="The backend for a grocery flash sale with 50,000 units in 500 stores.">
+  <link rel="icon" href="data:,">
+  <style>
+    body { max-width: 960px; margin: 0 auto; padding: 48px 20px; font: 17px/1.6 Inter, system-ui, "Segoe UI", Arial, sans-serif; color: #1f2937; background: #fff; }
+    h1 { margin: 0 0 8px; font-size: 32px; line-height: 1.2; }
+    h2 { margin: 40px 0 8px; font-size: 21px; }
+    p { max-width: 680px; margin: 0 0 16px; }
+    a { color: #1d4ed8; }
+    ul { padding-left: 20px; }
+    li { margin-bottom: 8px; }
+    img { display: block; width: 100%; height: auto; border: 1px solid #d1d5db; }
+    .diagram { overflow-x: auto; }
+    .diagram img { min-width: 760px; box-sizing: border-box; }
+  </style>
+</head>
+<body>
+  <h1>Blinkut</h1>
+  <p>The backend for a grocery flash sale: 50,000 units of 20 products in 500 stores, with many people buying at the same moment. It holds stock, takes payment and confirms orders without selling more than a store has.</p>
+  <p>There is no shop to browse here. This address serves the API. Payments and messages are simulated, so nothing is really bought or sent.</p>
+
+  <h2>Links</h2>
+  <ul>
+    <li><a href="/docs">API reference</a>: every call, which you can also try from the page</li>
+    <li><a href="https://github.com/chirag3003/blinkut-accio/blob/main/ARCHITECTURE.md">Architecture</a>: how it works and why it is built this way</li>
+    <li><a href="https://github.com/chirag3003/blinkut-accio#readme">README</a>: how to run it and buy something with it</li>
+    <li><a href="https://github.com/chirag3003/blinkut-accio/blob/main/docs/events.md">Events</a>: the messages the services send each other</li>
+    <li><a href="https://github.com/chirag3003/blinkut-accio">Source code</a></li>
+    <li><a href="/healthz">Health check</a>: shows <code>ok</code> when the API is up</li>
+  </ul>
+
+  <h2>Architecture</h2>
+  <div class="diagram"><a href="/architecture.svg"><img src="/architecture.svg" width="1600" height="1040" alt="The client calls the Gateway through Caddy. The Gateway calls Catalog, Inventory and Checkout, and Checkout calls Inventory. Each service keeps its own data in PostgreSQL. The services exchange events through RabbitMQ. An OpenTelemetry Collector sends logs, metrics and traces to SigNoz Cloud."></a></div>
+</body>
+</html>

@@ -258,6 +258,10 @@ publish_secrets() {
 publish_configs() {
     RABBITMQ_CONF_CONFIG=$(publish config rabbitmq_conf <"$ROOT/deploy/rabbitmq/rabbitmq.conf")
     CADDY_CONF_CONFIG=$(publish config caddy_conf <"$ROOT/deploy/proxy/Caddyfile")
+    SITE_INDEX_CONFIG=$(publish config site_index <"$ROOT/deploy/site/index.html")
+    SITE_DOCS_CONFIG=$(publish config site_docs <"$ROOT/deploy/site/docs.html")
+    SITE_OPENAPI_CONFIG=$(publish config site_openapi <"$ROOT/docs/openapi.yaml")
+    SITE_DIAGRAM_CONFIG=$(publish config site_diagram <"$ROOT/docs/architecture/architecture.svg")
     COLLECTOR_YAML_CONFIG=$(publish config collector_yaml <"$ROOT/deploy/observability/collector.yaml")
     # Public, and only read when JWT_PREVIOUS_KEY_ID names it.
     if [[ -n ${JWT_PREVIOUS_KEY_ID:-} ]]; then
@@ -266,6 +270,7 @@ publish_configs() {
     else
         JWT_PREVIOUS_KEY_CONFIG=$(echo none | publish config jwt_previous_key)
     fi
+    export SITE_INDEX_CONFIG SITE_DOCS_CONFIG SITE_OPENAPI_CONFIG SITE_DIAGRAM_CONFIG
     export CADDY_CONF_CONFIG RABBITMQ_CONF_CONFIG COLLECTOR_YAML_CONFIG JWT_PREVIOUS_KEY_CONFIG
 }
 

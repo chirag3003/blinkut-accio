@@ -1,0 +1,27 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Blinkut API reference</title>
+  <link rel="icon" href="data:,">
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.36.0/swagger-ui.css" integrity="sha384-z/AtSaOHGn5MJ5auAHXUypohywlIWLBZo1jeGmhdpVIbCnFhxAH92cwdV41oyINc" crossorigin="anonymous">
+  <style>
+    body { margin: 0; color: #1f2937; background: #fff; }
+    header { max-width: 1420px; margin: 0 auto; padding: 24px 20px 0; box-sizing: border-box; font: 16px/1.6 Inter, system-ui, "Segoe UI", Arial, sans-serif; }
+    header a { color: #1d4ed8; }
+    header p { max-width: 760px; margin: 8px 0; }
+  </style>
+</head>
+<body>
+  <header>
+    <a href="/">Back to the start page</a> · <a href="/openapi.yaml">openapi.yaml</a>
+    <p>To try the calls that need a customer: run <code>POST /api/eval/setup</code>, copy a <code>token</code> from the answer, click <strong>Authorize</strong> and paste it under <code>CustomerBearer</code>. The calls run on this live server.</p>
+  </header>
+  <main id="reference"><noscript>The reference needs JavaScript. The same content is in <a href="/openapi.yaml">openapi.yaml</a>.</noscript></main>
+  <script src="https://cdn.jsdelivr.net/npm/swagger-ui-dist@5.36.0/swagger-ui-bundle.js" integrity="sha384-fUpRgC19yPykTqzdrUbdAg8NTiu16NEKf9U12J+IJWCg8/1mEI8f2+PEIz60Wyd+" crossorigin="anonymous"></script>
+  <script>
+    SwaggerUIBundle({ url: "/openapi.yaml", dom_id: "#reference", deepLinking: true, defaultModelsExpandDepth: -1 });
+  </script>
+</body>
+</html>

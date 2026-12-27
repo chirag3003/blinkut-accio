@@ -125,7 +125,8 @@ curl -s $API/api/orders/$ORDER -H "Authorization: Bearer $TOKEN" | jq
 | `POST /api/payments/webhook` | Where the payment provider reports a result. The body must be signed. |
 
 All calls, including sign-in and cart changes, are in
-[docs/openapi.yaml](docs/openapi.yaml). All events between services are in
+[docs/openapi.yaml](docs/openapi.yaml). The deployed server shows them at `/docs`,
+where you can also try them. All events between services are in
 [docs/events.md](docs/events.md).
 
 `GET /healthz` says that a service is running. `GET /readyz` says that it can also
