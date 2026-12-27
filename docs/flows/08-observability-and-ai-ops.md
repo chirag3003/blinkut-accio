@@ -16,7 +16,7 @@ instruments, deployment assets and investigation below are the design.
 **Status:** instrumentation, the Collector, dashboards, alert rules and their
 loader are built, and collection is rehearsed against a local stand-in. SigNoz
 Cloud, the alert email and the MCP investigation are still to be proven, with the
-[runbook](../runbook.md#6-monitoring-optional).
+[runbook](../runbook.md#6-monitoring).
 No new customer endpoint, database schema or domain event is required.
 
 ## 8.1–8.2 SigNoz Cloud and collection
