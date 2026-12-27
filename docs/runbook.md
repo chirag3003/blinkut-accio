@@ -18,7 +18,9 @@ running `make bootstrap`.
 - [ ] A security group allowing TCP 22 from your own IP, and 80 and 443 from
       anywhere. Nothing else: never open the Swarm ports (2377, 7946, 4789).
 - [ ] A second machine to generate load.
-- [ ] Optional: a SigNoz Cloud account, and an S3-compatible bucket for backups.
+- [ ] A SigNoz Cloud account. The brief requires monitoring (M7), although
+      purchases work without it.
+- [ ] Optional: an S3-compatible bucket for backups.
 
 ## 2. Prepare the host
 
@@ -120,7 +122,9 @@ at a time, without reseeding. There is no rollback command.
 | A job failed | The log it names in `/opt/blinkut/logs/`, before rerunning |
 | Certificate error | The `A` record, no `AAAA`, ports 80 and 443, `docker service logs blinkut_caddy` |
 
-## 6. Monitoring (optional)
+## 6. Monitoring
+
+Required for M7. Purchases work without it.
 
 Send telemetry to SigNoz Cloud:
 
@@ -133,6 +137,15 @@ make bootstrap                                                # restarts the app
 Then load the dashboards and alerts with `make signoz-load`, and connect your AI
 client over MCP: both in
 [deploy/observability/README.md](../deploy/observability/README.md).
+
+Only a sample of ordinary traces and logs is sent: 10% of checkouts and 5% of the
+rest. To find one purchase in SigNoz, add this to `deploy/.env`, run
+`make bootstrap`, and remove it again before a load run:
+
+```sh
+COLLECTOR_SAMPLE_CHECKOUT=100
+COLLECTOR_SAMPLE_ORDINARY=100
+```
 
 After loading, open every dashboard and check every alert rule's query,
 threshold and recipient. Panels for things that have not happened yet are empty.
@@ -248,7 +261,7 @@ curl -s $B/api/orders/<order-id> -H "Authorization: Bearer $T"    # until CONFIR
 | **M6:** RPS, p95, error rate, status breakdown, stock audit, **oversell 0**; three runs and medians | Section 7 | `docs/results/<run-id>/` |
 | Smoke and smaller evaluator-style rerun | Section 7, small runs | `docs/results/<run-id>/` |
 | Resource graphs, Gateway RED for the same interval | SigNoz dashboards; name them in `facts.json` | `docs/results/<run-id>/` |
-| **M7:** correlated logs and trace of one purchase, no secrets | `docker service logs blinkut_<service> 2>&1 \| grep demo-1` for gateway, inventory, checkout, notification; SigNoz trace | `correlated-logs.md` |
+| **M7:** correlated logs and trace of one purchase, no secrets | `docker service logs blinkut_<service> 2>&1 \| grep demo-1` for gateway, inventory, checkout, notification; SigNoz trace, with the sampling of section 6 at 100 | `correlated-logs.md` |
 | Dashboards populated | Screenshots during a load run | `dashboards/` |
 | Alert firing and resolved email | A fault or load that crosses a rule | `alerts.md` |
 | `409`, `429` reasons and `5xx` apart; compared with Locust | `hot-sku` run and dashboards | `overload.md` |

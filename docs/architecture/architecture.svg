@@ -79,7 +79,7 @@
   <path d="M190,519 v72 a60,9 0 0 0 120,0 v-72" class="store"/>
   <ellipse cx="250" cy="519" rx="60" ry="9" class="store"/>
   <text x="250" y="552" class="sb" text-anchor="middle">Redis</text>
-  <text x="250" y="572" class="s" text-anchor="middle">cache</text>
+  <text x="250" y="572" class="s" text-anchor="middle">cache, stores</text>
   <path d="M332,470 V676" class="event" marker-end="url(#e)"/>
   <path d="M356,680 V474" class="event" marker-end="url(#e)"/>
   <text x="80" y="744" class="b">From Catalog: product and price changes</text>

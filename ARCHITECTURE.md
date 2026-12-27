@@ -36,8 +36,8 @@ want to change the same number in the database at the same time.
 | --- | --- | --- |
 | **Caddy** | Accepts HTTPS and passes requests to the Gateway | Its certificate |
 | **Gateway** | Signs customers in, checks login tokens, limits request rates, forwards each request to one service | Users and sessions in PostgreSQL. Sign-in codes, limits and logged-out sessions in Redis. |
-| **Catalog** | Lists products, prices and stores, and shows whether something is in stock | Products, stores and a *copy* of the stock count in PostgreSQL. A cache in Redis. |
-| **Inventory** | Holds, sells and returns units. Finds the nearest store with stock. Runs the cart and the waiting room. | The *real* stock count and all holds in PostgreSQL. The waiting room in Redis. |
+| **Catalog** | Lists products, prices and stores, and shows whether something is in stock | Products, stores and a *copy* of the stock count in PostgreSQL. A cache and the list of store locations in Redis. |
+| **Inventory** | Holds, sells and returns units. Finds the nearest store with stock. Runs the cart and the waiting room. | The *real* stock count and all holds in PostgreSQL. The waiting room in Redis. It also reads the store locations that Catalog puts there. |
 | **Checkout** | Creates orders, takes payments, makes refunds. Contains the mock payment provider. | Orders, payments and received payment results in PostgreSQL |
 | **Notification** | Sends order messages through a mock sender | Messages to send in PostgreSQL |
 | **RabbitMQ** | Carries events between the services | Recent events |
@@ -125,7 +125,8 @@ as it can do:
 
 1. **Per customer.** 10 cart and checkout requests per second, with short bursts of
    20. This stops one person or script from taking all the capacity.
-2. **Waiting room.** For flash sale products, about 200 people per second are let
+2. **Waiting room.** For products marked as flash sale products (10 of the 20 in
+   the sample data, and none made by the test setup call), about 200 people per second are let
    through for each product in each store. Others get `429` with their position
    in line and a time to retry. They keep their place if they retry within 10
    seconds. The line is in Redis, so it is the same for every copy of Inventory.
@@ -156,7 +157,9 @@ continues from there. Each step can safely be repeated: asking Inventory twice t
 sell the same hold for the same payment sells it once.
 
 **Pressing the button twice.** Every checkout request has an `Idempotency-Key`
-chosen by the client. The same key returns the same order. The database also allows
+chosen by the client. The same key returns the same order. If the
+first request is still running, the second gets `409` and should be sent again after
+one second with the same key. The database also allows
 one order per hold and one open payment per order, so even two different keys
 cannot charge twice.
 
@@ -238,7 +241,7 @@ it is busy. ([Detailed design](docs/flows/02-location-and-store-discovery.md))
 | --- | --- | --- |
 | Inventory is slow or down | Browsing works, but if Inventory is down for over 10 seconds stock is shown as "unknown". Reserving gives an error quickly. | The Gateway stops calling it for 5 seconds after repeated failures, then tries again. |
 | RabbitMQ is down | Buying works. Shown stock becomes "unknown". Messages arrive late. | Events wait in the database and are sent when it returns. |
-| Redis is down | Browsing a store works, more slowly. Signing in and reserving do not. | Payments that already started still finish. |
+| Redis is down | Browsing a known store works, more slowly. Signing in, finding nearby stores, the cart, checkout and order status do not. | Payments that already started still finish. |
 | Checkout stops during a payment | The order stays `PENDING` a little longer | Another copy continues from the last saved step. |
 | The Catalog copy reading stock events stops | Nothing, or stock a few seconds older | The other copy takes over from the last saved position. |
 | PostgreSQL is down | Most requests fail | Nothing is lost. Services reconnect when it returns. |
@@ -286,12 +289,14 @@ Checkout run two copies each. For work that must have one worker, such as sendin
 events in order, the copies agree through a database lock on which one does it. The
 other takes over if it stops.
 
-Every request gets an ID that is passed from service to service and through events,
-and is written in every log line. One purchase can be followed through all services
-by searching for that ID.
+Every request gets an ID, or keeps the one the client sends in `X-Correlation-ID`. It
+is passed from service to service and through events, and is written in the logs of
+that work. A client that sends the same ID when holding units and when checking out
+can have the whole purchase found with one search.
 
 If monitoring is turned on, an OpenTelemetry Collector sends logs, metrics and traces
-to SigNoz Cloud, which has the dashboards and alerts. An AI client can connect to
+to SigNoz Cloud, which has the dashboards and alerts. It sends all metrics and errors,
+but only a sample of ordinary logs and traces, to limit the volume. An AI client can connect to
 SigNoz with read-only access and answer questions such as "why did checkout errors
 rise at 20:03?" from the recorded data.
 ([Deployment](docs/flows/09-deployment-and-infrastructure.md),
@@ -314,9 +319,10 @@ These are expectations from the design. The load test on the real server will sh
 which limit is reached first, and its results belong in `docs/results/`.
 
 **One very popular product in one store.** Every buyer changes the same row, one
-after the other, so its speed has a ceiling that more servers do not raise. The
-waiting room keeps the load under that ceiling. With 10 times the buyers, the line
-gets longer; the stock stays correct. To go faster, the row could be split into
+after the other, so its speed has a ceiling that more servers do not raise. For
+flash sale products the waiting room limits how many try at once; for others, the
+limits per service do. With 10 times the buyers, more people wait or get `429`, but
+the stock stays correct. To go faster, the row could be split into
 several smaller counts. That makes the last few units harder to sell, so it is not
 done here.
 
