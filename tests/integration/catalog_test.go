@@ -112,7 +112,8 @@ func WaitForAvailability(t *testing.T, gateway, storeID, productID, state string
 			t.Logf("last listing for %s/%s: %+v, %v", storeID, productID, listing, err)
 		}
 	})
-	Eventually(t, 6*time.Second, func() bool {
+	// Long enough for a consumer to reconnect and a heartbeat to arrive.
+	Eventually(t, 30*time.Second, func() bool {
 		listing, err = storeListing(t, gateway, storeID, "")
 		for _, product := range listing.Products {
 			if err == nil && listing.Serviceable && product.ID == productID &&

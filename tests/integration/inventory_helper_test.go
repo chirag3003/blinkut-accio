@@ -60,7 +60,10 @@ type ReserveResult struct {
 	ReservationID string `json:"reservation_id"`
 }
 
-var reserveClient = &http.Client{Timeout: 20 * time.Second, Transport: &http.Transport{MaxIdleConnsPerHost: 256}}
+// A service closes a connection that is idle for HTTP_READ_TIMEOUT (5s), and a
+// POST sent on it at that moment fails. The client gives idle ones up first.
+var reserveClient = &http.Client{Timeout: 20 * time.Second,
+	Transport: &http.Transport{MaxIdleConnsPerHost: 256, IdleConnTimeout: 2 * time.Second}}
 
 // TryReserve is safe to call from any goroutine. key may be empty.
 func TryReserve(ctx context.Context, gatewayURL, token, key, body string) (ReserveResult, error) {

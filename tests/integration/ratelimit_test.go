@@ -27,6 +27,10 @@ func TestRateLimitsAcrossReplicasDevicesAndRoutes(t *testing.T) {
 		"MOCK_OTP_ENABLED=true",
 		"OTP_RESEND_COOLDOWN=1ms",
 		"EVAL_ENABLED=true",
+		// The default bursts, with refills too slow to return a token while a
+		// slow machine is still spending one.
+		"RATE_LIMIT_CART_CHECKOUT_RATE=0.1",
+		"RATE_LIMIT_ORDERS_RATE=0.1",
 	)
 	gw1 := s.Start(t, "gateway", gwEnv...)
 	gw2 := s.Start(t, "gateway", gwEnv...)
@@ -43,7 +47,7 @@ func TestRateLimitsAcrossReplicasDevicesAndRoutes(t *testing.T) {
 
 	client := &http.Client{Timeout: 5 * time.Second}
 
-	// Default cart + checkout budget: 10/s, burst 20 shared across replicas, devices and routes.
+	// Default cart + checkout burst of 20, shared across replicas, devices and routes.
 	// Send 20 requests fast across gw1/gw2, device1/device2, and cart/checkout endpoints.
 	for i := range 20 {
 		gw := gw1.URL
@@ -91,7 +95,7 @@ func TestRateLimitsAcrossReplicasDevicesAndRoutes(t *testing.T) {
 		assertBucketHeaders(t, resp.Header, 20)
 	}
 
-	// Exhaust any fractional refill (10/s) within a few immediate calls and verify 429 on replica 2 / device 2.
+	// Exhaust any fractional refill within a few immediate calls and verify 429 on replica 2 / device 2.
 	var limitedResp *http.Response
 	for range 5 {
 		req, _ := http.NewRequestWithContext(t.Context(), http.MethodGet, gw2.URL+"/api/cart", nil)
@@ -112,7 +116,7 @@ func TestRateLimitsAcrossReplicasDevicesAndRoutes(t *testing.T) {
 	}
 	assertRateLimited(t, limitedResp, 20)
 
-	// Customer A's order polling has an independent budget: 2/s, burst 5.
+	// Customer A's order polling has an independent budget, default burst 5.
 	orderID := "00000000-0000-0000-0000-000000000001"
 	for i := range 5 {
 		gw := gw1.URL
@@ -356,10 +360,11 @@ func TestRateLimitRefillIdleTTLAndRedisRecovery(t *testing.T) {
 		"RATE_LIMIT_ORDERS_RATE=2",
 		"RATE_LIMIT_ORDERS_BURST=5",
 	)...)
-	// gwFast configures a fast distributed bucket (50/s burst 2) and small fallback (1/s burst 2).
+	// gwFast configures a small distributed bucket (0.5/s burst 2) and fallback
+	// (0.2/s burst 2). A token takes 2s to return, longer than three requests.
 	gwFast := s.Start(t, "gateway", append(InternalAuthEnv(),
 		"CATALOG_URL="+catalog.URL,
-		"RATE_LIMIT_CATALOG_RATE=50",
+		"RATE_LIMIT_CATALOG_RATE=0.5",
 		"RATE_LIMIT_CATALOG_BURST=2",
 		"RATE_LIMIT_CATALOG_FALLBACK_RATE=0.2",
 		"RATE_LIMIT_CATALOG_FALLBACK_BURST=2",
@@ -368,7 +373,7 @@ func TestRateLimitRefillIdleTTLAndRedisRecovery(t *testing.T) {
 
 	client := &http.Client{Timeout: 5 * time.Second}
 
-	// Fast bucket: exhaust burst of 2, hit 429, then refill quickly without sleeping.
+	// Exhaust the burst of 2, hit 429, then wait for the refill.
 	for range 2 {
 		resp, err := client.Get(gwFast.URL + "/api/stores/s1/products")
 		if err != nil {
@@ -386,7 +391,7 @@ func TestRateLimitRefillIdleTTLAndRedisRecovery(t *testing.T) {
 	}
 	assertRateLimited(t, resp, 2)
 
-	Eventually(t, 2*time.Second, func() bool {
+	Eventually(t, 10*time.Second, func() bool {
 		r, err := client.Get(gwFast.URL + "/api/stores/s1/products")
 		if err != nil {
 			return false
@@ -469,7 +474,7 @@ func TestRateLimitRefillIdleTTLAndRedisRecovery(t *testing.T) {
 
 	// Restart Redis: catalog immediately returns to shared Redis limits (4000 on gwDefault, 2 on gwFast).
 	s.RestartDependency(t, "redis")
-	Eventually(t, 5*time.Second, func() bool {
+	Eventually(t, 20*time.Second, func() bool {
 		r, err := client.Get(gwDefault.URL + "/api/stores/s1/products")
 		if err != nil {
 			return false

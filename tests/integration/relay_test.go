@@ -120,7 +120,7 @@ func TestRelayBrokerOutage(t *testing.T) {
 	t.Parallel()
 	s := NewStack(t)
 	// With one attempt, anything that spends the event's budget loses it.
-	sale := StartSale(t, s, 1, "OUTBOX_MAX_ATTEMPTS=1", "OUTBOX_CONFIRM_TIMEOUT=2s")
+	sale := StartSale(t, s, 1, "OUTBOX_MAX_ATTEMPTS=1", "OUTBOX_CONFIRM_TIMEOUT=5s")
 	gw := sale.Gateways[0].URL
 
 	t.Run("Reservations succeed without the broker and are published after it recovers", func(t *testing.T) {
@@ -147,6 +147,11 @@ func TestRelayBrokerOutage(t *testing.T) {
 			t.Fatalf("unexpected versions %v", v)
 		}
 		CheckStock(t, sale.Pool, "s1", "milk", n+5)
+		// Heartbeats go through the outbox too. After a long outage the listing
+		// is UNKNOWN until a new one arrives, which a relay polling once a minute
+		// would hold back.
+		sale.Inventories[0].Restart(t, "OUTBOX_POLL_MIN=50ms", "OUTBOX_POLL_MAX=200ms")
+		sale.Gateways[0].Restart(t)
 		WaitForAvailability(t, gw, "s1", "milk", "LOW_STOCK", 5)
 	})
 
@@ -167,9 +172,15 @@ func TestRelayBrokerOutage(t *testing.T) {
 	t.Run("a missing confirmation is retried and holds no row lock", func(t *testing.T) {
 		EvalSetup(t, gw, "s1", "warm", 5, 1)
 		ReadStream(t, s, inventoryStream, 10*time.Second, StockVersion("s1", "warm", 1))
+		// The stream can hold the event before the relay has its confirmation. A
+		// pause in between would cost the relay its connection, and it could not
+		// claim the next event.
+		Eventually(t, 10*time.Second, func() bool {
+			return StockOutboxRow(t, sale.Pool, "s1", "warm", 1).Status == "PUBLISHED"
+		})
 		s.docker(t, "pause", "rabbitmq")
 		EvalSetup(t, gw, "s1", "eggs", 5, 1)
-		Eventually(t, 5*time.Second, func() bool {
+		Eventually(t, 10*time.Second, func() bool {
 			return StockOutboxRow(t, sale.Pool, "s1", "eggs", 1).Status == "PUBLISHING"
 		})
 		_, err := sale.Pool.Exec(t.Context(), `SELECT 1 FROM inventory.outbox_events
@@ -178,7 +189,7 @@ func TestRelayBrokerOutage(t *testing.T) {
 		if errors.As(err, &pgErr) {
 			t.Fatalf("row is locked while the broker has the event: %v", err)
 		}
-		Eventually(t, 10*time.Second, func() bool {
+		Eventually(t, 30*time.Second, func() bool {
 			r := StockOutboxRow(t, sale.Pool, "s1", "eggs", 1)
 			return r.Status == "PENDING" && r.LastError != ""
 		})

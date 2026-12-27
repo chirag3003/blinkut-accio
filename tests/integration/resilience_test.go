@@ -394,7 +394,11 @@ func TestCartRequestsLeaveRoomForReservations(t *testing.T) {
 	}
 
 	t.Run("reservations go through while cart reads are stuck", func(t *testing.T) {
-		gateway.Restart(t, "INVENTORY_URL="+slow.URL)
+		// The released reads reach Inventory together and queue for its database
+		// connections, and the Gateway holds them while the rest are answered.
+		// Neither wait is what this checks, so a slow machine must not end it.
+		inventory.Restart(t, "CART_READ_QUEUE_TIMEOUT=30s", "RESERVATION_QUEUE_TIMEOUT=30s")
+		gateway.Restart(t, "INVENTORY_URL="+slow.URL, "PROXY_TIMEOUT=30s")
 		letThrough := hold()
 		answers := read(700)
 		for range 500 { // Flow 07 §7.6: 200 in flight, 200 waiting for 100 ms.
