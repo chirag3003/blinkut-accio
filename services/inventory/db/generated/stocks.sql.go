@@ -126,6 +126,63 @@ type InsertSeedStocksParams struct {
 	Version      int64
 }
 
+const listStockInvariantViolations = `-- name: ListStockInvariantViolations :many
+WITH live AS (
+    SELECT store_id, product_id, COALESCE(SUM(qty), 0)::bigint AS live_qty
+    FROM inventory.reservations
+    WHERE status IN ('ACTIVE', 'PAYMENT_PENDING')
+    GROUP BY store_id, product_id
+)
+SELECT s.store_id, s.product_id, s.total_stocked, s.available, s.reserved, s.sold,
+       COALESCE(l.live_qty, 0)::bigint AS live_qty
+FROM inventory.stocks s
+LEFT JOIN live l USING (store_id, product_id)
+WHERE s.available < 0
+   OR s.reserved < 0
+   OR s.sold < 0
+   OR s.available + s.reserved + s.sold <> s.total_stocked
+   OR s.reserved <> COALESCE(l.live_qty, 0)
+`
+
+type ListStockInvariantViolationsRow struct {
+	StoreID      string
+	ProductID    string
+	TotalStocked int64
+	Available    int64
+	Reserved     int64
+	Sold         int64
+	LiveQty      int64
+}
+
+// One statement, so stocks and live reservations come from the same snapshot.
+func (q *Queries) ListStockInvariantViolations(ctx context.Context) ([]ListStockInvariantViolationsRow, error) {
+	rows, err := q.db.Query(ctx, listStockInvariantViolations)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var items []ListStockInvariantViolationsRow
+	for rows.Next() {
+		var i ListStockInvariantViolationsRow
+		if err := rows.Scan(
+			&i.StoreID,
+			&i.ProductID,
+			&i.TotalStocked,
+			&i.Available,
+			&i.Reserved,
+			&i.Sold,
+			&i.LiveQty,
+		); err != nil {
+			return nil, err
+		}
+		items = append(items, i)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, err
+	}
+	return items, nil
+}
+
 const lockStocksForMove = `-- name: LockStocksForMove :many
 SELECT store_id, available
 FROM inventory.stocks

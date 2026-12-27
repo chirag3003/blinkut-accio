@@ -136,3 +136,8 @@ FROM pending
 WHERE r.id = pending.pending_id
   AND pending.expires_at > clock_timestamp()
 RETURNING r.expires_at;
+
+-- name: CountLiveReservations :one
+SELECT count(*)::bigint
+FROM inventory.reservations
+WHERE status IN ('ACTIVE', 'PAYMENT_PENDING');

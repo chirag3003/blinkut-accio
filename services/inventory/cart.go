@@ -16,6 +16,7 @@ import (
 type cartHandler struct {
 	pool, critical *pgxpool.Pool
 	stores         *storeFinder
+	metrics        *inventoryMetrics
 }
 
 type cartLine struct {

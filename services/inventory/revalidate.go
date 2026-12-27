@@ -59,12 +59,21 @@ func (h *cartHandler) revalidate(c fiber.Ctx) error {
 	items := make([]revalidatedLine, 0, len(rows))
 	for _, row := range rows {
 		var line *revalidatedLine
+		var didExpire, didRelease bool
 		if err := withTx(ctx, h.pool, func(q *inventorydb.Queries) error {
+			didExpire, didRelease = false, false
 			var err error
-			line, err = revalidateTx(ctx, q, row.ID.Bytes, owner, stores)
+			line, didExpire, didRelease, err = revalidateTx(ctx, q, row.ID.Bytes, owner, stores)
 			return err
 		}); err != nil {
+			h.metrics.recordStockError(ctx, err)
 			return respondError(c, err)
+		}
+		if didExpire {
+			h.metrics.expired.Add(ctx, 1)
+		}
+		if didRelease {
+			h.metrics.released.Add(ctx, 1)
 		}
 		if line != nil {
 			items = append(items, *line)
@@ -75,23 +84,24 @@ func (h *cartHandler) revalidate(c fiber.Ctx) error {
 
 // revalidateTx settles one reservation against stores, nearest first. A nil
 // line means the reservation is no longer live.
-func revalidateTx(ctx context.Context, q *inventorydb.Queries, id, owner uuid.UUID, stores []string) (*revalidatedLine, error) {
+func revalidateTx(ctx context.Context, q *inventorydb.Queries, id, owner uuid.UUID, stores []string) (*revalidatedLine, bool, bool, error) {
 	res, err := lockOwnedReservation(ctx, q, id, owner)
 	if err != nil {
-		return nil, err
+		return nil, false, false, err
 	}
 	line := &revalidatedLine{ReservationID: id, ProductID: res.ProductID, StoreID: &res.StoreID}
 	switch {
 	case res.Status == "PAYMENT_PENDING":
 		line.Status = lineUnchanged
-		return line, nil
+		return line, false, false, nil
 	case res.Status != "ACTIVE":
-		return nil, nil
+		return nil, false, false, nil
 	case res.ActiveOverdue:
-		return nil, expireReservation(ctx, q, id, true)
+		expired, err := expireReservationResult(ctx, q, id, true)
+		return nil, expired, false, err
 	case slices.Contains(stores, res.StoreID):
 		line.Status = lineRetained
-		return line, nil
+		return line, false, false, nil
 	}
 
 	// Lock every row that may take part in key order, then choose by distance.
@@ -99,7 +109,7 @@ func revalidateTx(ctx context.Context, q *inventorydb.Queries, id, owner uuid.UU
 		ProductID: res.ProductID, StoreIds: append(slices.Clone(stores), res.StoreID),
 	})
 	if err != nil {
-		return nil, err
+		return nil, false, false, err
 	}
 	available := make(map[string]int64, len(rows))
 	for _, row := range rows {
@@ -107,15 +117,16 @@ func revalidateTx(ctx context.Context, q *inventorydb.Queries, id, owner uuid.UU
 	}
 	// Waiting for those rows may have outlasted the reservation.
 	if expired, err := expireReservationResult(ctx, q, id, true); err != nil || expired {
-		return nil, err
+		return nil, expired, false, err
 	}
 	i := slices.IndexFunc(stores, func(store string) bool { return available[store] >= res.Qty })
 	if i < 0 {
 		line.Status, line.StoreID = lineUnavailable, nil
-		return line, releaseReservation(ctx, q, id)
+		released, err := releaseReservation(ctx, q, id)
+		return line, false, released, err
 	}
 	line.Status, line.StoreID = lineMigrated, &stores[i]
-	return line, moveReservation(ctx, q, res, stores[i])
+	return line, false, false, moveReservation(ctx, q, res, stores[i])
 }
 
 // moveReservation requires the caller to have locked an unexpired ACTIVE

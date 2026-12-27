@@ -38,6 +38,7 @@ type bindResponse struct {
 type handoffHandler struct {
 	pool            *pgxpool.Pool
 	paymentDeadline time.Duration
+	metrics         *inventoryMetrics
 }
 
 func (h *handoffHandler) bind(c fiber.Ctx) error {

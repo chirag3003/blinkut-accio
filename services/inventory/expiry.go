@@ -15,14 +15,9 @@ import (
 	"github.com/jackc/pgx/v5/pgxpool"
 )
 
-// expireReservation ends a live reservation as EXPIRED, returns its units and
-// writes ReservationExpired, or does nothing. With onlyIfDue false it also ends
-// a payment-pending one whose original deadline has passed.
-func expireReservation(ctx context.Context, q *inventorydb.Queries, id uuid.UUID, onlyIfDue bool) error {
-	_, err := expireReservationResult(ctx, q, id, onlyIfDue)
-	return err
-}
-
+// expireReservationResult ends a live reservation as EXPIRED, returns its units
+// and writes ReservationExpired, or does nothing. With onlyIfDue false it also
+// ends a payment-pending one whose original deadline has passed.
 func expireReservationResult(ctx context.Context, q *inventorydb.Queries, id uuid.UUID, onlyIfDue bool) (bool, error) {
 	ended, ok, err := endReservation(ctx, q, id, "EXPIRED", onlyIfDue)
 	if err != nil || !ok {
@@ -40,9 +35,10 @@ type sweeper struct {
 	pool      *pgxpool.Pool
 	interval  time.Duration
 	batchSize int32
+	metrics   *inventoryMetrics
 }
 
-func newSweeper(pool *pgxpool.Pool) (*sweeper, error) {
+func newSweeper(pool *pgxpool.Pool, metrics *inventoryMetrics) (*sweeper, error) {
 	interval, err := config.Duration("EXPIRY_SWEEP_INTERVAL", time.Second)
 	if err != nil {
 		return nil, err
@@ -51,7 +47,7 @@ func newSweeper(pool *pgxpool.Pool) (*sweeper, error) {
 	if err != nil {
 		return nil, err
 	}
-	return &sweeper{pool: pool, interval: interval, batchSize: int32(batchSize)}, nil
+	return &sweeper{pool: pool, interval: interval, batchSize: int32(batchSize), metrics: metrics}, nil
 }
 
 type dueReservation = inventorydb.ClaimDueActiveReservationsRow
@@ -121,7 +117,11 @@ func (s *sweeper) sweep(ctx context.Context, claim claimDue) (n int, err error) 
 		return nil
 	})
 	if err != nil {
+		s.metrics.recordStockError(ctx, err)
 		return 0, err
+	}
+	if len(expired) > 0 {
+		s.metrics.expired.Add(ctx, int64(len(expired)))
 	}
 	for _, id := range expired {
 		slog.Info("reservation expired", "reservation_id", id)

@@ -36,6 +36,10 @@ func registerRoutes(app *fiber.App, r *service.Resources) error {
 	if err != nil {
 		return err
 	}
+	metrics, err := newInventoryMetrics()
+	if err != nil {
+		return err
+	}
 	stores, err := newStoreFinder(r)
 	if err != nil {
 		return err
@@ -44,7 +48,11 @@ func registerRoutes(app *fiber.App, r *service.Resources) error {
 	if err != nil {
 		return err
 	}
-	expiry, err := newSweeper(r.Pools["background"])
+	expiry, err := newSweeper(r.Pools["background"], metrics)
+	if err != nil {
+		return err
+	}
+	monitor, err := newStockMonitor(r.Pools["background"], room, metrics)
 	if err != nil {
 		return err
 	}
@@ -75,6 +83,7 @@ func registerRoutes(app *fiber.App, r *service.Resources) error {
 	verifier := r.CustomerVerifier()
 	r.Go(func(ctx context.Context) { deleteExpiredKeys(ctx, r.Pools["background"], keyCleanupInterval) })
 	r.Go(expiry.run)
+	r.Go(monitor.run)
 	r.Go(products.run)
 	r.Go(relay.Run)
 	r.Go(beat.run)
@@ -86,20 +95,20 @@ func registerRoutes(app *fiber.App, r *service.Resources) error {
 	r.Report(service.Probe{Name: "redis", Check: func(ctx context.Context) error { return r.Redis.Ping(ctx).Err() }})
 
 	internalAuth := auth.NewInternalAuth(r.Config.InternalSecrets)
-	h := &inventoryHandler{svc: &inventoryService{pool: r.Pools["customer"]}}
+	h := &inventoryHandler{svc: &inventoryService{pool: r.Pools["customer"], metrics: metrics}}
 	app.Post("/internal/eval/seed", internalAuth.Allow("gateway"), h.evalSeed)
 	app.Get("/internal/inventory/snapshot", internalAuth.Allow("catalog"), stocks.Handle)
 
-	handoff := &handoffHandler{pool: r.Pools["critical"], paymentDeadline: paymentDeadline}
+	handoff := &handoffHandler{pool: r.Pools["critical"], paymentDeadline: paymentDeadline, metrics: metrics}
 	app.Post("/internal/reservations/:id/bind", internalAuth.Allow("checkout"), handoff.bind)
 	app.Post("/internal/reservations/:id/confirm", internalAuth.Allow("checkout"), handoff.confirm)
 	app.Post("/internal/reservations/:id/fail", internalAuth.Allow("checkout"), handoff.fail)
 	app.Post("/internal/reservations/:id/expire", internalAuth.Allow("checkout"), handoff.expire)
 
-	reserve := &reserver{pool: r.Pools["customer"], stores: stores, room: room, ttl: reservationTTL, keyTTL: keyTTL}
+	reserve := &reserver{pool: r.Pools["customer"], stores: stores, room: room, ttl: reservationTTL, keyTTL: keyTTL, metrics: metrics}
 	app.Post("/api/cart/reserve", auth.RequireCustomer(verifier), reservations.Handler, reserve.handle)
 	// A cancel is a Reservation Release, so it keeps the critical pool.
-	cart := &cartHandler{pool: r.Pools["customer"], critical: r.Pools["critical"], stores: stores}
+	cart := &cartHandler{pool: r.Pools["customer"], critical: r.Pools["critical"], stores: stores, metrics: metrics}
 	app.Get("/api/cart", auth.RequireCustomer(verifier), cartReads.Handler, cart.read)
 	app.Post("/api/cart/revalidate", auth.RequireCustomer(verifier), reservations.Handler, cart.revalidate)
 	app.Patch("/api/cart/reservations/:id", auth.RequireCustomer(verifier), cartEdits.Handler, cart.changeQuantity)

@@ -159,6 +159,19 @@ func (q *Queries) ClaimReservation(ctx context.Context, arg ClaimReservationPara
 	return expires_at, err
 }
 
+const countLiveReservations = `-- name: CountLiveReservations :one
+SELECT count(*)::bigint
+FROM inventory.reservations
+WHERE status IN ('ACTIVE', 'PAYMENT_PENDING')
+`
+
+func (q *Queries) CountLiveReservations(ctx context.Context) (int64, error) {
+	row := q.db.QueryRow(ctx, countLiveReservations)
+	var column_1 int64
+	err := row.Scan(&column_1)
+	return column_1, err
+}
+
 const endReservation = `-- name: EndReservation :one
 WITH live AS MATERIALIZED (
     SELECT h.id AS live_id, h.status AS live_status, h.expires_at, h.payment_deadline

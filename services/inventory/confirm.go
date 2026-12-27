@@ -2,6 +2,7 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"time"
 
 	"blinkut/internal/events"
@@ -26,9 +27,9 @@ func (h *handoffHandler) confirm(c fiber.Ctx) error {
 	}
 	ctx := c.Context()
 	telemetry.Annotate(ctx, "order_id", req.OrderID, "payment_attempt_id", req.AttemptID)
-	var expired bool
+	var expired, didExpire, confirmed bool
 	err = withTx(ctx, h.pool, func(q *inventorydb.Queries) error {
-		expired = false
+		expired, didExpire, confirmed = false, false, false
 		r, err := lockReservationByID(ctx, q, id)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errReservationNotFound
@@ -59,11 +60,15 @@ func (h *handoffHandler) confirm(c fiber.Ctx) error {
 			// We hold the matching pending row, so only its deadline can
 			// have prevented confirmation. Commit expiry before returning 409.
 			expired = true
-			return expireReservation(ctx, q, id, true)
+			didExpire, err = expireReservationResult(ctx, q, id, true)
+			return err
 		}
 		stock, err := q.SellReservedStock(ctx, inventorydb.SellReservedStockParams{
 			StoreID: ended.StoreID, ProductID: ended.ProductID, Qty: ended.Qty,
 		})
+		if errors.Is(err, pgx.ErrNoRows) {
+			return fmt.Errorf("%w: sell reserved stock underflow", errStockInvariant)
+		}
 		if err != nil {
 			return err
 		}
@@ -71,10 +76,21 @@ func (h *handoffHandler) confirm(c fiber.Ctx) error {
 		if err != nil {
 			return err
 		}
-		return insertInventoryOutbox(ctx, q, env, events.RoutingStockConfirmed)
+		if err := insertInventoryOutbox(ctx, q, env, events.RoutingStockConfirmed); err != nil {
+			return err
+		}
+		confirmed = true
+		return nil
 	})
 	if err != nil {
+		h.metrics.recordStockError(ctx, err)
 		return respondError(c, err)
+	}
+	if confirmed {
+		h.metrics.confirmed.Add(ctx, 1)
+	}
+	if didExpire {
+		h.metrics.expired.Add(ctx, 1)
 	}
 	if expired {
 		return respondError(c, errReservationExpired)

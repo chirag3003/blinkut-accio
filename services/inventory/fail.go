@@ -31,8 +31,10 @@ func (h *handoffHandler) fail(c fiber.Ctx) error {
 	ctx := c.Context()
 	telemetry.Annotate(ctx, "order_id", req.OrderID, "payment_attempt_id", req.AttemptID)
 	var out failReservationResponse
+	var didExpire bool
 	err = withTx(ctx, h.pool, func(q *inventorydb.Queries) error {
 		out = failReservationResponse{}
+		didExpire = false
 		r, err := lockReservationByID(ctx, q, id)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errReservationNotFound
@@ -58,7 +60,8 @@ func (h *handoffHandler) fail(c fiber.Ctx) error {
 				return err
 			}
 			// Matching pending row could not reopen because expires_at has passed.
-			if err := expireReservation(ctx, q, id, false); err != nil {
+			didExpire, err = expireReservationResult(ctx, q, id, false)
+			if err != nil {
 				return err
 			}
 			out = failReservationResponse{Outcome: "EXPIRED", ExpiresAt: r.ExpiresAt.Time.UTC()}
@@ -66,7 +69,8 @@ func (h *handoffHandler) fail(c fiber.Ctx) error {
 		case "ACTIVE":
 			// Idempotent replay after an earlier /fail reopened this attempt.
 			if r.ActiveOverdue {
-				if err := expireReservation(ctx, q, id, true); err != nil {
+				didExpire, err = expireReservationResult(ctx, q, id, true)
+				if err != nil {
 					return err
 				}
 				out = failReservationResponse{Outcome: "EXPIRED", ExpiresAt: r.ExpiresAt.Time.UTC()}
@@ -84,7 +88,11 @@ func (h *handoffHandler) fail(c fiber.Ctx) error {
 		}
 	})
 	if err != nil {
+		h.metrics.recordStockError(ctx, err)
 		return respondError(c, err)
+	}
+	if didExpire {
+		h.metrics.expired.Add(ctx, 1)
 	}
 	return c.JSON(out)
 }
@@ -100,7 +108,9 @@ func (h *handoffHandler) expire(c fiber.Ctx) error {
 	}
 	ctx := c.Context()
 	telemetry.Annotate(ctx, "order_id", req.OrderID, "payment_attempt_id", req.AttemptID)
+	var didExpire bool
 	err = withTx(ctx, h.pool, func(q *inventorydb.Queries) error {
+		didExpire = false
 		r, err := lockReservationByID(ctx, q, id)
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errReservationNotFound
@@ -113,11 +123,11 @@ func (h *handoffHandler) expire(c fiber.Ctx) error {
 		}
 		switch r.Status {
 		case "PAYMENT_PENDING":
-			expired, err := expireReservationResult(ctx, q, id, true)
+			didExpire, err = expireReservationResult(ctx, q, id, true)
 			if err != nil {
 				return err
 			}
-			if !expired {
+			if !didExpire {
 				return errReservationNotDue
 			}
 			return nil
@@ -130,7 +140,11 @@ func (h *handoffHandler) expire(c fiber.Ctx) error {
 		}
 	})
 	if err != nil {
+		h.metrics.recordStockError(ctx, err)
 		return respondError(c, err)
+	}
+	if didExpire {
+		h.metrics.expired.Add(ctx, 1)
 	}
 	return c.JSON(fiber.Map{"outcome": "EXPIRED"})
 }

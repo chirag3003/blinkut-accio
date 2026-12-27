@@ -75,3 +75,21 @@ FROM inventory.stocks
 WHERE product_id = @product_id AND store_id = ANY(@store_ids::text[])
 ORDER BY store_id COLLATE "C"
 FOR NO KEY UPDATE;
+
+-- name: ListStockInvariantViolations :many
+-- One statement, so stocks and live reservations come from the same snapshot.
+WITH live AS (
+    SELECT store_id, product_id, COALESCE(SUM(qty), 0)::bigint AS live_qty
+    FROM inventory.reservations
+    WHERE status IN ('ACTIVE', 'PAYMENT_PENDING')
+    GROUP BY store_id, product_id
+)
+SELECT s.store_id, s.product_id, s.total_stocked, s.available, s.reserved, s.sold,
+       COALESCE(l.live_qty, 0)::bigint AS live_qty
+FROM inventory.stocks s
+LEFT JOIN live l USING (store_id, product_id)
+WHERE s.available < 0
+   OR s.reserved < 0
+   OR s.sold < 0
+   OR s.available + s.reserved + s.sold <> s.total_stocked
+   OR s.reserved <> COALESCE(l.live_qty, 0);
