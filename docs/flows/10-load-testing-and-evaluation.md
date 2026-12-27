@@ -15,6 +15,8 @@ actual deployed results and a smaller reproducible run.
 against local stacks. No deployed measurement exists yet: see the
 [runbook](../runbook.md#7-load-runs).
 
+![Flow 10 load testing, fault exercises and oversell audit architecture showing the run.py coordinator setting up fixtures and running Locust workers against Caddy, Gateway, Blinkut services and PostgreSQL, host fault commands for slow Inventory and consumer kill, read-only opening and closing cmd/audit snapshots, and report.py proving zero oversell before publishing reports.](../architecture/10-load-testing-and-evaluation.svg)
+
 ## 10.1 Scenarios
 
 Run each scenario independently, with a new run ID and isolated fixtures.
