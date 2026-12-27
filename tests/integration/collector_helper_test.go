@@ -50,6 +50,11 @@ func NewCollector(t *testing.T, destination *Receiver, env ...string) *Collector
 	if err := os.WriteFile(key, []byte("test-ingestion-key\n"), 0o600); err != nil {
 		t.Fatal(err)
 	}
+	// Monitoring receivers validate that a password file exists and is non-empty.
+	monitorPass := filepath.Join(t.TempDir(), "monitor-pass")
+	if err := os.WriteFile(monitorPass, []byte("unused-monitor-pass"), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	if c.output, err = os.Create(filepath.Join(t.TempDir(), "collector.log")); err != nil {
 		t.Fatal(err)
 	}
@@ -60,14 +65,21 @@ func NewCollector(t *testing.T, destination *Receiver, env ...string) *Collector
 	c.args = []string{"--network", "host", "--user", fmt.Sprintf("%d:%d", os.Getuid(), os.Getgid()),
 		"-v", root + "/deploy/observability/collector.yaml:/etc/otelcol/collector.yaml:ro",
 		"-v", c.LogDir + ":/var/lib/docker/containers:ro",
+		"-v", "/:/hostfs:ro",
 		"-v", offsets + ":/var/lib/otelcol/offsets",
-		"-v", key + ":/run/secrets/signoz_ingestion_key:ro"}
+		"-v", key + ":/run/secrets/signoz_ingestion_key:ro",
+		"-v", monitorPass + ":/run/secrets/postgres_monitor_password:ro",
+		"-v", monitorPass + ":/run/secrets/rabbitmq_monitor_password:ro"}
 	for _, setting := range append([]string{
 		"SIGNOZ_ENDPOINT=" + destination.server.URL,
 		"SIGNOZ_INGESTION_KEY_FILE=/run/secrets/signoz_ingestion_key",
 		"ENVIRONMENT=rehearsal",
 		"COLLECTION_INTERVAL=1s",
 		"COLLECTOR_DECISION_WAIT=1s",
+		"COLLECTOR_HOST_ROOT=/hostfs",
+		"POSTGRES_ENDPOINT=127.0.0.1:1",
+		"REDIS_ENDPOINT=127.0.0.1:1",
+		"RABBITMQ_ENDPOINT=http://127.0.0.1:1",
 		fmt.Sprintf("COLLECTOR_OTLP_ADDR=127.0.0.1:%d", otlp),
 		fmt.Sprintf("COLLECTOR_HEALTH_ADDR=127.0.0.1:%d", health),
 		fmt.Sprintf("COLLECTOR_METRICS_PORT=%d", freePort(t)),

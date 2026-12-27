@@ -56,12 +56,22 @@ services:
       SIGNOZ_INGESTION_KEY_FILE: /run/secrets/signoz_ingestion_key
       ENVIRONMENT: ${ENVIRONMENT:-local}
       COLLECTION_INTERVAL: ${COLLECTION_INTERVAL:-30s}
+      COLLECTOR_HOST_ROOT: /hostfs
+      POSTGRES_DB: ${POSTGRES_DB:-blinkut}
+      POSTGRES_MONITOR_USER: ${POSTGRES_USER:-blinkut}
+      RABBITMQ_MONITOR_USER: ${RABBITMQ_DEFAULT_USER:-blinkut}
       # Files in deploy/observability/logs, not other containers' logs.
       COLLECTOR_LOG_GLOB: /var/log/blinkut/*.log
       GOMEMLIMIT: 400MiB
+    configs:
+      - source: local_postgres_password
+        target: /run/secrets/postgres_monitor_password
+      - source: local_rabbitmq_password
+        target: /run/secrets/rabbitmq_monitor_password
     volumes:
       - ./deploy/observability/collector.yaml:/etc/otelcol/collector.yaml:ro
       - ./deploy/observability/logs:/var/log/blinkut:ro
+      - /:/hostfs:ro
       - ${SIGNOZ_INGESTION_KEY_FILE:-/dev/null}:/run/secrets/signoz_ingestion_key:ro
       - otel-offsets:/var/lib/otelcol/offsets
     ports:
@@ -69,6 +79,12 @@ services:
     mem_limit: 512m
     stop_grace_period: 30s
     restart: unless-stopped
+
+configs:
+  local_postgres_password:
+    content: "${POSTGRES_PASSWORD:-blinkut_dev}"
+  local_rabbitmq_password:
+    content: "${RABBITMQ_DEFAULT_PASS:-blinkut_dev}"
 
 volumes:
   postgres-data:

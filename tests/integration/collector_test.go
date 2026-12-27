@@ -128,6 +128,36 @@ func TestCollectorStopsWithinItsBound(t *testing.T) {
 	}
 }
 
+// An unavailable infrastructure receiver must not block the host, Collector,
+// OTLP or log pipelines.
+func TestCollectorUnavailableReceiverDoesNotBlockOthers(t *testing.T) {
+	t.Parallel()
+	destination := NewReceiver(t)
+	// NewCollector points PostgreSQL, Redis and RabbitMQ at refused ports.
+	collector := NewCollector(t, destination)
+
+	collector.Send(t, "/v1/metrics", gauge("alive.metric"))
+	collector.Write(t, appContainer, nil, record("gateway", "WARN", "still flowing", nil))
+
+	received(t, destination, "still flowing")
+	for _, metric := range []string{
+		"alive.metric",
+		"system.cpu.time",
+		"system.cpu.utilization",
+		"system.memory.usage",
+		"system.memory.utilization",
+		"system.filesystem.usage",
+		"system.filesystem.utilization",
+		"system.disk.io",
+		"system.network.io",
+		"otelcol_exporter_sent_metric_points",
+	} {
+		t.Run(metric, func(t *testing.T) {
+			Eventually(t, 15*time.Second, func() bool { return len(destination.Points(metric)) > 0 })
+		})
+	}
+}
+
 func gauge(name string, attributes ...*common.KeyValue) *colmetrics.ExportMetricsServiceRequest {
 	return &colmetrics.ExportMetricsServiceRequest{ResourceMetrics: []*metrics.ResourceMetrics{{
 		Resource: &resource.Resource{Attributes: []*common.KeyValue{text("service.name", "inventory")}},

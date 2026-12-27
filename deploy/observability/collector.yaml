@@ -146,6 +146,78 @@ receivers:
           static_configs:
             - targets: ["127.0.0.1:${env:COLLECTOR_METRICS_PORT:-8888}"]
 
+  # Host CPU, memory, disk, filesystem, network and load through read-only mounts.
+  host_metrics:
+    collection_interval: ${env:COLLECTION_INTERVAL:-15s}
+    root_path: ${env:COLLECTOR_HOST_ROOT:-/}
+    scrapers:
+      cpu:
+        metrics:
+          system.cpu.utilization:
+            enabled: true
+      memory:
+        metrics:
+          system.memory.utilization:
+            enabled: true
+      disk:
+      filesystem:
+        exclude_fs_types:
+          match_type: strict
+          fs_types: [autofs, binfmt_misc, bpf, cgroup, cgroup2, configfs, debugfs, devpts, devtmpfs, fusectl, hugetlbfs, iso9660, mqueue, nsfs, overlay, proc, pstore, ramfs, rpc_pipefs, securityfs, squashfs, sysfs, tmpfs, tracefs]
+        metrics:
+          system.filesystem.utilization:
+            enabled: true
+      network:
+      load:
+
+  # Dependencies over private endpoints with least-privilege monitoring accounts.
+  postgresql:
+    endpoint: ${env:POSTGRES_ENDPOINT:-postgres:5432}
+    transport: tcp
+    username: ${env:POSTGRES_MONITOR_USER:-blinkut_monitor}
+    password: ${file:${env:POSTGRES_MONITOR_PASSWORD_FILE:-/run/secrets/postgres_monitor_password}}
+    databases:
+      - ${env:POSTGRES_DB:-blinkut}
+    collection_interval: ${env:COLLECTION_INTERVAL:-15s}
+    timeout: 5s
+    tls:
+      insecure: true
+    metrics:
+      postgresql.database.locks:
+        enabled: true
+      postgresql.deadlocks:
+        enabled: true
+
+  redis:
+    endpoint: ${env:REDIS_ENDPOINT:-redis:6379}
+    username: ${env:REDIS_MONITOR_USER:-}
+    password: ${file:${env:REDIS_MONITOR_PASSWORD_FILE:-/dev/null}}
+    collection_interval: ${env:COLLECTION_INTERVAL:-15s}
+    timeout: 5s
+    metrics:
+      redis.maxmemory:
+        enabled: true
+
+  rabbitmq:
+    endpoint: ${env:RABBITMQ_ENDPOINT:-http://rabbitmq:15672}
+    username: ${env:RABBITMQ_MONITOR_USER:-blinkut_monitor}
+    password: ${file:${env:RABBITMQ_MONITOR_PASSWORD_FILE:-/run/secrets/rabbitmq_monitor_password}}
+    collection_interval: ${env:COLLECTION_INTERVAL:-15s}
+    timeout: 5s
+    metrics:
+      rabbitmq.node.disk_free:
+        enabled: true
+      rabbitmq.node.disk_free_limit:
+        enabled: true
+      rabbitmq.node.disk_free_alarm:
+        enabled: true
+      rabbitmq.node.mem_used:
+        enabled: true
+      rabbitmq.node.mem_limit:
+        enabled: true
+      rabbitmq.node.mem_alarm:
+        enabled: true
+
 processors:
   memory_limiter:
     check_interval: 1s
@@ -361,7 +433,7 @@ service:
       processors: [memory_limiter, tail_sampling, redaction, transform/redact_spans, resource]
       exporters: [otlp_http/signoz]
     metrics:
-      receivers: [otlp, prometheus/self, sum/suppressed]
+      receivers: [otlp, prometheus/self, host_metrics, postgresql, redis, rabbitmq, sum/suppressed]
       processors: [memory_limiter, redaction, resource]
       exporters: [otlp_http/signoz]
     logs:
