@@ -4,7 +4,7 @@ import importlib
 import json
 from collections import Counter
 
-from common import graphs, limits, metrics, render, resources
+from common import graphs, limits, metrics, render, resources, stage_report
 from common.evidence import Evidence
 from common.settings import FACTS
 from common.verdict import Checks, check_generator
@@ -49,7 +49,7 @@ def evaluate(directory):
         "resources": _resources(evidence),
         "dataset": list(evidence.pairs.values()),
         "facts": evidence.of("fact"),
-        "stages_run": _stages_run(evidence.of("stage")),
+        "stages_run": _stages_run(evidence.of("stage"), evidence.measured()),
         "operator": operator,
         "settings": settings,
         "generator": evidence.generator,
@@ -119,7 +119,7 @@ def _stages(measured, opened, seconds, run):
     return stages
 
 
-def _stages_run(records):
+def _stages_run(records, measured):
     """Each stage once: the workers ran it together, each with its share."""
     found = {}
     for record in records:
@@ -133,7 +133,13 @@ def _stages_run(records):
             "to": max(stage["to"], record["to"]),
             "reached_at": None if missed else max(stage["reached_at"], record["reached_at"]),
         }
-    return list(found.values())
+    out = []
+    for stage in found.values():
+        plateau = [a for a in measured if a.get("stage") == stage["name"]]
+        missed_ramp, labels, label, establishes_capacity = stage_report.classify_stage(stage, plateau)
+        out.append(stage | {"missed_ramp": missed_ramp, "labels": labels, "label": label,
+                            "establishes_capacity": establishes_capacity})
+    return out
 
 
 def _targets(evidence, measured):

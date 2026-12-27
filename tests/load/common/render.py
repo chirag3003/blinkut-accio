@@ -23,9 +23,11 @@ def run(summary):
     if summary["metrics"]:
         lines += _metrics(summary)
     if summary["stages_run"]:
-        lines += ["## Stages as run", "", *_table(("Stage", "Measured", "Target customers", "Target reached", "Customers at end", "Ramp s", "Plateau s"), [
-            (s["name"], "yes" if s["measured"] else "no", s["target"], "missed" if s["reached_at"] is None else "yes", s["users_at_end"],
-             _number(s["plateau_from"] - s["from"]), _number(s["to"] - s["plateau_from"])) for s in summary["stages_run"]]), ""]
+        lines += ["## Stages as run", "", *_table(("Stage", "Measured", "Target customers", "Target reached", "Customers at end", "Ramp s", "Plateau s", "Status"), [
+            (s["name"], "yes" if s["measured"] else "no", s["target"],
+             "missed" if s.get("missed_ramp") or s["reached_at"] is None else "yes", s["users_at_end"],
+             _number(s["plateau_from"] - s["from"]), _number(s["to"] - s["plateau_from"]), s.get("label", ""))
+            for s in summary["stages_run"]]), ""]
     lines += ["## Targets", "", "Initial targets for healthy standard plateaus (Flow 10 §10.5). A miss does not change the verdict.", ""]
     lines += _table(("Scope", "Target", "Limit", "Measured", "Result"), [
         (t["scope"], t["target"], t["limit"], _number(t["measured"]), t["result"]) for t in summary["targets"]])

@@ -27,6 +27,10 @@ var loadRuns = []loadRun{
 	{"hot-sku", []string{"-ordinary", "-flash"}, true},
 	{"checkout", []string{""}, false},
 	{"mixed", []string{""}, false},
+	{"catalog", []string{""}, false},
+	{"distributed", []string{""}, false},
+	{"spike", []string{""}, false},
+	{"soak", []string{""}, false},
 }
 
 type loadSummary struct {
@@ -82,7 +86,7 @@ func TestLoadScenarios(t *testing.T) {
 		})
 	}
 	// Each worker stages its own share of the customers. One report judges them all.
-	for _, scenario := range []string{"checkout", "mixed"} {
+	for _, scenario := range []string{"checkout", "mixed", "distributed"} {
 		t.Run(scenario+" with two workers", func(t *testing.T) {
 			reports := reportsDir(t, scenario+"-workers")
 			out, code := makeLoad(t, s, "SCENARIO="+scenario, "WORKERS=2", "DURATION_S=20", "HOST="+sys.Gateway.URL, "RUN_ID=w", "REPORTS="+reports, "AUDIT="+s.dir+"/audit", "FACTS="+facts)

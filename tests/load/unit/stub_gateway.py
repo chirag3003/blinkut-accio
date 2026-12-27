@@ -95,8 +95,8 @@ class Gateway:
         with self.lock:
             pair, owner = next((p, o) for p, held in self.held.items() for o, r in held.items() if r == body["reservation_id"])
             reservation = self.held[pair].pop(owner)
-            self.sold.setdefault(pair, []).append((reservation, owner))
             order = str(uuid.uuid4())
+            self.sold.setdefault(pair, []).append((reservation, owner, order))
             self.orders[order] = {"id": order, "reservation_id": reservation, "user_id": owner, "pair": pair}
         return 200, {"id": order, "status": "PENDING"}
 
@@ -118,13 +118,13 @@ class Gateway:
         for (store, product), stock in self.stocks.items():
             held = self.held.get((store, product), {})
             sold = self.sold.get((store, product), [])
-            listed = [(r, owner, "ACTIVE") for owner, r in held.items()] + [(r, owner, "CONFIRMED") for r, owner in sold]
+            listed = [(r, owner, "ACTIVE", None) for owner, r in held.items()] + [(r, owner, "CONFIRMED", oid) for r, owner, oid in sold]
             pairs.append({
                 "store_id": store, "product_id": product, "live_units": len(held), "confirmed_units": len(sold),
                 "stock": {"total_stocked": stock, "available": stock - len(listed), "reserved": len(held), "sold": len(sold),
                           "version": 1 + len(held) + 2 * len(sold)},
-                "reservations": [{"id": r, "user_id": owner, "qty": 1, "status": status, "expires_at": expires}
-                                 for r, owner, status in listed]})
+                "reservations": [{"id": r, "user_id": owner, "qty": 1, "status": status, "expires_at": expires, "order_id": oid}
+                                 for r, owner, status, oid in listed]})
         return {"inventory": {"taken_at": now.isoformat(), "pairs": pairs}, "checkout": self.money(now.isoformat())}
 
     def money(self, now):
