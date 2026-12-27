@@ -90,3 +90,19 @@ up:
 
 down:
 	docker compose down
+
+.PHONY: bootstrap prod-seed prod-restock prod-update-product lint-deploy
+
+# Production commands. They act on the Swarm that the docker command talks to,
+# with the settings in deploy/.env or DEPLOY_ENV_FILE.
+bootstrap:
+	@deploy/scripts/bootstrap.sh
+
+prod-seed prod-restock prod-update-product:
+	@deploy/scripts/admin.sh $(@:prod-%=%) $(ARGS)
+
+DEPLOY_SCRIPTS = $(shell find deploy -name '*.sh')
+SHELLCHECK ?= $(shell command -v shellcheck || echo docker run --rm -v "$(CURDIR):/mnt:ro" koalaman/shellcheck:v0.11.0)
+lint-deploy:
+	@for script in $(DEPLOY_SCRIPTS); do bash -n "$$script" || exit 1; done
+	@$(SHELLCHECK) -x $(DEPLOY_SCRIPTS)

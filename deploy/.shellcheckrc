@@ -1,0 +1,5 @@
+# Follow each script's libraries, relative to the script itself.
+source-path=SCRIPTDIR
+external-sources=true
+# Quoted $ is meant for awk, SQL or a container's shell.
+disable=SC2016
