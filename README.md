@@ -412,18 +412,21 @@ make lint     # gofmt, go vet and staticcheck
 
 ## Not yet implemented
 
-Two items from the evaluation brief are out of scope and not in this repo yet:
+Two items from the evaluation brief still need deployment evidence:
 
-- **Load tests with reported results (M6):** no k6/Locust/Gatling script or
-  measured throughput, p95 latency, error rate, and oversell report is present.
-- **SigNoz dashboards and AI ops copilot (M7):** services export OpenTelemetry
-  traces and metrics when `OTEL_EXPORTER_OTLP_ENDPOINT` is set, but there are no
-  dashboard definitions or AI ops copilot / MCP server yet.
+- **[Load testing, chaos and evaluation (M6)](docs/flows/10-load-testing-and-evaluation.md):**
+  the Locust workload and evidence requirements are designed. The scripts,
+  deployed measurements and stock reconciliation report are pending.
+- **[Observability and AI ops (M7)](docs/flows/08-observability-and-ai-ops.md):**
+  services export traces and metrics when `OTEL_EXPORTER_OTLP_ENDPOINT` is
+  set. Collector configuration, dashboards, alerts and a demonstrated incident
+  investigation using SigNoz Cloud's hosted MCP server are pending.
 
 ## Further reading
 
 - [Evaluation brief](docs/brief.md)
 - [Feature flows](docs/flows/README.md)
+- [Deployment and infrastructure design](docs/flows/09-deployment-and-infrastructure.md)
 - [OpenAPI specification](docs/openapi.yaml)
 - [Event contracts](docs/events.md) and [JSON Schema](docs/events.schema.json)
 - [Test coverage of the acceptance checks](docs/test-coverage.md)

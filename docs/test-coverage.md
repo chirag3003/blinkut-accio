@@ -1,7 +1,8 @@
 # Test coverage of the acceptance checks
 
-Every row of the "Acceptance checks" table in each [flow](flows/README.md), and
-the tests that prove it. A name after `/` is a subtest.
+Acceptance checks and their tests for [Flows 01–07](flows/README.md).
+The [deployed evaluation plan](flows/10-load-testing-and-evaluation.md)
+tracks additional evidence separately. A name after `/` is a subtest.
 Tests are in `tests/integration` unless a package is given. `make test` runs all
 of them.
 

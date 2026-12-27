@@ -9,7 +9,7 @@ bound the work each replica accepts when dependencies slow down. Only
 can reserve stock. Admission creates no hold, order or business event.
 
 The limits below are configurable starting values. Tune them with deployed
-k6 results, including contention on **one product at one store**.
+[Locust results](10-load-testing-and-evaluation.md), including contention on **one product at one store**.
 
 ![Flow 07 API Gateway, waiting room and resilience architecture showing ordered reserve gates across Gateway and Inventory, distinct 429 and 503 refusals, circuit breaker states, Redis outage behaviour, and isolated PostgreSQL pools.](../architecture/07-gateway-and-resilience.svg)
 
