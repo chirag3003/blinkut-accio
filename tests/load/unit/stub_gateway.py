@@ -20,6 +20,7 @@ class Gateway:
         once, before anybody's reservation is answered."""
         self.oversell, self.lose, self.always_lose = oversell, lose, always_lose
         self.stocks, self.held, self.owners, self.unlucky = {}, {}, {}, {}
+        self.sold, self.orders = {}, {}  # Pair -> [(reservation, owner)], order -> its purchase.
         self.lock = threading.Lock()
         self.on_first_reserve = on_first_reserve
         stub = self
@@ -33,7 +34,8 @@ class Gateway:
             def do_POST(self):
                 body = json.loads(self.rfile.read(int(self.headers["Content-Length"])))
                 token = self.headers.get("Authorization", "").removeprefix("Bearer ")
-                answer = stub.setup(body) if self.path == "/api/eval/setup" else stub.reserve(body, token)
+                routes = {"/api/eval/setup": lambda: stub.setup(body), "/api/checkout": lambda: stub.checkout(body)}
+                answer = routes.get(self.path, lambda: stub.reserve(body, token))()
                 if answer is None:
                     self.close_connection = True
                 else:
@@ -81,14 +83,27 @@ class Gateway:
                 hook, self.on_first_reserve = self.on_first_reserve, None
                 hook()
             held = self.held.setdefault(pair, {})
-            if owner not in held and len(held) < self.stocks[pair] + (self.oversell if self.stocks[pair] > 2 else 0):
+            if owner not in held and len(held) + len(self.sold.get(pair, [])) < self.stocks[pair] + (self.oversell if self.stocks[pair] > 2 else 0):
                 held[owner] = str(uuid.uuid4())
             if self.unlucky.get(token, 0) > 0:
                 self.unlucky[token] -= 1
                 return None
             return (200, {"reservation_id": held[owner]}) if owner in held else (409, {"code": "INSUFFICIENT_STOCK"})
 
+    def checkout(self, body):
+        """Payment succeeds at once: the unit is sold and the order confirmed."""
+        with self.lock:
+            pair, owner = next((p, o) for p, held in self.held.items() for o, r in held.items() if r == body["reservation_id"])
+            reservation = self.held[pair].pop(owner)
+            self.sold.setdefault(pair, []).append((reservation, owner))
+            order = str(uuid.uuid4())
+            self.orders[order] = {"id": order, "reservation_id": reservation, "user_id": owner, "pair": pair}
+        return 200, {"id": order, "status": "PENDING"}
+
     def get(self, path):
+        if path.startswith("/api/orders/"):
+            order = self.orders[path.split("/")[3]]
+            return 200, {"id": order["id"], "reservation_id": order["reservation_id"], "status": "CONFIRMED"}
         if path == "/audit":
             return 200, self.audit()
         if path.startswith("/api/stores/"):
@@ -99,14 +114,33 @@ class Gateway:
 
     def audit(self):
         now, pairs = datetime.now(UTC), []
+        expires = (now + timedelta(minutes=5)).isoformat()
         for (store, product), stock in self.stocks.items():
             held = self.held.get((store, product), {})
+            sold = self.sold.get((store, product), [])
+            listed = [(r, owner, "ACTIVE") for owner, r in held.items()] + [(r, owner, "CONFIRMED") for r, owner in sold]
             pairs.append({
-                "store_id": store, "product_id": product, "live_units": len(held), "confirmed_units": 0,
-                "stock": {"total_stocked": stock, "available": stock - len(held), "reserved": len(held), "sold": 0, "version": 1 + len(held)},
-                "reservations": [{"id": r, "user_id": owner, "qty": 1, "status": "ACTIVE",
-                                  "expires_at": (now + timedelta(minutes=5)).isoformat()} for owner, r in held.items()]})
-        return {"inventory": {"taken_at": now.isoformat(), "pairs": pairs}}
+                "store_id": store, "product_id": product, "live_units": len(held), "confirmed_units": len(sold),
+                "stock": {"total_stocked": stock, "available": stock - len(listed), "reserved": len(held), "sold": len(sold),
+                          "version": 1 + len(held) + 2 * len(sold)},
+                "reservations": [{"id": r, "user_id": owner, "qty": 1, "status": status, "expires_at": expires}
+                                 for r, owner, status in listed]})
+        return {"inventory": {"taken_at": now.isoformat(), "pairs": pairs}, "checkout": self.money(now.isoformat())}
+
+    def money(self, now):
+        found = {name: [] for name in ("orders", "attempts", "payments", "refunds", "inbox", "events")}
+        for order, bought in self.orders.items():
+            attempt, payment = f"a-{order}", f"p-{order}"
+            found["orders"].append({
+                "id": order, "user_id": bought["user_id"], "reservation_id": bought["reservation_id"], "status": "CONFIRMED",
+                "current_attempt_id": attempt, "fulfilling_attempt_id": attempt, "store_id": bought["pair"][0],
+                "product_id": bought["pair"][1], "qty": 1, "amount": 100, "created_at": now, "confirmed_at": now})
+            found["attempts"].append({"id": attempt, "order_id": order, "payment_id": payment, "payment_status": "SUCCEEDED",
+                                      "payment_deadline": now, "created_at": now})
+            found["payments"].append({"payment_id": payment, "payment_attempt_id": attempt, "order_id": order, "amount": 100,
+                                      "scenario": "success", "status": "SUCCEEDED", "created_at": now, "resolves_at": now})
+            found["events"].append({"order_id": order, "event_type": "OrderConfirmed"})
+        return found
 
 
 if __name__ == "__main__":

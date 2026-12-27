@@ -126,3 +126,20 @@ These tests cover the system as a whole:
 | Lose a response after a commit | `TestGatewayBreakers` |
 | Lose Redis during a sale | `TestDiscoveryUnavailableKeepsCatalogReadsOpen`; `TestRateLimitRefillIdleTTLAndRedisRecovery`; `TestCatalogReadsStopAskingAFailedStore`, `TestCatalogReadsGiveUpOnAHangingStore` (`services/gateway`); `TestServicesStartWithoutRedis` |
 | Oversized, malformed, forged and duplicate webhook deliveries | `TestWebhookProtection`; `TestWebhookConfirmation` for duplicates |
+
+## Flow 10 §10.6: Checkout and payment correctness
+
+Every row is mapped to a test. `make load-local` also runs `checkout` and `mixed`
+with the `success` payment profile; their gates reject duplicate, unmatched and
+unaccounted records under any profile, and each report names the profile and the
+scenarios that the payment provider ran.
+
+| Test | Proved by |
+| --- | --- |
+| Concurrent same-key `POST /api/checkout` and lost response | `TestCheckoutRaces/provisional state commits before Inventory is called and no tx stays open`, `/transient Inventory outage and mid-saga crash recover cleanly with same attempt and payment`; `TestCheckoutCrashRecovery` |
+| Same key, different reservation | `TestCheckout/request retries, conflicting keys, and new keys on pending or confirmed orders` |
+| Delayed success or duplicate delivery | `TestProviderConfirmation`; `TestWebhookConfirmation`; `TestConfirmationRecovery` |
+| Failure before reservation expiry | `TestPaymentFailure/failure before original deadline restores reservation to ACTIVE without stock movement`; `TestPaymentRetry/new key after failure creates new attempt with fresh snapshot while keeping earlier attempt unchanged` |
+| Missing callback or timeout | `TestPaymentReconciliation`; `TestPaymentTimeoutAndRaces` |
+| Late capture after stock has returned | `TestRefundOutcomes/a capture after the units were sold elsewhere`; `TestLateSuccess` |
+| Invalid signature, stale timestamp, replay | `TestWebhookProtection`; `TestWebhookConfirmation` |

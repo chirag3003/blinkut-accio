@@ -31,7 +31,14 @@ def product_in(listing, pair):
 
 
 def checkout(reservation, key, **facts):
-    return Request("POST", "/api/checkout", body={"reservation_id": reservation}, key=key, check=_order_problem, facts=facts)
+    return Request("POST", "/api/checkout", body={"reservation_id": reservation}, key=key, check=_order_problem,
+                   facts={"of": reservation, **facts})
+
+
+def cancel(reservation, **facts):
+    """Releases a reservation. The record of an accepted one says which."""
+    return Request("DELETE", "/api/cart/reservations/{id}", f"/api/cart/reservations/{reservation}", success=204,
+                   facts={"releases": reservation, **facts})
 
 
 def poll_order(order, reservation, **facts):

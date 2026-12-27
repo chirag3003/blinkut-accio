@@ -18,7 +18,7 @@ HERE = Path(__file__).resolve().parent
 
 
 class WholeRun(unittest.TestCase):
-    def load(self, gateway, **options):
+    def load(self, gateway, report="t-ordinary", **options):
         self.addCleanup(gateway.close)
         reports = tempfile.TemporaryDirectory()
         self.addCleanup(reports.cleanup)
@@ -27,7 +27,7 @@ class WholeRun(unittest.TestCase):
             "REPORTS": reports.name, "AUDIT": shlex.join([sys.executable, str(HERE / "stub_gateway.py"), gateway.url]),
         } | options
         done = subprocess.run([sys.executable, str(HERE.parent / "run.py")], env=environment, capture_output=True, text=True, timeout=120)
-        self.directory = Path(reports.name) / "t-ordinary"
+        self.directory = Path(reports.name) / report
         self.output = done.stdout + done.stderr
         return done.returncode, json.loads((self.directory / "summary.json").read_text())
 
@@ -50,6 +50,15 @@ class WholeRun(unittest.TestCase):
         self.assertEqual(len(set().union(*asked)), 31)
         self.assertEqual(sum(map(len, asked)), 31)  # No customer in two workers.
         self.assertEqual(summary["metrics"]["overall"]["attempts"], 31)
+
+    def test_staged_workers_deliver_all_their_records(self):
+        code, summary = self.load(stub_gateway.Gateway(), SCENARIO="checkout", VARIANT="", STOCK="1000", USERS="6",
+                                  DURATION_S="5", WORKERS="2", report="t")
+        self.assertEqual((code, summary["verdict"]), (0, "passed"), self.output)
+        self.assertEqual(sorted(w["customers"] for w in summary["workers"]), [3, 3])
+        stage, = summary["stages_run"]
+        self.assertEqual(stage["target"], 6)
+        self.assertGreater(summary["figures"]["Orders"]["confirmed"], 0)
 
     def test_a_killed_worker_leaves_the_run_inconclusive(self):
         def kill_one():

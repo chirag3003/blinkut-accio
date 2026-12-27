@@ -9,6 +9,7 @@ export AUDIT='ssh operator@blinkut.example.com audit'  # See "The audit".
 make load SCENARIO=smoke PROFILE=small
 make load SCENARIO=hot-sku PROFILE=small
 make load SCENARIO=hot-sku PROFILE=standard USERS=5000 STOCK=100
+make load SCENARIO=mixed PROFILE=standard
 ```
 
 It needs [uv](https://docs.astral.sh/uv/), which installs the pinned packages in
@@ -29,12 +30,29 @@ which takes the same settings as options (`--help`).
 | --- | --- | --- | --- |
 | `smoke` | 5 customers | 10 customers | none |
 | `hot-sku` | 100 customers, 10 units | 1,000 customers, 100 units | 10,000 customers, 1,000 units |
+| `checkout` | 50 customers, 1 min | 500 customers, 3 min | 2,000 customers, 5 min |
+| `mixed` | 100 customers, 1 min | 1,000 customers, 5 min | 5,000 customers, 10 min |
 
 - `smoke` needs a deployment with `MOCK_PAYMENT_PROFILE=success`.
 - `hot-sku` runs twice, each time at a new store: with an ordinary product, then
   with an active flash product that goes through the waiting room. `VARIANT=ordinary`
   or `VARIANT=flash` runs one. The flash product is `product-01`, which `make seed`
   creates, or `FLASH_PRODUCT`.
+- `checkout` makes each customer pay for one reservation after another at one
+  ordinary product. Each reservation is made just in time (the first before
+  timing) and is reported under Preparation, not with the checkout figures.
+  `STOCK` must last the run, or it is inconclusive.
+- `mixed` keeps 60% of customers browsing, 25% reserving and cancelling and 15%
+  buying, in four stages of 10, 25, 50 and 100%. Half of the purchase journeys go
+  to one flash pair and the rest to four ordinary ones; `STOCK` is the units of
+  each pair, small enough to sell out. `SEED` repeats each customer's choices and
+  pauses.
+- Use `MOCK_PAYMENT_PROFILE=success` for baselines and `mixed` for realistic
+  runs, and name it as `payment_profile` in `FACTS`. The report records that, the
+  scenarios that the provider ran, and the observed delays and deadline. A
+  declined payment is an outcome: the customer releases the unit. An order that
+  is still open after the drain (`DRAIN_S`, 60 s) makes the run inconclusive, so
+  raise it for the slower fault profiles.
 
 Other settings: `USERS`, `STOCK`, `DURATION_S`, `SEED`, `RUN_ID` (must be new),
 `REVISION` (deployed commit, for the report), `REPORTS` (directory), `WINDOW_S`,
@@ -95,8 +113,8 @@ machines. A measured interval too short to sample is reported as unknown.
 A run passes only if the database confirms what customers were told. `AUDIT` is
 a command that runs [`cmd/audit`](../../cmd/audit/main.go) where the database is
 reachable, for example over SSH. `-pair store/product` arguments are added to it, and
-it prints JSON. It is run before the customers start and after they stop, which
-must be before the first Reservation expires (5 minutes).
+it prints JSON, with a section for Inventory and one for Checkout. It is run before the customers start and after they stop, which
+for `hot-sku` and `smoke` must be before the first Reservation expires (5 minutes).
 
 If `AUDIT` is not set but `DATABASE_URL` is, the run uses `go run ./cmd/audit`.
 With neither, the verdict is inconclusive. Locust never receives the
@@ -109,6 +127,9 @@ and runs every scenario at `small`. It needs Docker. Its reports go to
 `BLINKUT_LOAD_REPORTS` (an absolute path) if set, and are otherwise deleted. A
 run against a private or loopback address is labelled local. It proves the
 scripts and the checks and is never M6 evidence.
+
+`BLINKUT_LOAD_PAYMENTS=mixed` gives the local system another payment profile
+than `success`, which `smoke` needs.
 
 `make test-load` runs the unit tests, without Docker.
 

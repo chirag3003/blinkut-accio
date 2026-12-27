@@ -10,6 +10,8 @@ def run(summary):
     if sales:
         lines += ["## Sales", "", *_table(("Figure", "Units"), [(k.replace("_", " "), _text(v)) for k, v in sales.items()])]
         lines += ["", "Oversell is the larger of the two excesses. They observe the same units.", ""]
+    for title, values in summary.get("figures", {}).items():
+        lines += [f"## {title}", "", *_table(("Figure", "Value"), [(k, _text(v)) for k, v in values.items()]), ""]
     lines += ["## Checks", "", *_table(("Check", "Result", "Detail"), [(c["check"], c["result"], c["detail"]) for c in summary["checks"]])]
     lines += ["", "## Limitations", "", *[f"- {line}." for line in summary["limitations"]], ""]
     lines += _run_facts(summary, settings)

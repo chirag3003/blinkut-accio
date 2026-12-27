@@ -116,3 +116,74 @@ def _match(checks, evidence, role, pair, told, reservations):
     checks.require(f"{role}: reservations match by ID", not wrong, "; ".join(wrong[:3]) + (f" ({len(wrong)} in all)" if wrong else ""))
     checks.confirm(f"{role}: every reservation was reported to its customer", not open_ends,
                    f"{len(open_ends)} held by customers without an answer" if open_ends else "")
+
+
+# Stock movements that a reservation has made to reach its state.
+MOVES = {"ACTIVE": 1, "PAYMENT_PENDING": 1, "CONFIRMED": 2, "RELEASED": 2, "EXPIRED": 2}
+
+
+def audit_flow(checks, evidence, role):
+    """For a pair whose reservations are sold, released and expired during the run.
+
+    Customers release with an answered DELETE, which the records carry as
+    "releases". Returns the figures for the report; None marks a missing result.
+    """
+    pair = evidence.pairs.get(role)
+    if not checks.confirm(f"{role}: fixture recorded", pair is not None):
+        return {}
+    told = evidence.acknowledged(role)
+    released = {a["releases"] for a in evidence.of("attempt", role=role, ruling="accept") if a.get("releases")}
+    opening = evidence.audited("opening", pair)
+    closing = evidence.audited("closing", pair)
+    row = closing["stock"] if closing else None
+    held = {r["id"]: r for r in closing["reservations"]} if closing else {}
+    # What customers may still believe to be theirs.
+    promised = sum(pair["qty"] for r in told if r not in released and held.get(r, {}).get("status") != "EXPIRED")
+    facts = {
+        "opening_units": pair["stock"], "acknowledged_units": promised, "client_excess": max(0, promised - pair["stock"]),
+        "live_units": None, "confirmed_units": None, "database_excess": None, "oversell_units": None,
+    }
+    checks.require(f"{role}: no excess told to customers", facts["client_excess"] == 0,
+                   f"{promised} units promised of {pair['stock']}")
+    if checks.confirm(f"{role}: opening stock read", opening is not None):
+        checks.require(f"{role}: opened untouched", _untouched(opening, pair["stock"]), f"stock row {opening['stock']}")
+    if not checks.confirm(f"{role}: closing audit", closing is not None, "" if closing else "no closing audit"):
+        return facts
+    if not checks.require(f"{role}: stock row exists", row is not None,
+                          "" if row else "does the audit read the database behind HOST?"):
+        return facts
+    units = closing["live_units"] + closing["confirmed_units"]
+    facts |= {"live_units": closing["live_units"], "confirmed_units": closing["confirmed_units"],
+              "database_excess": max(0, units - pair["stock"])}
+    facts["oversell_units"] = max(facts["client_excess"], facts["database_excess"])
+    checks.require(f"{role}: no excess in the database", facts["database_excess"] == 0, f"{units} units held of {pair['stock']}")
+    _invariants(checks, role, pair, closing)
+    if opening and opening["stock"]:
+        made = row["version"] - opening["stock"]["version"]
+        due = sum(MOVES[r["status"]] for r in held.values())
+        checks.require(f"{role}: no unexpected mutation", made == due,
+                       "" if made == due else f"{made} stock movements, not {due}")
+    kept = sorted(r for r in released if held.get(r, {}).get("status") not in ("RELEASED", "EXPIRED"))
+    checks.require(f"{role}: released reservations stayed released", not kept, some(kept))
+    wrong = [r for r, customers in told.items() if r not in held or customers != {held[r]["user_id"]}
+             or held[r]["qty"] != pair["qty"]]
+    checks.require(f"{role}: reservations match by ID", not wrong, some(wrong))
+    untold = sorted(set(held) - set(told))
+    could_not = unanswered(evidence)
+    lost = [r for r in untold if could_not(held[r]["user_id"])]
+    checks.require(f"{role}: every reservation was told to its customer", len(lost) == len(untold),
+                   some([r for r in untold if r not in lost]))
+    checks.confirm(f"{role}: every reservation was answered", not lost, some(lost))
+    return facts
+
+
+def unanswered(evidence):
+    """Whether a customer may have done something without learning of it: a
+    request got no definite answer, or a journey was cut off before it."""
+    silent = {a["customer"] for a in evidence.of("attempt", ruling="replay")}
+    cut_off = any(f["value"] for f in evidence.of("fact", name="unfinished_journeys"))
+    return lambda customer: cut_off or customer in silent
+
+
+def some(found):
+    return f"{found[0]} and {len(found) - 1} more" if len(found) > 1 else "".join(found)

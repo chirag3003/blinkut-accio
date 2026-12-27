@@ -29,6 +29,7 @@ type pair struct{ storeID, productID string }
 // report has one section for each schema.
 type report struct {
 	Inventory inventoryAudit `json:"inventory"`
+	Checkout  checkoutAudit  `json:"checkout"`
 }
 
 func main() {
@@ -87,6 +88,9 @@ func run(ctx context.Context, pairs []pair) (out report, err error) {
 	defer pool.Close()
 	if out.Inventory, err = auditInventory(ctx, pool, pairs); err != nil {
 		return out, fmt.Errorf("read inventory: %w", err)
+	}
+	if out.Checkout, err = auditCheckout(ctx, pool, out.Inventory); err != nil {
+		return out, fmt.Errorf("read checkout: %w", err)
 	}
 	return out, nil
 }

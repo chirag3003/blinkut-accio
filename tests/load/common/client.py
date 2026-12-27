@@ -27,6 +27,7 @@ class Request:
     check: Callable[[dict], str | None] = lambda body: None
     may_run_out: bool = False  # INSUFFICIENT_STOCK is a possible outcome.
     guest: bool = False  # Send no token.
+    success: int = 200
     facts: dict = field(default_factory=dict)  # Copied to every attempt record.
 
     @property
@@ -65,13 +66,14 @@ class Customer:
 
         while True:
             answer, ruling, started, ms = self._exchange(
-                request, headers, lambda a: judge(a, request.check, request.may_run_out))
+                request, headers, lambda a: judge(a, request.check, request.may_run_out, request.success))
             self._record({
                 "kind": "attempt", "at": started, "ms": ms, "route": request.name, "customer": self.id, "why": why,
                 "status": answer.status, "code": answer.code, "error": answer.error,
                 "ruling": ruling.action.value, "reason": ruling.reason, "expected": ruling.expected,
                 "correlated": answer.headers.get("x-correlation-id") == headers["X-Correlation-ID"],
                 "reservation_id": answer.body.get("reservation_id") if ruling.action is Action.ACCEPT and request.may_run_out else None,
+                "order_id": answer.body.get("id") if ruling.action is Action.ACCEPT and request.route == "/api/checkout" else None,
                 **request.facts,
             })
             match ruling.action:

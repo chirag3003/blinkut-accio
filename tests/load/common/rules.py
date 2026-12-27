@@ -47,12 +47,15 @@ class Ruling:
         return self.action in (Action.ACCEPT, Action.SHORTAGE, Action.WAIT)
 
 
-def judge(answer, check, may_run_out):
-    """check returns what is wrong with a successful body, or None."""
+def judge(answer, check, may_run_out, success=200):
+    """check returns what is wrong with a successful body, or None. A success
+    other than 200 has no body."""
     status, code, wait = answer.status, answer.code, answer.retry_after
     if status == 0 or status >= 500:
         return Ruling(Action.REPLAY, answer.error or code or f"HTTP {status}", wait or 0)
-    if status == 200:
+    if status == success != 200:
+        return Ruling(Action.ACCEPT)
+    if status == success:
         problem = check(answer.body) if isinstance(answer.body, dict) else "not a JSON object"
         return Ruling(Action.BROKEN, f"malformed success: {problem}") if problem else Ruling(Action.ACCEPT)
     if status == 409 and code == "CHECKOUT_IN_PROGRESS":

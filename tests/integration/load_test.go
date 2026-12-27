@@ -2,6 +2,7 @@ package integration
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"io/fs"
 	"os"
@@ -18,16 +19,20 @@ import (
 type loadRun struct {
 	scenario string
 	reports  []string // One for each variant, by the suffix of its run ID.
+	sellout  bool     // Customers end up holding every unit.
 }
 
 var loadRuns = []loadRun{
-	{"smoke", []string{""}},
-	{"hot-sku", []string{"-ordinary", "-flash"}},
+	{"smoke", []string{""}, true},
+	{"hot-sku", []string{"-ordinary", "-flash"}, true},
+	{"checkout", []string{""}, false},
+	{"mixed", []string{""}, false},
 }
 
 type loadSummary struct {
 	Label   string
 	Verdict string
+	Workers []struct{ Customers int }
 	Sales   struct {
 		OpeningUnits      int  `json:"opening_units"`
 		AcknowledgedUnits int  `json:"acknowledged_units"`
@@ -38,20 +43,26 @@ type loadSummary struct {
 // TestLoadScenarios runs the load command against a system of its own, at the
 // small profile. It proves the scripts, the audit and the gates, not capacity.
 // Run it with `make load-local`. BLINKUT_LOAD_REPORTS names a directory in which
-// to keep the reports.
+// to keep the reports, and BLINKUT_LOAD_PAYMENTS another payment profile than
+// success, which smoke needs.
 func TestLoadScenarios(t *testing.T) {
 	if os.Getenv("BLINKUT_LOAD") == "" {
 		t.Skip("set BLINKUT_LOAD=1, or run make load-local")
 	}
 	s := NewStack(t)
-	sys := StartSystem(t, s, map[string][]string{"checkout": {"MOCK_PAYMENT_PROFILE=success"}})
+	profile := cmp.Or(os.Getenv("BLINKUT_LOAD_PAYMENTS"), "success")
+	sys := StartSystem(t, s, map[string][]string{"checkout": {"MOCK_PAYMENT_PROFILE=" + profile}})
 	// The flash variant needs a flash product that already exists.
 	mustRunCommand(t, s, "seed", "-stores", "1", "-units", "20")
 
+	facts := filepath.Join(t.TempDir(), "facts.json")
+	if err := os.WriteFile(facts, []byte(`{"payment_profile":"`+profile+`"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
 	for _, run := range loadRuns {
 		t.Run(run.scenario, func(t *testing.T) {
 			reports := reportsDir(t, run.scenario)
-			out, code := makeLoad(t, s, "SCENARIO="+run.scenario, "HOST="+sys.Gateway.URL, "RUN_ID=t", "REPORTS="+reports, "AUDIT="+s.dir+"/audit")
+			out, code := makeLoad(t, s, "SCENARIO="+run.scenario, "HOST="+sys.Gateway.URL, "RUN_ID=t", "REPORTS="+reports, "AUDIT="+s.dir+"/audit", "FACTS="+facts)
 			t.Logf("%s", out)
 			if code != 0 {
 				logGenerator(t, reports)
@@ -62,9 +73,23 @@ func TestLoadScenarios(t *testing.T) {
 				if got.Verdict != "passed" || !strings.Contains(got.Label, "not M6 evidence") {
 					t.Errorf("t%s: %+v", suffix, got)
 				}
-				if oversell := got.Sales.OversellUnits; oversell == nil || *oversell != 0 || got.Sales.AcknowledgedUnits != got.Sales.OpeningUnits {
+				oversell := got.Sales.OversellUnits
+				if oversell == nil || *oversell != 0 || (run.sellout && got.Sales.AcknowledgedUnits != got.Sales.OpeningUnits) {
 					t.Errorf("t%s sales: %+v", suffix, got.Sales)
 				}
+			}
+			checkNoSecrets(t, sys, reports)
+		})
+	}
+	// Each worker stages its own share of the customers. One report judges them all.
+	for _, scenario := range []string{"checkout", "mixed"} {
+		t.Run(scenario+" with two workers", func(t *testing.T) {
+			reports := reportsDir(t, scenario+"-workers")
+			out, code := makeLoad(t, s, "SCENARIO="+scenario, "WORKERS=2", "DURATION_S=20", "HOST="+sys.Gateway.URL, "RUN_ID=w", "REPORTS="+reports, "AUDIT="+s.dir+"/audit", "FACTS="+facts)
+			got := readSummary(t, reports, "w")
+			if code != 0 || got.Verdict != "passed" || got.Sales.OversellUnits == nil || *got.Sales.OversellUnits != 0 || len(got.Workers) != 2 {
+				logGenerator(t, reports)
+				t.Errorf("exit code %d, %+v\n%s", code, got, out)
 			}
 			checkNoSecrets(t, sys, reports)
 		})

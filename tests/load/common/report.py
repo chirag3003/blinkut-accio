@@ -21,10 +21,12 @@ def evaluate(directory):
     settings, checks = evidence.settings, Checks()
     checks.confirm("settings recorded", bool(settings))
     check_generator(checks, evidence)
-    sales = {}
+    sales, figures = {}, {}
     if settings:
         gates = importlib.import_module(f"scenarios.{settings['scenario'].replace('-', '_')}.gates")
         sales = gates.check(checks, evidence)
+        if hasattr(gates, "figures"):  # Figures of this scenario: {section: {name: value}}.
+            figures = gates.figures(evidence)
     operator = {name: (settings.get("operator") or {}).get(name) for name in FACTS}
     measurements = _measurements(evidence)
     found, limited = limits.limitations(evidence, operator)
@@ -34,6 +36,7 @@ def evaluate(directory):
         "verdict": str(checks.verdict),
         "checks": [{"check": name, "result": str(verdict), "detail": detail} for name, verdict, detail in checks.found],
         "sales": sales,
+        "figures": figures,
         "refusals": _refusals(evidence),
         "journeys": {role: dict(Counter(j["outcome"] for j in evidence.of("journey", role=role)))
                      for role in evidence.pairs},

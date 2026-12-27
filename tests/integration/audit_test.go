@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -35,6 +36,42 @@ type auditOutput struct {
 			} `json:"reservations"`
 		} `json:"pairs"`
 	} `json:"inventory"`
+	Checkout struct {
+		TakenAt time.Time `json:"taken_at"`
+		Orders  []struct {
+			ID            string     `json:"id"`
+			UserID        string     `json:"user_id"`
+			ReservationID string     `json:"reservation_id"`
+			Status        string     `json:"status"`
+			FulfillingID  *string    `json:"fulfilling_attempt_id"`
+			Amount        int64      `json:"amount"`
+			ConfirmedAt   *time.Time `json:"confirmed_at"`
+		} `json:"orders"`
+		Attempts []struct {
+			ID            string     `json:"id"`
+			OrderID       string     `json:"order_id"`
+			PaymentID     string     `json:"payment_id"`
+			PaymentStatus string     `json:"payment_status"`
+			Deadline      *time.Time `json:"payment_deadline"`
+		} `json:"attempts"`
+		Payments []struct {
+			PaymentID string `json:"payment_id"`
+			AttemptID string `json:"payment_attempt_id"`
+			Amount    int64  `json:"amount"`
+			Scenario  string `json:"scenario"`
+			Status    string `json:"status"`
+		} `json:"payments"`
+		Refunds []struct{} `json:"refunds"`
+		Inbox   []struct {
+			EventType string `json:"event_type"`
+			PaymentID string `json:"payment_id"`
+			Status    string `json:"status"`
+		} `json:"inbox"`
+		Events []struct {
+			OrderID   string `json:"order_id"`
+			EventType string `json:"event_type"`
+		} `json:"events"`
+	} `json:"checkout"`
 }
 
 func runAudit(t *testing.T, s *Stack, args ...string) auditOutput {
@@ -141,4 +178,46 @@ func TestAuditCommand(t *testing.T) {
 			}
 		}
 	})
+}
+
+// TestAuditCheckout follows one purchase into every section of the snapshot.
+func TestAuditCheckout(t *testing.T) {
+	t.Parallel()
+	s := NewStackWithoutBroker(t)
+	gw := StartCheckout(t, s, 1, "MOCK_PAYMENT_PROFILE=success").Gateways[0].URL
+	users := EvalSetup(t, gw, "s1", "milk", 5, 2)
+	bought := Reserve(t, gw, users[0].Token, "", reserveBody("s1", "milk", 2), http.StatusOK, "")
+	Reserve(t, gw, users[1].Token, "", reserveBody("s1", "milk", 1), http.StatusOK, "")
+	order := Checkout(t, gw, users[0].Token, "audit-1", checkoutBody(bought.ReservationID), http.StatusOK, "")
+	Eventually(t, 20*time.Second, func() bool {
+		return GetOrder(t, gw, users[0].Token, order.ID, http.StatusOK, "").OrderStatus == "CONFIRMED"
+	})
+
+	got := runAudit(t, s, "-pair", "s1/milk").Checkout
+	if got.TakenAt.IsZero() || len(got.Orders) != 1 || len(got.Attempts) != 1 || len(got.Payments) != 1 || got.Refunds == nil || len(got.Refunds) != 0 {
+		t.Fatalf("checkout section: %+v", got)
+	}
+	o, a, p := got.Orders[0], got.Attempts[0], got.Payments[0]
+	if o.ID != order.ID || o.UserID != users[0].ID || o.ReservationID != bought.ReservationID || o.Status != "CONFIRMED" ||
+		o.FulfillingID == nil || *o.FulfillingID != a.ID || o.Amount != 20000 || o.ConfirmedAt == nil {
+		t.Errorf("order: %+v", o)
+	}
+	if a.OrderID != o.ID || a.PaymentStatus != "SUCCEEDED" || a.PaymentID != p.PaymentID || a.Deadline == nil {
+		t.Errorf("attempt: %+v", a)
+	}
+	if p.AttemptID != a.ID || p.Amount != 20000 || p.Scenario != "success" || p.Status != "SUCCEEDED" {
+		t.Errorf("payment: %+v", p)
+	}
+	if len(got.Inbox) > 1 || (len(got.Inbox) == 1 && (got.Inbox[0].PaymentID != p.PaymentID || got.Inbox[0].EventType != "payment.succeeded")) {
+		t.Errorf("inbox: %+v", got.Inbox)
+	}
+	var types []string
+	for _, e := range got.Events {
+		if e.OrderID == o.ID {
+			types = append(types, e.EventType)
+		}
+	}
+	if !slices.Contains(types, "OrderConfirmed") || !slices.Contains(types, "OrderCreated") || len(types) != 2 {
+		t.Errorf("events: %+v", got.Events)
+	}
 }
