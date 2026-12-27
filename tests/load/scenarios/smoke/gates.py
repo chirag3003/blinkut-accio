@@ -3,7 +3,7 @@
 from collections import Counter
 
 from common.stock import audit_pair
-from common.verdict import check_barrier
+from common.verdict import Verdict, check_barrier
 
 PENDING = ("unknown", "unconfirmed", "refused", "queue_abandoned")
 
@@ -24,7 +24,13 @@ def check(checks, evidence):
     hint = "; smoke needs MOCK_PAYMENT_PROFILE=success" if "payment_failed" in refused else ""
     checks.require("no purchase was refused", not refused, f"{refused}{hint}" if refused else "")
     orders = Counter(j["order_id"] for j in journeys if j.get("order_id"))
-    checks.require("one order for each purchase", len(orders) == orders.total(), f"{len(orders)} orders")
+    # Short of confirmations proves nothing unless every customer was told of one.
+    otherwise = Verdict.FAILED if outcomes["confirmed"] == users else Verdict.INCONCLUSIVE
+    checks.require("one order for each customer", len(orders) == orders.total() == users,
+                   f"{len(orders)} distinct orders of {users} customers", otherwise)
+    if facts.get("confirmed_units") is not None:  # Without an audit it is already inconclusive.
+        checks.require("confirmed units equal the customers", facts["confirmed_units"] == users,
+                       f"{facts['confirmed_units']} units confirmed for {users} customers", otherwise)
     lost = sum(a["status"] != 0 and not a["correlated"] for a in evidence.of("attempt"))
     checks.require("every answer carries its correlation ID", not lost, f"{lost} did not")
     final = [f["value"] for f in evidence.of("fact", name="final_availability")]

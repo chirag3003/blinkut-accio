@@ -94,6 +94,22 @@ class HotSkuVerdict(unittest.TestCase):
         del self.run.records[0]
         self.judge(INCONCLUSIVE, "started together")
 
+    def test_a_run_without_a_measured_window(self):
+        window = self.run.records[1]
+        for spoiled in (window | {"seconds": 0.0}, window | {"seconds": -3.0}, {"kind": "window"}):
+            with self.subTest(spoiled=spoiled):
+                self.run.records[1] = spoiled
+                summary, _ = self.judge(INCONCLUSIVE, "measured window")
+                self.assertIsNone(summary["metrics"])
+        del self.run.records[1]
+        self.judge(INCONCLUSIVE, "measured window")
+
+    def test_a_queued_customer_whose_wait_was_not_recorded(self):
+        self.run.records.append(attempt("c3", 429, code="WAITING_ROOM", why="retry"))
+        del self.run.find("journey", "c3")["waited_s"]
+        summary, _ = self.judge(FAILED, "no waiting room")
+        self.assertEqual(summary["refusals"]["queue_wait_s"]["count"], 0)
+
     def test_a_generator_that_stopped_early(self):
         self.run.ended = False
         self.judge(INCONCLUSIVE, "records complete")

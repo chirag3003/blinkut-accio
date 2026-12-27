@@ -73,11 +73,11 @@ class Run:
         if opened:
             self.environment.stats.reset_all()
             self.recorder.phase = "measured"
-            opened_at = time.time()
+            opened_at, began = time.time(), time.monotonic()
             self._opened.set()
             self._all_finished.wait(window_s)
             self.recorder.phase = "drain"
-            self.recorder.write({"kind": "window", "opened_at": opened_at, "closed_at": time.time()})
+            self.recorder.write({"kind": "window", "opened_at": opened_at, "seconds": time.monotonic() - began})
             self._all_finished.wait(drain_s)
             self.recorder.phase = "after"
             afterwards()

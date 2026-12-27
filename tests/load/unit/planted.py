@@ -47,7 +47,7 @@ class Planted:
         ]}
         self.records = [
             {"kind": "barrier", "expected": 4, "ready": 4, "opened": True, "at": 100.0},
-            {"kind": "window", "opened_at": 100.0, "closed_at": 101.0},
+            {"kind": "window", "opened_at": 100.0, "seconds": 1.0},
             attempt("c1", 200, reservation="r1"), journey("c1", "ok", "r1"),
             attempt("c2", 200, reservation="r2", at=100.004), journey("c2", "ok", "r2"),
             attempt("c3", 409, code="INSUFFICIENT_STOCK"), journey("c3", "sold_out"),

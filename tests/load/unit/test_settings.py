@@ -45,6 +45,7 @@ class Resolve(unittest.TestCase):
             {"scenario": "nope"}, {"scenario": None}, {"scenario": "../common"}, {"profile": "huge"},
             {"scenario": "smoke", "profile": "stress"},
             {"host": None}, {"host": "blinkut.example.com"}, {"host": "ftp://x"}, {"host": "http://u:p@x"},
+            {"host": "https://:secret@x"}, {"host": "https://u@x"}, {"host": "https://@x"},
             {"host": "http://x/api"}, {"host": "http://x?y"},
             {"users": "0"}, {"users": "-1"}, {"users": "many"}, {"users": "1.5"}, {"stock": "0"}, {"seed": "x"},
             {"users": "10", "stock": "10"}, {"stock": "100"},

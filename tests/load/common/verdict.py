@@ -41,6 +41,9 @@ def check_generator(checks, evidence):
     exit_code = evidence.generator.get("exit_code")
     checks.confirm("generator ended cleanly", exit_code == 0 and not faults,
                    "; ".join([f"exit code {exit_code}", *faults[:3]]))
+    windows = len(evidence.of("window"))
+    checks.confirm("a measured window was recorded", evidence.window is not None,
+                   "" if evidence.window else f"{windows} window records, without a positive length" if windows else "none")
     broken = [f"{a['route']}: {a['reason']}" for a in evidence.of("attempt", ruling="broken")]
     checks.require("every answer keeps the contract", not broken,
                    f"{len(broken)} did not, such as {broken[0]}" if broken else "")

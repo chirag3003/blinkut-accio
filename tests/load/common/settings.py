@@ -88,7 +88,7 @@ def _whole_number(name, value):
 
 def _host(value):
     url = urlsplit(value or "")
-    if url.scheme not in ("http", "https") or not url.hostname or url.username or url.path not in ("", "/") or url.query:
+    if url.scheme not in ("http", "https") or not url.hostname or url.username is not None or url.password is not None or url.path not in ("", "/") or url.query:
         raise SettingsError("HOST must be an address like https://blinkut.example.com")
     return f"{url.scheme}://{url.netloc}"
 

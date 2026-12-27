@@ -46,6 +46,11 @@ class Summary(unittest.TestCase):
         self.assertEqual(got["latency_ms"]["success"]["p99"], 30)
         self.assertEqual(got["latency_ms"]["all"]["p99"], 100)  # A lost response has no latency.
 
+    def test_a_malformed_success_is_not_a_successful_latency(self):
+        got = metrics.summarize([attempt(ms=10), attempt(ms=900, ruling="broken"), attempt(ms=900, status=201, ruling="broken")], 0, 1)
+        self.assertEqual((got["latency_ms"]["success"]["count"], got["latency_ms"]["success"]["p99"]), (1, 10))
+        self.assertEqual(got["latency_ms"]["all"]["count"], 3)
+
     def test_peak_is_the_busiest_second(self):
         attempts = [attempt(at=100.1, ms=1)] * 6 + [attempt(at=101.5, ms=1)] * 2
         got = metrics.summarize(attempts, 100.0, 2)

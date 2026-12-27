@@ -33,12 +33,16 @@ class Evidence:
 
     @property
     def window(self):
-        """(opened at, seconds) of the measured interval, or None."""
+        """(opened at, seconds) of the measured interval, or None.
+
+        Each process measures its own length on a monotonic clock. The wall
+        clock only places the processes' intervals next to each other.
+        """
         windows = self.of("window")
-        if not windows:
+        if not windows or not all(w.get("seconds", 0) > 0 and "opened_at" in w for w in windows):
             return None
-        opened, closed = min(w["opened_at"] for w in windows), max(w["closed_at"] for w in windows)
-        return opened, closed - opened
+        opened = min(w["opened_at"] for w in windows)
+        return opened, max(w["opened_at"] - opened + w["seconds"] for w in windows)
 
     def acknowledged(self, role):
         """Reservation ID -> customers who were told it is theirs. Retries repeat an ID."""

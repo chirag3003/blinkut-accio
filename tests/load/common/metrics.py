@@ -28,7 +28,7 @@ def summarize(attempts, opened_at, seconds):
         "rps_peak": _peak(answered, opened_at, seconds),
         "latency_ms": {
             "all": spread(a["ms"] for a in answered),
-            "success": spread(a["ms"] for a in answered if a["status"] < 300),
+            "success": spread(a["ms"] for a in answered if a["ruling"] == "accept"),
         },
         "technical_error_rate": _share(server_errors + lost, len(attempts)),
         "http_5xx_rate": _share(server_errors, len(answered)),

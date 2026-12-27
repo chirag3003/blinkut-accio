@@ -45,7 +45,8 @@ def _refusals(evidence):
     measured = evidence.measured()
     turned_away = Counter(a["code"] for a in measured if a["ruling"] in ("shortage", "wait", "conflict"))
     queued = {a["customer"] for a in measured if a["code"] == "WAITING_ROOM"}
-    waits = [j["waited_s"] for j in evidence.of("journey") if j["customer"] in queued]
+    waits = [j["waited_s"] for j in evidence.of("journey")
+             if j["customer"] in queued and j.get("waited_s") is not None]
     return {"answers": dict(turned_away), "queued_customers": len(queued), "queue_wait_s": metrics.spread(waits)}
 
 
@@ -59,7 +60,7 @@ def _measurements(evidence):
     return {
         "window": {"opened_at": opened, "seconds": seconds},
         "dispatch_spread_ms": (starts[-1] - starts[0]) * 1000 if starts else None,
-        "useful": {"reservations_per_s": len(reserved) / seconds if seconds else None},
+        "useful": {"reservations_per_s": len(reserved) / seconds},
         "metrics": {
             "overall": metrics.summarize(measured, opened, seconds),
             "routes": metrics.by("route", measured, opened, seconds),

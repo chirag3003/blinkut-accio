@@ -28,6 +28,7 @@ class Purchaser(OneJourneyUser):
         if listing.kind != "ok":
             return listing.kind, listing.code
         reserved = self.customer.ask(contract.reserve(pair, key=str(uuid.uuid4())), deadline)
+        ids["waited_s"] = reserved.waited_s
         if reserved.kind != "ok":
             return reserved.kind, reserved.code
         ids["reservation_id"] = reservation = reserved.body["reservation_id"]

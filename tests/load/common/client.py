@@ -46,11 +46,11 @@ class Result:
 
 
 class Customer:
-    def __init__(self, id, token, exchange, record, *, rng=random, clock=time.time, sleep=time.sleep):
+    def __init__(self, id, token, exchange, record, *, rng=random, clock=time.time, sleep=time.sleep, timer=time.monotonic):
         """exchange(request, headers, judge) returns (answer, ruling, start, ms)."""
         self.id, self._token = id, token
         self._exchange, self._record = exchange, record
-        self._rng, self._clock, self._sleep = rng, clock, sleep
+        self._rng, self._clock, self._sleep, self._timer = rng, clock, sleep, timer
 
     def ask(self, request, deadline):
         headers = {"X-Correlation-ID": str(uuid.uuid4())}
@@ -58,10 +58,10 @@ class Customer:
             headers["Authorization"] = f"Bearer {self._token}"
         if request.key:
             headers["Idempotency-Key"] = request.key
-        began, why, replays, uncertain = self._clock(), "first", 0, False
+        began, why, replays, uncertain = self._timer(), "first", 0, False
 
         def end(kind, code="", body=None):
-            return Result(kind, code, body, self._clock() - began)
+            return Result(kind, code, body, self._timer() - began)
 
         while True:
             answer, ruling, started, ms = self._exchange(
