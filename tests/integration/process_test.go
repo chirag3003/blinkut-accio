@@ -29,6 +29,9 @@ func (s *Stack) Start(t *testing.T, name string, env ...string) *Process {
 		if p.cmd != nil {
 			p.Stop(t)
 		}
+		if p.log != "" {
+			p.LogLines(t) // Every test checks that the logs are structured.
+		}
 		if t.Failed() && p.log != "" {
 			t.Logf("%s: %s", name, p.Logs(t))
 		}
@@ -96,8 +99,8 @@ func (p *Process) start(t *testing.T) {
 		default:
 		}
 		for _, line := range bytes.Split(p.Logs(t), []byte("\n")) {
-			var event struct{ Msg, Addr string }
-			if json.Unmarshal(line, &event) == nil && event.Msg == "ready" {
+			var event struct{ Message, Addr string }
+			if json.Unmarshal(line, &event) == nil && event.Message == "ready" {
 				if event.Addr != "" {
 					p.URL = "http://" + event.Addr
 				}

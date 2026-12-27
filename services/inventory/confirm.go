@@ -25,6 +25,7 @@ func (h *handoffHandler) confirm(c fiber.Ctx) error {
 		return respondError(c, service.ErrInvalidRequest)
 	}
 	ctx := c.Context()
+	telemetry.Annotate(ctx, "order_id", req.OrderID, "payment_attempt_id", req.AttemptID)
 	var expired bool
 	err = withTx(ctx, h.pool, func(q *inventorydb.Queries) error {
 		expired = false

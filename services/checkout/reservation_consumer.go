@@ -9,7 +9,6 @@ import (
 	"blinkut/internal/postgres"
 	"blinkut/internal/projector"
 	"blinkut/internal/rabbitmq"
-	"blinkut/internal/telemetry"
 	checkoutdb "blinkut/services/checkout/db/generated"
 
 	"github.com/google/uuid"
@@ -89,7 +88,7 @@ func (b *reservationBatch) Apply(ctx context.Context, tx pgx.Tx) error {
 	q := checkoutdb.New(tx)
 	b.contradicted = nil // A failed commit applies the batch again.
 	for _, end := range b.ends {
-		orderID, err := applyReservationEnd(telemetry.WithCorrelationID(ctx, end.correlationID), q, end)
+		orderID, err := applyReservationEnd(end.context(ctx), q, end)
 		if err != nil {
 			return err
 		}
@@ -102,6 +101,10 @@ func (b *reservationBatch) Apply(ctx context.Context, tx pgx.Tx) error {
 
 func (b *reservationBatch) Observe(ctx context.Context) {
 	for _, c := range b.contradicted {
-		flagContradiction(telemetry.WithCorrelationID(ctx, c.correlationID), b.contradictions, c.orderID, c.eventType)
+		flagContradiction(c.context(ctx), b.contradictions, c.orderID, c.eventType)
 	}
+}
+
+func (e reservationEnd) context(ctx context.Context) context.Context {
+	return jobContext(ctx, e.correlationID, "event_id", e.eventID, "reservation_id", e.reservationID)
 }

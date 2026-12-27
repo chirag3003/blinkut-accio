@@ -24,12 +24,12 @@ func (w *recoveryWorker) findLateCaptures(ctx context.Context) error {
 		return err
 	}
 	for _, s := range rows {
-		ctx := telemetry.WithCorrelationID(ctx, s.CorrelationID.String)
+		ctx := jobContext(ctx, s.CorrelationID.String, "order_id", s.OrderID, "payment_attempt_id", s.PaymentAttemptID)
 		if _, err := w.applyProviderOutcome(ctx, s.PaymentAttemptID.Bytes); err != nil {
 			if ctx.Err() != nil {
 				return err
 			}
-			telemetry.Logger(ctx).Warn("timed out payment could not be checked", "order_id", uuid.UUID(s.OrderID.Bytes), "reason", err)
+			telemetry.Logger(ctx).Warn("timed out payment could not be checked", "reason", err)
 			if err := q.RetryTimedOutQuery(ctx, checkoutdb.RetryTimedOutQueryParams{
 				ID: s.ID, Owner: s.LeaseOwner, LastError: postgres.Text("late capture unknown"),
 				Delay: resilience.Backoff(w.svc.saga.retryBase, w.svc.saga.retryCap, s.RetryCount).Seconds(),

@@ -62,7 +62,7 @@ func (w *recoveryWorker) recoverSagas(ctx context.Context) error {
 		slots <- struct{}{}
 		jobs.Go(func() {
 			defer func() { <-slots }()
-			w.recoverSaga(telemetry.WithCorrelationID(ctx, row.CorrelationID.String), row)
+			w.recoverSaga(jobContext(ctx, row.CorrelationID.String, "order_id", row.OrderID, "payment_attempt_id", row.PaymentAttemptID), row)
 		})
 	}
 	jobs.Wait()
@@ -91,7 +91,7 @@ func (w *recoveryWorker) recoverSaga(ctx context.Context, s checkoutdb.ClaimDueS
 	if s.CurrentStep == stepPaymentInitiated {
 		step = w.reconcilePayment
 	}
-	log := telemetry.Logger(ctx).With("order_id", uuid.UUID(s.OrderID.Bytes), "step", s.CurrentStep, "retries", s.RetryCount)
+	log := telemetry.Logger(ctx).With("step", s.CurrentStep, "retries", s.RetryCount)
 	err := step(ctx, s)
 	switch {
 	case ctx.Err() != nil:

@@ -15,6 +15,7 @@ import (
 
 	"blinkut/internal/config"
 	"blinkut/internal/postgres"
+	"blinkut/internal/telemetry"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
@@ -28,11 +29,12 @@ func Run(service string, sources map[string]Source) bool {
 	if len(os.Args) < 2 || os.Args[1] != "dlq" {
 		return false
 	}
+	slog.SetDefault(telemetry.NewLogger(os.Stderr, service))
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	err := run(ctx, service, sources, os.Args[2:])
 	stop()
 	if err != nil {
-		slog.Error("dead-letter command failed", "service", service, "error", err)
+		slog.Error("dead-letter command failed", "error", err)
 		os.Exit(1)
 	}
 	return true
@@ -88,7 +90,7 @@ func run(ctx context.Context, service string, sources map[string]Source, args []
 		return err
 	}
 	defer pool.Close()
-	log := slog.New(slog.NewJSONHandler(os.Stderr, nil)).With("service", service, "source", *source)
+	log := telemetry.NewLogger(os.Stderr, service).With("source", *source)
 	cmd := command{pool: pool, store: store, log: log, batch: batch, timeout: timeout}
 	return cmd.execute(ctx, action, *id)
 }

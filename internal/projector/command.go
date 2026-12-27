@@ -14,6 +14,7 @@ import (
 	"blinkut/internal/config"
 	"blinkut/internal/postgres"
 	"blinkut/internal/rabbitmq"
+	"blinkut/internal/telemetry"
 
 	"github.com/jackc/pgx/v5/pgxpool"
 )
@@ -32,7 +33,7 @@ func Command(service string, actions map[string]func(context.Context, Operator) 
 	if len(os.Args) < 2 || os.Args[1] != "projection" {
 		return false
 	}
-	log := slog.New(slog.NewJSONHandler(os.Stderr, nil)).With("service", service)
+	log := telemetry.NewLogger(os.Stderr, service)
 	slog.SetDefault(log)
 	var action func(context.Context, Operator) error
 	if len(os.Args) == 3 {

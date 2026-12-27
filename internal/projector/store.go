@@ -99,6 +99,6 @@ func (r *Runner) quarantine(ctx context.Context, tx pgx.Tx, l deadLetter) error 
 		return err
 	}
 	slog.Warn("stream event quarantined", "stream", r.stream, "consumer", r.consumerName,
-		"dead_letter_id", id.String(), "stream_offset", l.offset, "reason", l.reason)
+		"event_id", metadata.EventID, "dead_letter_id", id.String(), "stream_offset", l.offset, "reason", l.reason)
 	return nil
 }

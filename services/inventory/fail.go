@@ -1,6 +1,7 @@
 package main
 
 import (
+	"blinkut/internal/telemetry"
 	"errors"
 	"time"
 
@@ -28,6 +29,7 @@ func (h *handoffHandler) fail(c fiber.Ctx) error {
 		return respondError(c, service.ErrInvalidRequest)
 	}
 	ctx := c.Context()
+	telemetry.Annotate(ctx, "order_id", req.OrderID, "payment_attempt_id", req.AttemptID)
 	var out failReservationResponse
 	err = withTx(ctx, h.pool, func(q *inventorydb.Queries) error {
 		out = failReservationResponse{}
@@ -97,6 +99,7 @@ func (h *handoffHandler) expire(c fiber.Ctx) error {
 		return respondError(c, service.ErrInvalidRequest)
 	}
 	ctx := c.Context()
+	telemetry.Annotate(ctx, "order_id", req.OrderID, "payment_attempt_id", req.AttemptID)
 	err = withTx(ctx, h.pool, func(q *inventorydb.Queries) error {
 		r, err := lockReservationByID(ctx, q, id)
 		if errors.Is(err, pgx.ErrNoRows) {

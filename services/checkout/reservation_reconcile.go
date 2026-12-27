@@ -29,7 +29,7 @@ func (w *outcomeWorker) closeLapsedOrders(ctx context.Context) error {
 		}
 		for _, o := range orders {
 			after = o.ID
-			if err := w.closeLapsedOrder(telemetry.WithCorrelationID(ctx, o.CorrelationID.String), o); err != nil {
+			if err := w.closeLapsedOrder(jobContext(ctx, o.CorrelationID.String, "reservation_id", o.ReservationID, "order_id", o.ID), o); err != nil {
 				return err
 			}
 		}
@@ -43,7 +43,7 @@ func (w *outcomeWorker) closeLapsedOrder(ctx context.Context, o checkoutdb.ListL
 	end, err := w.inventoryEnd(ctx, o.ReservationID, o.ID, o.CurrentAttemptID)
 	var refused *service.Rejection
 	if errors.As(err, &refused) {
-		telemetry.Logger(ctx).Warn("lapsed order could not be reconciled", "order_id", uuid.UUID(o.ID.Bytes), "reason", refused.Code)
+		telemetry.Logger(ctx).Warn("lapsed order could not be reconciled", "reason", refused.Code)
 		return nil
 	}
 	if err != nil || end.eventType == "" {
@@ -54,7 +54,7 @@ func (w *outcomeWorker) closeLapsedOrder(ctx context.Context, o checkoutdb.ListL
 		return nil // Closed or retried meanwhile.
 	}
 	if err == nil {
-		telemetry.Logger(ctx).Warn("order closed without its reservation event", "order_id", uuid.UUID(o.ID.Bytes))
+		telemetry.Logger(ctx).Warn("order closed without its reservation event")
 	}
 	return err
 }

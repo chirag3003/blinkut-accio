@@ -9,8 +9,6 @@ import (
 	"blinkut/internal/service"
 	"blinkut/internal/telemetry"
 	checkoutdb "blinkut/services/checkout/db/generated"
-
-	"github.com/google/uuid"
 )
 
 // The capture is durable. A lost Inventory response or local commit can be
@@ -37,6 +35,9 @@ func (w *outcomeWorker) confirmPayment(ctx context.Context, s checkoutdb.ClaimCo
 			}
 			return insertOrderConfirmedOutbox(ctx, q, order)
 		})
+		if err == nil {
+			telemetry.Logger(ctx).Info("order confirmed")
+		}
 		if err == nil && ended.eventType != "" {
 			flagContradiction(ctx, w.contradictions, s.OrderID.Bytes, ended.eventType)
 		}
@@ -65,5 +66,5 @@ func (w *outcomeWorker) refuseConfirmation(ctx context.Context, s checkoutdb.Cla
 		ID: s.ID, Owner: s.LeaseOwner, Reason: postgres.Text(code),
 	})
 	telemetry.Logger(ctx).Warn("captured payment cannot be fulfilled",
-		"order_id", uuid.UUID(s.OrderID.Bytes), "reason", code, "saved", err == nil && n == 1)
+		"reason", code, "saved", err == nil && n == 1)
 }

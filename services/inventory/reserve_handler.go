@@ -1,6 +1,7 @@
 package main
 
 import (
+	"blinkut/internal/telemetry"
 	"errors"
 	"strings"
 
@@ -29,6 +30,7 @@ func (s *reserver) handle(c fiber.Ctx) error {
 	if err != nil {
 		return respondError(c, err)
 	}
+	telemetry.Annotate(c.Context(), "reservation_id", res.ReservationID)
 	return c.JSON(res)
 }
 

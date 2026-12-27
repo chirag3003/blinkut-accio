@@ -1,6 +1,7 @@
 package main
 
 import (
+	"blinkut/internal/telemetry"
 	"strings"
 
 	"blinkut/internal/auth"
@@ -38,10 +39,12 @@ func (h *checkoutHandler) handleCheckout(c fiber.Ctx) error {
 		return service.RespondError(c, service.ErrInvalidRequest)
 	}
 
+	telemetry.Annotate(c.Context(), "reservation_id", resID)
 	res, err := h.svc.checkout(c.Context(), userID, resID, key)
 	if err != nil {
 		return service.RespondError(c, err)
 	}
+	telemetry.Annotate(c.Context(), "order_id", res.ID)
 	return c.JSON(res)
 }
 

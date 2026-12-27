@@ -3,9 +3,20 @@ package redis
 import (
 	"context"
 	"errors"
+	"fmt"
+	"log/slog"
 
 	"github.com/redis/go-redis/v9"
 )
+
+// The client's own messages would not be JSON.
+func init() { redis.SetLogger(logger{}) }
+
+type logger struct{}
+
+func (logger) Printf(ctx context.Context, format string, v ...any) {
+	slog.WarnContext(ctx, "redis client", "detail", fmt.Sprintf(format, v...))
+}
 
 // New needs no reachable server: the client connects when it is used.
 func New(url string, size int) (*redis.Client, error) {

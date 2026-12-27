@@ -33,6 +33,9 @@ func (w *outcomeWorker) processReceipt(ctx context.Context, r checkoutdb.Checkou
 			}))
 		})
 	}
+	if err == nil {
+		telemetry.Logger(ctx).Info("payment receipt applied", "event_type", event.EventType)
+	}
 	if err == nil || errors.Is(err, errLeaseLost) || ctx.Err() != nil {
 		return
 	}

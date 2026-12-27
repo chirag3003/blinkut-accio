@@ -16,6 +16,7 @@ import (
 	"blinkut/internal/redis"
 	"blinkut/internal/telemetry"
 
+	fiberlog "github.com/gofiber/fiber/v3/log"
 	"github.com/jackc/pgx/v5/pgxpool"
 	goredis "github.com/redis/go-redis/v9"
 	"go.opentelemetry.io/otel"
@@ -65,7 +66,9 @@ func (r *Resources) Stop() {
 type Run func(context.Context, *Resources) error
 
 func Main(name string, run Run) {
-	slog.SetDefault(slog.New(slog.NewJSONHandler(os.Stdout, nil)).With("service", name))
+	slog.SetDefault(telemetry.NewLogger(os.Stdout, name))
+	// Fiber keeps a logger of its own. The standard one already follows slog.
+	fiberlog.SetOutput(slog.NewLogLogger(slog.Default().Handler(), slog.LevelWarn).Writer())
 	if err := start(name, run); err != nil {
 		slog.Error("service failed", "error", err)
 		os.Exit(1)

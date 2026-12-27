@@ -47,6 +47,12 @@ func newOutcomeWorker(pool *pgxpool.Pool, inv *inventoryClient, lease time.Durat
 	return w, nil
 }
 
+// jobContext is the context of one durable job: the correlation it was saved
+// with and the IDs that its log lines carry.
+func jobContext(ctx context.Context, correlationID string, ids ...any) context.Context {
+	return telemetry.With(telemetry.WithCorrelationID(ctx, correlationID), ids...)
+}
+
 // retryPolicy is the backoff for an outcome that must be tried again.
 type retryPolicy struct{ base, cap time.Duration }
 
@@ -76,7 +82,8 @@ func (w *outcomeWorker) processReceipts(ctx context.Context) error {
 	}
 	var jobs sync.WaitGroup
 	for _, row := range rows {
-		jobs.Go(func() { w.processReceipt(telemetry.WithCorrelationID(ctx, row.CorrelationID), row) })
+		job := jobContext(ctx, row.CorrelationID, "event_id", row.EventID, "order_id", row.OrderID, "payment_attempt_id", row.PaymentAttemptID)
+		jobs.Go(func() { w.processReceipt(job, row) })
 	}
 	jobs.Wait()
 	return nil
@@ -93,7 +100,8 @@ func (w *outcomeWorker) confirmPayments(ctx context.Context) error {
 	defer keepLeases(ctx, w.pool, owner, w.lease)()
 	var jobs sync.WaitGroup
 	for _, row := range rows {
-		jobs.Go(func() { w.confirmPayment(telemetry.WithCorrelationID(ctx, row.CorrelationID.String), row) })
+		job := jobContext(ctx, row.CorrelationID.String, "reservation_id", row.ReservationID, "order_id", row.OrderID, "payment_attempt_id", row.PaymentAttemptID)
+		jobs.Go(func() { w.confirmPayment(job, row) })
 	}
 	jobs.Wait()
 	return nil

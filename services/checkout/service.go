@@ -1,6 +1,7 @@
 package main
 
 import (
+	"blinkut/internal/telemetry"
 	"context"
 	"errors"
 
@@ -34,6 +35,7 @@ func (s *checkoutService) checkout(ctx context.Context, userID, resID uuid.UUID,
 	if done != nil {
 		return *done, nil
 	}
+	telemetry.Annotate(ctx, "order_id", lease.OrderID, "payment_attempt_id", lease.AttemptID)
 	return s.initiate(ctx, userID, resID, key, lease)
 }
 

@@ -3,7 +3,6 @@ package telemetry
 import (
 	"context"
 	"errors"
-	"log/slog"
 	"net/http"
 	"regexp"
 	"strings"
@@ -13,7 +12,7 @@ import (
 	"github.com/google/uuid"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
-	"go.opentelemetry.io/otel/codes"
+	otelcodes "go.opentelemetry.io/otel/codes"
 	"go.opentelemetry.io/otel/metric"
 	"go.opentelemetry.io/otel/propagation"
 	"go.opentelemetry.io/otel/trace"
@@ -43,10 +42,6 @@ func Propagate(ctx context.Context, header http.Header) {
 	otel.GetTextMapPropagator().Inject(ctx, propagation.HeaderCarrier(header))
 }
 
-func Logger(ctx context.Context) *slog.Logger {
-	return slog.Default().With("correlation_id", CorrelationID(ctx), "trace_id", trace.SpanContextFromContext(ctx).TraceID().String())
-}
-
 // DurationBuckets suit a request or call measured in seconds. OpenTelemetry's
 // own defaults are meant for milliseconds.
 var DurationBuckets = metric.WithExplicitBucketBoundaries(0.005, 0.01, 0.025, 0.05, 0.1, 0.25, 0.5, 1, 2.5, 5, 10)
@@ -60,7 +55,7 @@ func HTTP() fiber.Handler {
 		if !validID.MatchString(id) {
 			id = uuid.NewString()
 		}
-		ctx := context.WithValue(c.Context(), correlationKey{}, id)
+		ctx := With(WithCorrelationID(c.Context(), id))
 		ctx = otel.GetTextMapPropagator().Extract(ctx, propagation.MapCarrier{
 			"traceparent": c.Get("traceparent"), "tracestate": strings.Clone(c.Get("tracestate")),
 		})
@@ -79,15 +74,36 @@ func HTTP() fiber.Handler {
 		}
 		route := c.Route().Path
 		method := strings.Clone(c.Method())
-		attrs := []attribute.KeyValue{attribute.String("http.route", route), attribute.String("http.request.method", method), attribute.Int("http.response.status_code", status)}
+		var body []byte
+		if err == nil { // Otherwise the answer is not written yet.
+			body = c.Response().Body()
+		}
+		code := outcome(status, body)
+		attrs := []attribute.KeyValue{attribute.String("http.route", route), attribute.String("http.request.method", method),
+			attribute.Int("http.response.status_code", status), attribute.String("outcome", code)}
+		annotateRoute(c, route)
 		span.SetName(method + " " + route)
 		span.SetAttributes(attrs...)
 		span.SetAttributes(attribute.String("correlation_id", id))
 		if status >= 500 {
-			span.SetStatus(codes.Error, "")
+			span.SetStatus(otelcodes.Error, "")
 		}
-		duration.Record(ctx, time.Since(start).Seconds(), metric.WithAttributes(attrs...))
-		Logger(ctx).Info("request", "route", route, "method", method, "status", status)
+		elapsed := time.Since(start).Seconds()
+		duration.Record(ctx, elapsed, metric.WithAttributes(attrs...))
+		// The handler may have added to the context, such as a span or an ID.
+		Logger(c.Context()).Info("request", "route", route, "method", method, "status", status, "outcome", code, "duration", elapsed)
 		return err
+	}
+}
+
+// annotateRoute records the ID that a route names, if it is one.
+func annotateRoute(c fiber.Ctx, route string) {
+	for part, key := range map[string]string{"/reservations/:id": "reservation_id", "/orders/:id": "order_id"} {
+		if !strings.Contains(route, part) {
+			continue
+		}
+		if id, err := uuid.Parse(c.Params("id")); err == nil {
+			Annotate(c.Context(), key, id)
+		}
 	}
 }

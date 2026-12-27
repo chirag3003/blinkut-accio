@@ -35,14 +35,15 @@ func (w *refundWorker) refundPayments(ctx context.Context) error {
 	defer keepLeases(ctx, w.pool, owner, w.lease)()
 	var jobs sync.WaitGroup
 	for _, row := range rows {
-		jobs.Go(func() { w.refundPayment(telemetry.WithCorrelationID(ctx, row.CorrelationID.String), row) })
+		job := jobContext(ctx, row.CorrelationID.String, "order_id", row.OrderID, "payment_attempt_id", row.PaymentAttemptID)
+		jobs.Go(func() { w.refundPayment(job, row) })
 	}
 	jobs.Wait()
 	return nil
 }
 
 func (w *refundWorker) refundPayment(ctx context.Context, s checkoutdb.ClaimRefundsRow) {
-	log := telemetry.Logger(ctx).With("order_id", uuid.UUID(s.OrderID.Bytes), "payment_attempt_id", uuid.UUID(s.PaymentAttemptID.Bytes))
+	log := telemetry.Logger(ctx)
 	attempt, err := checkoutdb.New(w.pool).GetPaymentAttempt(ctx, s.PaymentAttemptID)
 	// PENDING means a request may have reached the provider already.
 	ask := err == nil && attempt.RefundStatus != refundStatusPending

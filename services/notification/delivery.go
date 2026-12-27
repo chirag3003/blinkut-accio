@@ -259,7 +259,7 @@ func (w *deliveryWorker) saveResult(
 			"notification_type", row.NotificationType, "channel", row.Channel,
 			"attempt_count", row.AttemptCount, "retry_in", delay.String(), "reason", reason)
 	case "DEAD_LETTER":
-		span.SetStatus(codes.Error, reason)
+		span.SetStatus(codes.Error, telemetry.Redact(reason))
 		w.metrics.recordDelivery(ctx, row.NotificationType, row.Channel, "dead_letter", elapsed)
 		telemetry.Logger(ctx).Error("notification dead-lettered",
 			"notification_id", jobID, "order_id", orderID, "event_id", eventID,

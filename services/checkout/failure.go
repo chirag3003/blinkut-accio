@@ -45,7 +45,8 @@ func (w *outcomeWorker) compensateFailures(ctx context.Context) error {
 	}
 	var jobs sync.WaitGroup
 	for _, row := range rows {
-		jobs.Go(func() { w.compensateFailure(telemetry.WithCorrelationID(ctx, row.CorrelationID.String), row) })
+		job := jobContext(ctx, row.CorrelationID.String, "reservation_id", row.ReservationID, "order_id", row.OrderID, "payment_attempt_id", row.PaymentAttemptID)
+		jobs.Go(func() { w.compensateFailure(job, row) })
 	}
 	jobs.Wait()
 	return nil

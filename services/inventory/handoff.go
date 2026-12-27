@@ -1,6 +1,7 @@
 package main
 
 import (
+	"blinkut/internal/telemetry"
 	"context"
 	"errors"
 	"time"
@@ -61,6 +62,7 @@ func (h *handoffHandler) bind(c fiber.Ctx) error {
 		return respondError(c, service.ErrInvalidRequest)
 	}
 
+	telemetry.Annotate(c.Context(), "order_id", orderID, "payment_attempt_id", attemptID)
 	res, err := h.bindReservation(c.Context(), resID, userID, orderID, attemptID)
 	if err != nil {
 		return respondError(c, err)

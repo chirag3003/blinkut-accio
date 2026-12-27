@@ -7,6 +7,7 @@ import (
 	"os"
 	"time"
 
+	"github.com/google/uuid"
 	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/attribute"
 	"go.opentelemetry.io/otel/exporters/otlp/otlpmetric/otlpmetrichttp"
@@ -23,7 +24,11 @@ func Start(ctx context.Context, name string, timeout time.Duration) (func(), err
 	otel.SetErrorHandler(otel.ErrorHandlerFunc(func(error) {
 		slog.Warn("OpenTelemetry export failed")
 	}))
-	res := resource.NewSchemaless(attribute.String("service.name", name))
+	// The instance tells replicas apart, whose totals would otherwise overwrite
+	// each other.
+	res := resource.NewSchemaless(attribute.String("service.name", name),
+		attribute.String("service.instance.id", uuid.NewString()),
+		attribute.String("deployment.environment.name", Environment()))
 	tracing := []trace.TracerProviderOption{trace.WithResource(res)}
 	metrics := []metric.Option{metric.WithResource(res)}
 	if os.Getenv("OTEL_EXPORTER_OTLP_ENDPOINT") != "" {

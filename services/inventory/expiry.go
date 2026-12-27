@@ -97,7 +97,9 @@ func (s *sweeper) run(ctx context.Context) {
 
 // sweep claims and expires one batch in one transaction.
 func (s *sweeper) sweep(ctx context.Context, claim claimDue) (n int, err error) {
+	var expired []uuid.UUID
 	err = withTx(ctx, s.pool, func(q *inventorydb.Queries) error {
+		expired = nil
 		due, err := claim(ctx, q, s.batchSize)
 		if err != nil {
 			return err
@@ -108,14 +110,21 @@ func (s *sweeper) sweep(ctx context.Context, claim claimDue) (n int, err error) 
 			return cmp.Or(cmp.Compare(a.StoreID, b.StoreID), cmp.Compare(a.ProductID, b.ProductID))
 		})
 		for _, r := range due {
-			if err := expireReservation(ctx, q, r.ID.Bytes, true); err != nil {
+			ok, err := expireReservationResult(ctx, q, r.ID.Bytes, true)
+			if err != nil {
 				return err
+			}
+			if ok {
+				expired = append(expired, r.ID.Bytes)
 			}
 		}
 		return nil
 	})
 	if err != nil {
 		return 0, err
+	}
+	for _, id := range expired {
+		slog.Info("reservation expired", "reservation_id", id)
 	}
 	return n, nil
 }
