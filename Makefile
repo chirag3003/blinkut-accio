@@ -91,7 +91,7 @@ up:
 down:
 	docker compose down
 
-.PHONY: bootstrap prod-seed prod-restock prod-update-product lint-deploy
+.PHONY: bootstrap prod-seed prod-restock prod-update-product rehearse rehearse-clean lint-deploy
 
 # Production commands. They act on the Swarm that the docker command talks to,
 # with the settings in deploy/.env or DEPLOY_ENV_FILE.
@@ -100,6 +100,15 @@ bootstrap:
 
 prod-seed prod-restock prod-update-product:
 	@deploy/scripts/admin.sh $(@:prod-%=%) $(ARGS)
+
+# The production commands against a throwaway Swarm inside a container.
+# SCENARIOS="rerun restart-node" runs only those, after bootstrap.
+rehearse: lint-deploy
+	@deploy/rehearsal/run.sh $(SCENARIOS)
+
+# Deletes the images and build cache that rehearsals keep.
+rehearse-clean:
+	docker volume rm -f blinkut-rehearsal-docker
 
 DEPLOY_SCRIPTS = $(shell find deploy -name '*.sh')
 SHELLCHECK ?= $(shell command -v shellcheck || echo docker run --rm -v "$(CURDIR):/mnt:ro" koalaman/shellcheck:v0.11.0)
