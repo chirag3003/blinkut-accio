@@ -20,32 +20,7 @@ and rolling updates, but the host is a single point of failure. Run [Locust](10-
 different machine. Choose instance size, region and storage capacity at
 deployment time; do not hardcode them into the application.
 
-```mermaid
-flowchart LR
-    Client -->|HTTPS| Caddy
-    subgraph EC2[Single EC2 host / one Swarm stack]
-        Caddy --> Gateway
-        Gateway --> Catalog
-        Gateway --> Inventory
-        Gateway --> Checkout
-        Checkout --> Inventory
-        Checkout -->|Mock callbacks| Gateway
-        Gateway --> PostgreSQL
-        Gateway --> Redis
-        Catalog --> PostgreSQL
-        Catalog --> Redis
-        Inventory --> PostgreSQL
-        Inventory --> Redis
-        Checkout --> PostgreSQL
-        Notification --> PostgreSQL
-        Catalog <--> RabbitMQ
-        Inventory <--> RabbitMQ
-        Checkout <--> RabbitMQ
-        RabbitMQ --> Notification
-        Collector[OpenTelemetry Collector]
-    end
-    Collector -->|OTLP over TLS| Cloud[SigNoz Cloud]
-```
+![Flow 09 deployment and infrastructure architecture showing what runs on the single EC2 Docker Swarm node with only Caddy ports 80 and 443 public across edge, app and data networks, optional off-host encrypted backup and SigNoz telemetry, and how make bootstrap builds, initializes, seeds once, starts services and Caddy, and updates on newer commits.](../architecture/09-deployment-and-infrastructure.svg)
 
 Keep [local Compose](../../compose.yaml) for development dependencies.
 Use one production stack, the shared [Dockerfile](../../Dockerfile) and

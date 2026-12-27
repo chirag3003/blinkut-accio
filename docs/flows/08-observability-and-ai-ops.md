@@ -21,19 +21,7 @@ No new customer endpoint, database schema or domain event is required.
 
 ## 8.1–8.2 SigNoz Cloud and collection
 
-```mermaid
-flowchart LR
-    subgraph EC2[EC2 / Docker Swarm]
-        Apps[Gateway, Inventory, Checkout, Catalog, Notification] -->|OTLP/HTTP metrics and traces| C[OpenTelemetry Collector Contrib]
-        Apps -->|JSON stdout| D[Docker json-file]
-        D -->|filelog| C
-        Infra[Host, PostgreSQL, Redis, RabbitMQ] -->|Infrastructure metrics| C
-    end
-    C -->|OTLP over TLS| S[SigNoz Cloud]
-    S -->|Firing and resolved alerts| E[Operator email]
-    A[Operator AI client] -->|Investigation tools| M[Hosted SigNoz MCP]
-    M -->|Queries| S
-```
+![Flow 08 observability, SigNoz Cloud and AI ops architecture showing OTLP traces and metrics, Docker json-file logs with persisted offsets, and infrastructure receivers flowing through one OpenTelemetry Collector to SigNoz Cloud dashboards, direct alert emails, and read-only hosted MCP incident investigation.](../architecture/08-observability-and-ai-ops.svg)
 
 Run one Collector as a Swarm service on the application host. Point
 `OTEL_EXPORTER_OTLP_ENDPOINT` at its private OTLP/HTTP receiver. Only the
