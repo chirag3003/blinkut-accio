@@ -3,16 +3,19 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"time"
 
 	"blinkut/internal/config"
 	"blinkut/internal/events"
 	"blinkut/internal/postgres"
 	"blinkut/internal/projector"
 	"blinkut/internal/rabbitmq"
+	"blinkut/internal/telemetry"
 	checkoutdb "blinkut/services/checkout/db/generated"
 
 	"github.com/google/uuid"
 	"github.com/jackc/pgx/v5"
+	"go.opentelemetry.io/otel"
 	"go.opentelemetry.io/otel/metric"
 )
 
@@ -31,11 +34,16 @@ func newReservationConsumer(cfg config.Config, broker *rabbitmq.Client, contradi
 	if err != nil {
 		return nil, err
 	}
+	lag, err := otel.Meter("blinkut").Float64Histogram("checkout.reservation.projection.lag", metric.WithUnit("s"),
+		metric.WithDescription("Age of an inventory.stream event when its effects commit"), telemetry.DurationBuckets)
+	if err != nil {
+		return nil, err
+	}
 	return projector.New(projector.Options{
 		Name: "checkout", Label: "checkout reservation", Stream: rabbitmq.InventoryStream,
 		ConsumerName: reservationConsumerName, Checkpoints: "checkout.consumer_checkpoints",
 		DeadLetters: "checkout.dead_letter_events",
-		NewBatch:    func() projector.Batch { return &reservationBatch{contradictions: contradictions} },
+		NewBatch:    func() projector.Batch { return &reservationBatch{contradictions: contradictions, lag: lag} },
 		Broker:      broker, Leader: leader, Settings: settings,
 	})
 }
@@ -44,6 +52,8 @@ type reservationBatch struct {
 	ends           []reservationEnd
 	contradicted   []contradiction
 	contradictions metric.Int64Counter
+	lag            metric.Float64Histogram // Nil in a replay, whose events are old.
+	occurred       []time.Time
 }
 
 // contradiction is an end reported for a confirmed order.
@@ -67,6 +77,9 @@ func (b *reservationBatch) Add(body []byte) (reason string) {
 	}
 	if env.Producer != "inventory" {
 		return "unexpected producer for inventory stream"
+	}
+	if at, err := time.Parse(time.RFC3339Nano, env.OccurredAt); err == nil {
+		b.occurred = append(b.occurred, at)
 	}
 	if env.EventType != reservationExpired && env.EventType != reservationReleased {
 		return ""
@@ -100,6 +113,11 @@ func (b *reservationBatch) Apply(ctx context.Context, tx pgx.Tx) error {
 }
 
 func (b *reservationBatch) Observe(ctx context.Context) {
+	if b.lag != nil {
+		for _, at := range b.occurred {
+			b.lag.Record(ctx, max(0, time.Since(at).Seconds()))
+		}
+	}
 	for _, c := range b.contradicted {
 		flagContradiction(c.context(ctx), b.contradictions, c.orderID, c.eventType)
 	}

@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"time"
 
 	"blinkut/internal/postgres"
 	"blinkut/internal/resilience"
@@ -21,11 +22,14 @@ var (
 )
 
 func (w *outcomeWorker) processReceipt(ctx context.Context, r checkoutdb.CheckoutWebhookInbox) {
+	start := time.Now()
 	var event paymentEvent
+	var done applied
 	err := json.Unmarshal(r.Payload, &event)
 	if err == nil {
 		err = withTx(ctx, w.pool, func(q *checkoutdb.Queries) error {
-			if err := applyOutcome(ctx, q, event, w.retryPolicy()); err != nil {
+			var err error
+			if done, err = applyOutcome(ctx, q, event, w.retryPolicy()); err != nil {
 				return err
 			}
 			return requireOne(q.MarkReceiptProcessed(ctx, checkoutdb.MarkReceiptProcessedParams{
@@ -35,6 +39,8 @@ func (w *outcomeWorker) processReceipt(ctx context.Context, r checkoutdb.Checkou
 	}
 	if err == nil {
 		telemetry.Logger(ctx).Info("payment receipt applied", "event_type", event.EventType)
+		w.metrics.outcome(ctx, done)
+		w.metrics.receiptHandled(ctx, start, "processed")
 	}
 	if err == nil || errors.Is(err, errLeaseLost) || ctx.Err() != nil {
 		return
@@ -57,68 +63,75 @@ func (w *outcomeWorker) processReceipt(ctx context.Context, r checkoutdb.Checkou
 	if retryErr != nil {
 		telemetry.Logger(ctx).Error("receipt retry could not be saved")
 	} else if n == 1 {
+		result := "deferred"
+		if status == "DEAD_LETTER" {
+			result = "dead_letter"
+		}
+		w.metrics.receiptHandled(ctx, start, result)
 		telemetry.Logger(ctx).Warn("payment receipt retained", "status", status, "reason", reason)
 	}
 }
 
 // applyOutcome is also the entry point for provider status queries. The caller
 // owns the transaction, including the source-specific acknowledgement.
-func applyOutcome(ctx context.Context, q *checkoutdb.Queries, e paymentEvent, retry retryPolicy) error {
+func applyOutcome(ctx context.Context, q *checkoutdb.Queries, e paymentEvent, retry retryPolicy) (applied, error) {
+	none := applied{}
 	orderID, err := uuid.Parse(e.OrderID)
 	if err != nil {
-		return errMismatch
+		return none, errMismatch
 	}
 	attemptID, err := uuid.Parse(e.PaymentAttemptID)
 	if err != nil {
-		return errMismatch
+		return none, errMismatch
 	}
 	o, err := q.LockOrderByID(ctx, postgres.UUID(orderID))
 	if errors.Is(err, pgx.ErrNoRows) {
-		return errMismatch
+		return none, errMismatch
 	}
 	if err != nil {
-		return err
+		return none, err
 	}
 	a, err := q.LockPaymentAttempt(ctx, postgres.UUID(attemptID))
 	if errors.Is(err, pgx.ErrNoRows) {
-		return errMismatch
+		return none, errMismatch
 	}
 	if err != nil {
-		return err
+		return none, err
 	}
 	if a.OrderID != o.ID || a.ReservationID != o.ReservationID || !a.Amount.Valid ||
 		a.Amount.Int64 != e.Amount || a.Currency != e.Currency {
-		return errMismatch
+		return none, errMismatch
 	}
 	if !a.ProviderPaymentID.Valid {
-		return errUnassociated
+		return none, errUnassociated
 	}
 	if a.ProviderPaymentID.String != e.PaymentID {
-		return errMismatch
+		return none, errMismatch
 	}
 	switch e.EventType {
 	case "payment.succeeded":
 		if a.PaymentStatus == paymentStatusSucceeded {
-			return nil
+			return none, nil
 		}
 		if a.PaymentStatus == paymentStatusFailed || a.PaymentStatus == paymentStatusTimedOut {
-			return applyLateCapture(ctx, q, a)
+			return none, applyLateCapture(ctx, q, a)
 		}
 		if o.CurrentAttemptID != a.ID || o.Status != orderStatusPending || a.PaymentStatus != paymentStatusPending {
-			return errMismatch
+			return none, errMismatch
 		}
 		if err := requireOne(q.RecordPaymentSuccess(ctx, a.ID)); err != nil {
-			return err
+			return none, err
 		}
-		return requireOne(q.RecordCapturedSaga(ctx, checkoutdb.RecordCapturedSagaParams{
+		return none, requireOne(q.RecordCapturedSaga(ctx, checkoutdb.RecordCapturedSagaParams{
 			AttemptID: a.ID, CorrelationID: postgres.Text(telemetry.CorrelationID(ctx)),
 		}))
 	case "payment.failed":
-		return applyPaymentFailed(ctx, q, o, a)
+		failed, err := applyPaymentFailed(ctx, q, o, a)
+		return applied{paymentFailed: failed}, err
 	case "refund.succeeded", "refund.failed":
 		return applyRefund(ctx, q, a, e, retry)
 	}
-	return errMismatch
+	return none, errMismatch
 }
 
 func requireOne(n int64, err error) error {

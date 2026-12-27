@@ -62,6 +62,7 @@ type Point struct {
 	Service, Instance, Metric string
 	Attributes                map[string]string
 	Value                     float64
+	Sum                       float64 // Of a histogram's observations.
 }
 
 func NewReceiver(t *testing.T) *Receiver {
@@ -185,8 +186,8 @@ func (r *Receiver) addPoints(data []byte) error {
 		for _, scope := range resource.ScopeMetrics {
 			for _, m := range scope.Metrics {
 				delta := m.GetSum().GetAggregationTemporality() == metrics.AggregationTemporality_AGGREGATION_TEMPORALITY_DELTA
-				add := func(attrs []*common.KeyValue, value float64) {
-					p := Point{Service: source["service.name"], Instance: source["service.instance.id"], Metric: m.Name, Attributes: attributes(attrs), Value: value}
+				add := func(attrs []*common.KeyValue, value, sum float64) {
+					p := Point{Service: source["service.name"], Instance: source["service.instance.id"], Metric: m.Name, Attributes: attributes(attrs), Value: value, Sum: sum}
 					series, _ := json.Marshal([]any{p.Service, p.Instance, p.Metric, p.Attributes})
 					if delta {
 						p.Value += r.points[string(series)].Value
@@ -201,11 +202,11 @@ func (r *Receiver) addPoints(data []byte) error {
 					numbers = data.Gauge.DataPoints
 				case *metrics.Metric_Histogram:
 					for _, p := range data.Histogram.DataPoints {
-						add(p.Attributes, float64(p.Count))
+						add(p.Attributes, float64(p.Count), p.GetSum())
 					}
 				}
 				for _, p := range numbers {
-					add(p.Attributes, p.GetAsDouble()+float64(p.GetAsInt()))
+					add(p.Attributes, p.GetAsDouble()+float64(p.GetAsInt()), 0)
 				}
 			}
 		}
@@ -297,6 +298,17 @@ func (r *Receiver) Total(service, metric string, want map[string]string) float64
 		}
 	}
 	return total
+}
+
+// Sum adds up the observations of a histogram, as Total does its count.
+func (r *Receiver) Sum(service, metric string, want map[string]string) float64 {
+	var sum float64
+	for _, p := range r.Points(metric) {
+		if p.Service == service && has(p.Attributes, want) {
+			sum += p.Sum
+		}
+	}
+	return sum
 }
 
 // Texts returns every name, status and attribute that was exported, to search

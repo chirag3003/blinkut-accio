@@ -43,7 +43,7 @@ func (w *recoveryWorker) expireEndedReservation(ctx context.Context, s checkoutd
 	if err != nil || end.eventType == "" {
 		return false, err
 	}
-	err = expireUnpaidOrder(ctx, w.svc.pool, w.svc.inventory, unpaidSaga{
+	err = expireUnpaidOrder(ctx, w.svc.pool, w.svc.inventory, w.svc.saga.metrics, unpaidSaga{
 		id: s.ID, order: s.OrderID, attempt: s.PaymentAttemptID, reservation: attempt.ReservationID, owner: s.LeaseOwner,
 	})
 	return err == nil, err
@@ -57,9 +57,16 @@ func (w *recoveryWorker) applyProviderOutcome(ctx context.Context, attemptID uui
 	}
 	// The outcome is a fact, not this worker's progress, so it needs no
 	// lease: applyOutcome is guarded by the attempt's own status.
-	return true, withTx(ctx, w.svc.pool, func(q *checkoutdb.Queries) error {
-		return applyOutcome(ctx, q, outcome, retryPolicy{w.svc.saga.retryBase, w.svc.saga.retryCap})
+	var done applied
+	err = withTx(ctx, w.svc.pool, func(q *checkoutdb.Queries) error {
+		var err error
+		done, err = applyOutcome(ctx, q, outcome, retryPolicy{w.svc.saga.retryBase, w.svc.saga.retryCap})
+		return err
 	})
+	if err == nil {
+		w.svc.saga.metrics.outcome(ctx, done)
+	}
+	return true, err
 }
 
 // paymentOutcome is the provider's status query. settled is false while the

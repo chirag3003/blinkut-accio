@@ -17,6 +17,7 @@ func (w *outcomeWorker) confirmPayment(ctx context.Context, s checkoutdb.ClaimCo
 	err := w.inventory.confirm(ctx, s.ReservationID.Bytes, s.OrderID.Bytes, s.PaymentAttemptID.Bytes)
 	if err == nil {
 		var ended reservationEnd
+		var age float64
 		err = withTx(ctx, w.pool, func(q *checkoutdb.Queries) error {
 			order, err := q.ConfirmOrder(ctx, checkoutdb.ConfirmOrderParams{ID: s.OrderID, AttemptID: s.PaymentAttemptID})
 			if err != nil {
@@ -30,6 +31,9 @@ func (w *outcomeWorker) confirmPayment(ctx context.Context, s checkoutdb.ClaimCo
 			if err := requireOne(q.CompleteConfirmation(ctx, checkoutdb.CompleteConfirmationParams{ID: s.ID, Owner: s.LeaseOwner})); err != nil {
 				return err
 			}
+			if age, err = q.SagaAge(ctx, s.PaymentAttemptID); err != nil {
+				return err
+			}
 			if ended, err = recordedReservationEnd(ctx, q, order.ReservationID); err != nil {
 				return err
 			}
@@ -37,6 +41,8 @@ func (w *outcomeWorker) confirmPayment(ctx context.Context, s checkoutdb.ClaimCo
 		})
 		if err == nil {
 			telemetry.Logger(ctx).Info("order confirmed")
+			w.metrics.ordersConfirmed.Add(ctx, 1)
+			w.metrics.sagaEnded(ctx, age, sagaConfirmed)
 		}
 		if err == nil && ended.eventType != "" {
 			flagContradiction(ctx, w.contradictions, s.OrderID.Bytes, ended.eventType)

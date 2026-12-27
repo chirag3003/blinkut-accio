@@ -21,6 +21,7 @@ type outcomeWorker struct {
 	interval, lease, retryBase, retryCap time.Duration
 	batch, attempts                      int32
 	contradictions                       metric.Int64Counter
+	metrics                              *checkoutMetrics
 }
 
 func newOutcomeWorker(pool *pgxpool.Pool, inv *inventoryClient, lease time.Duration, contradictions metric.Int64Counter) (*outcomeWorker, error) {

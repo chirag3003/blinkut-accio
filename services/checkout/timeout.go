@@ -35,7 +35,7 @@ func (w *outcomeWorker) expireTimedOutPayments(ctx context.Context) error {
 }
 
 func (w *outcomeWorker) expireTimedOutPayment(ctx context.Context, s checkoutdb.ClaimTimedOutPaymentsRow) {
-	err := expireUnpaidOrder(ctx, w.pool, w.inventory, unpaidSaga{
+	err := expireUnpaidOrder(ctx, w.pool, w.inventory, w.metrics, unpaidSaga{
 		id: s.ID, order: s.OrderID, attempt: s.PaymentAttemptID, reservation: s.ReservationID, owner: s.LeaseOwner,
 	})
 	if err == nil || ctx.Err() != nil || errors.Is(err, errLeaseLost) {
@@ -63,11 +63,12 @@ type unpaidSaga struct{ id, order, attempt, reservation, owner pgtype.UUID }
 
 // expireUnpaidOrder closes an order whose payment has no outcome, once
 // Inventory says that its reservation is over. A later capture is refunded.
-func expireUnpaidOrder(ctx context.Context, pool *pgxpool.Pool, inventory *inventoryClient, s unpaidSaga) error {
+func expireUnpaidOrder(ctx context.Context, pool *pgxpool.Pool, inventory *inventoryClient, m *checkoutMetrics, s unpaidSaga) error {
 	if err := inventory.expirePayment(ctx, s.reservation.Bytes, s.order.Bytes, s.attempt.Bytes); err != nil {
 		return err
 	}
-	return withTx(ctx, pool, func(q *checkoutdb.Queries) error {
+	var age float64
+	err := withTx(ctx, pool, func(q *checkoutdb.Queries) error {
 		order, err := q.ExpireOrderOnTimeout(ctx, checkoutdb.ExpireOrderOnTimeoutParams{ID: s.order, AttemptID: s.attempt})
 		if errors.Is(err, pgx.ErrNoRows) {
 			return errLeaseLost
@@ -81,6 +82,9 @@ func expireUnpaidOrder(ctx context.Context, pool *pgxpool.Pool, inventory *inven
 		if err := requireOne(q.CompleteTimeoutSaga(ctx, checkoutdb.CompleteTimeoutSagaParams{ID: s.id, Owner: s.owner})); err != nil {
 			return err
 		}
+		if age, err = q.SagaAge(ctx, s.attempt); err != nil {
+			return err
+		}
 		if err := q.ShowRefundOnClosedOrder(ctx, order.ID); err != nil {
 			return err
 		}
@@ -90,4 +94,9 @@ func expireUnpaidOrder(ctx context.Context, pool *pgxpool.Pool, inventory *inven
 		}
 		return insertOrderExpiredOutbox(ctx, q, order, order.EventVersion, end.eventID, time.Now().UTC())
 	})
+	if err == nil {
+		m.paymentsTimedOut.Add(ctx, 1)
+		m.sagaEnded(ctx, age, sagaTimedOut)
+	}
+	return err
 }

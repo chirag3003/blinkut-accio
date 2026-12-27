@@ -20,6 +20,16 @@ func observePools(pools map[string]*pgxpool.Pool) error {
 	if err != nil {
 		return err
 	}
+	// Every acquisition, so their ratio is the mean time to get a connection.
+	// resilience.pool.wait has the distribution for admitted requests.
+	acquires, err := meter.Int64ObservableCounter("db.pool.acquires")
+	if err != nil {
+		return err
+	}
+	acquireTime, err := meter.Float64ObservableCounter("db.pool.acquire_time", metric.WithUnit("s"))
+	if err != nil {
+		return err
+	}
 	_, err = meter.RegisterCallback(func(_ context.Context, o metric.Observer) error {
 		for workload, pool := range pools {
 			stat, name := pool.Stat(), attribute.String("pool", workload)
@@ -27,8 +37,10 @@ func observePools(pools map[string]*pgxpool.Pool) error {
 				o.ObserveInt64(conns, int64(n), metric.WithAttributes(name, attribute.String("state", state)))
 			}
 			o.ObserveInt64(waits, stat.EmptyAcquireCount(), metric.WithAttributes(name))
+			o.ObserveInt64(acquires, stat.AcquireCount(), metric.WithAttributes(name))
+			o.ObserveFloat64(acquireTime, stat.AcquireDuration().Seconds(), metric.WithAttributes(name))
 		}
 		return nil
-	}, conns, waits)
+	}, conns, waits, acquires, acquireTime)
 	return err
 }

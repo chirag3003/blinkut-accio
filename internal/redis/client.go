@@ -27,7 +27,13 @@ func New(url string, size int) (*redis.Client, error) {
 	opts.PoolSize, opts.MaxActiveConns = size, size
 	opts.PipelinePoolSize = -1
 	opts.ContextTimeoutEnabled = true
-	return redis.NewClient(opts), nil
+	client := redis.NewClient(opts)
+	hook, err := newLatencyHook()
+	if err != nil {
+		return nil, err
+	}
+	client.AddHook(hook)
+	return client, nil
 }
 
 // Open also fails if the server does not answer.

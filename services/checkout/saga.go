@@ -43,6 +43,7 @@ type checkoutSaga struct {
 	leaseTTL            time.Duration
 	retryBase, retryCap time.Duration
 	reconcileAfter      time.Duration
+	metrics             *checkoutMetrics
 }
 
 // claimCheckout atomically validates the idempotency key and either returns
@@ -242,7 +243,8 @@ func (s *checkoutSaga) claimCheckout(ctx context.Context, userID, resID uuid.UUI
 func (s *checkoutSaga) recordInventoryBound(ctx context.Context, lease *sagaLease, userID, resID uuid.UUID, snap orderSnapshot) error {
 	corrID := telemetry.CorrelationID(ctx)
 	now := time.Now().UTC()
-	return withTx(ctx, s.pool, func(q *checkoutdb.Queries) error {
+	var first bool
+	err := withTx(ctx, s.pool, func(q *checkoutdb.Queries) error {
 		order, err := q.LockOrderByID(ctx, postgres.UUID(lease.OrderID))
 		if err != nil {
 			if errors.Is(err, pgx.ErrNoRows) {
@@ -269,6 +271,7 @@ func (s *checkoutSaga) recordInventoryBound(ctx context.Context, lease *sagaLeas
 		if err != nil {
 			return err
 		}
+		first = created
 		if created {
 			if err := insertOrderCreatedOutbox(ctx, q, lease.OrderID, userID, resID, version, snap, corrID, now); err != nil {
 				return err
@@ -276,6 +279,10 @@ func (s *checkoutSaga) recordInventoryBound(ctx context.Context, lease *sagaLeas
 		}
 		return nil
 	})
+	if err == nil && first {
+		s.metrics.ordersCreated.Add(ctx, 1)
+	}
+	return err
 }
 
 // recordPaymentInitiated commits PENDING on the order and attempt, advances the

@@ -117,9 +117,12 @@ func (w *refundWorker) advanceRefund(ctx context.Context, s checkoutdb.ClaimRefu
 	if err != nil {
 		return err
 	}
-	return withTx(ctx, w.pool, func(q *checkoutdb.Queries) error {
+	var done applied
+	err = withTx(ctx, w.pool, func(q *checkoutdb.Queries) error {
 		if outcome, settled := refundOutcome(refund, a); settled {
-			return applyOutcome(ctx, q, outcome, w.retryPolicy())
+			var err error
+			done, err = applyOutcome(ctx, q, outcome, w.retryPolicy())
+			return err
 		}
 		// Attempt before saga, as in every other transaction.
 		if err := requireOne(q.SaveRefundID(ctx, checkoutdb.SaveRefundIDParams{ID: a.ID, RefundID: postgres.Text(refund.RefundID)})); err != nil {
@@ -129,53 +132,62 @@ func (w *refundWorker) advanceRefund(ctx context.Context, s checkoutdb.ClaimRefu
 			ID: s.ID, Owner: s.LeaseOwner, Delay: delay.Seconds(),
 		}))
 	})
+	if err == nil {
+		w.metrics.outcome(ctx, done)
+	}
+	return err
 }
 
 // applyRefund records a refund outcome from a callback or a query. The caller
 // has matched it to the attempt and holds the order and attempt locks.
-func applyRefund(ctx context.Context, q *checkoutdb.Queries, a checkoutdb.CheckoutPaymentAttempt, e paymentEvent, retry retryPolicy) error {
+func applyRefund(ctx context.Context, q *checkoutdb.Queries, a checkoutdb.CheckoutPaymentAttempt, e paymentEvent, retry retryPolicy) (applied, error) {
+	none := applied{}
 	if a.RefundStatus == refundStatusNone {
-		return errMismatch // Never requested.
+		return none, errMismatch // Never requested.
 	}
 	if a.RefundStatus == refundStatusRefunded {
-		return nil
+		return none, nil
 	}
 	refundID := a.RefundID
 	if e.RefundID != "" {
 		refundID = postgres.Text(e.RefundID)
 	}
 	if !refundID.Valid {
-		return errUnassociated
+		return none, errUnassociated
 	}
 	if e.EventType == "refund.failed" {
 		if a.RefundStatus == refundStatusFailed {
-			return nil
+			return none, nil
 		}
 		if err := requireOne(q.RecordRefundFailure(ctx, checkoutdb.RecordRefundFailureParams{ID: a.ID, RefundID: refundID})); err != nil {
-			return err
+			return none, err
 		}
 		saga, err := q.LockSagaByAttempt(ctx, a.ID)
 		if err != nil {
-			return err
+			return none, err
 		}
 		telemetry.Logger(ctx).Warn("provider could not refund", "order_id", uuid.UUID(a.OrderID.Bytes), "payment_attempt_id", uuid.UUID(a.ID.Bytes))
-		return requireOne(q.RecordFailedRefundSaga(ctx, checkoutdb.RecordFailedRefundSagaParams{
+		return none, requireOne(q.RecordFailedRefundSaga(ctx, checkoutdb.RecordFailedRefundSagaParams{
 			AttemptID: a.ID, Delay: resilience.Backoff(retry.base, retry.cap, saga.RetryCount).Seconds(),
 		}))
 	}
 	// A success is final, also after a failure: the same refund was tried again.
 	a, err := q.RecordRefundSuccess(ctx, checkoutdb.RecordRefundSuccessParams{ID: a.ID, RefundID: refundID})
 	if err != nil {
-		return err
+		return none, err
 	}
 	order, err := q.CompleteOrderRefund(ctx, a.OrderID)
 	if err != nil {
-		return err
+		return none, err
 	}
 	if err := requireOne(q.CompleteRefundSaga(ctx, a.ID)); err != nil {
-		return err
+		return none, err
 	}
-	return insertRefundCompletedOutbox(ctx, q, order, a)
+	age, err := q.SagaAge(ctx, a.ID)
+	if err != nil {
+		return none, err
+	}
+	return applied{refunded: true, refundedAfter: age}, insertRefundCompletedOutbox(ctx, q, order, a)
 }
 
 // applyLateCapture handles money that arrived after its attempt had ended.

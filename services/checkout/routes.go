@@ -56,6 +56,9 @@ func registerRoutes(app *fiber.App, r *service.Resources) error {
 	if err != nil {
 		return err
 	}
+	if worker.metrics, err = newCheckoutMetrics(r.Context()); err != nil {
+		return err
+	}
 
 	reconcileAfter, err := config.Duration("PAYMENT_RECONCILE_AFTER", 30*time.Second)
 	if err != nil {
@@ -67,6 +70,7 @@ func registerRoutes(app *fiber.App, r *service.Resources) error {
 			saga: &checkoutSaga{
 				pool: pool, leaseTTL: leaseTTL, reconcileAfter: reconcileAfter,
 				retryBase: worker.retryBase, retryCap: worker.retryCap,
+				metrics: worker.metrics,
 			},
 			inventory: invClient,
 			provider:  provider.on(pool),

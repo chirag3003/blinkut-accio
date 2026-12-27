@@ -17,23 +17,24 @@ import (
 	"github.com/jackc/pgx/v5"
 )
 
-func applyPaymentFailed(ctx context.Context, q *checkoutdb.Queries, o checkoutdb.CheckoutOrder, a checkoutdb.CheckoutPaymentAttempt) error {
+func applyPaymentFailed(ctx context.Context, q *checkoutdb.Queries, o checkoutdb.CheckoutOrder, a checkoutdb.CheckoutPaymentAttempt) (failed bool, err error) {
 	// Duplicate or stale failures change nothing, and a failure never undoes a capture.
 	if a.PaymentStatus == paymentStatusSucceeded ||
 		a.PaymentStatus == paymentStatusFailed ||
 		a.PaymentStatus == paymentStatusTimedOut {
-		return nil
+		return false, nil
 	}
 	if o.CurrentAttemptID != a.ID || o.Status != orderStatusPending || a.PaymentStatus != paymentStatusPending {
-		return nil
+		return false, nil
 	}
 	if err := requireOne(q.RecordPaymentFailure(ctx, a.ID)); err != nil {
-		return err
+		return false, err
 	}
-	return requireOne(q.RecordFailedSaga(ctx, checkoutdb.RecordFailedSagaParams{
+	err = requireOne(q.RecordFailedSaga(ctx, checkoutdb.RecordFailedSagaParams{
 		AttemptID:     a.ID,
 		CorrelationID: postgres.Text(telemetry.CorrelationID(ctx)),
 	}))
+	return err == nil, err
 }
 
 func (w *outcomeWorker) compensateFailures(ctx context.Context) error {
@@ -58,6 +59,7 @@ func (w *outcomeWorker) compensateFailure(ctx context.Context, s checkoutdb.Clai
 		// Cancelled after an earlier /fail reopened it, before we saved that.
 		res, err = failInventoryResult{Outcome: "RELEASED"}, nil
 	}
+	var age float64
 	if err == nil {
 		now := time.Now().UTC()
 		err = withTx(ctx, w.pool, func(q *checkoutdb.Queries) error {
@@ -87,6 +89,9 @@ func (w *outcomeWorker) compensateFailure(ctx context.Context, s checkoutdb.Clai
 			})); err != nil {
 				return err
 			}
+			if age, err = q.SagaAge(ctx, s.PaymentAttemptID); err != nil {
+				return err
+			}
 			expiresAt := res.ExpiresAt.UTC()
 			if order.ReservationExpiresAt.Valid {
 				expiresAt = order.ReservationExpiresAt.Time.UTC()
@@ -113,6 +118,9 @@ func (w *outcomeWorker) compensateFailure(ctx context.Context, s checkoutdb.Clai
 			}
 			return insertOrderExpiredOutbox(ctx, q, order, order.EventVersion, uuid.Nil, now)
 		})
+	}
+	if err == nil {
+		w.metrics.sagaEnded(ctx, age, sagaPaymentFailed)
 	}
 	if err == nil || ctx.Err() != nil || errors.Is(err, errLeaseLost) {
 		return
