@@ -71,6 +71,15 @@ func registerRoutes(app *fiber.App, r *service.Resources) error {
 	r.Go(func(ctx context.Context) { cleanUpEvaluation(ctx, r.Pools["auth"], r.Config.EvalCleanupInterval) })
 	requireCustomer := requireCustomerSession(auth.NewStaticVerifier(signer.PublicKeys(), r.Config.JWTClockSkew), revocations)
 
+	// Readiness is the Gateway's own (Flow 09 §9.10), never another service's.
+	// The signing keys are loaded by now, or it would not have started.
+	r.Require(service.Probe{Name: "signing_keys", Check: func(context.Context) error { return nil }})
+	r.Require(service.Probe{Name: "auth_database", Check: r.Pools["auth"].Ping})
+	// Redis, with a complete copy of the revocations in it.
+	r.Require(service.Probe{Name: "session_store", Check: func(ctx context.Context) error {
+		return revocations.check(ctx, "") // No session has an empty ID.
+	}})
+
 	r.OnStop(func() {
 		internalClient.Close()
 		catalog.client.CloseIdleConnections()

@@ -34,6 +34,9 @@ type Resources struct {
 	cancel   context.CancelFunc
 	workers  sync.WaitGroup
 	cleanups []func()
+	// What GET /readyz checks; see Require and Report.
+	requirements [][]Probe
+	partial      []Probe
 }
 
 // Context ends when the workers must stop: after the run has returned, and so

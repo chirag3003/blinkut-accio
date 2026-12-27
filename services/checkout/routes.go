@@ -129,5 +129,10 @@ func registerRoutes(app *fiber.App, r *service.Resources) error {
 
 	app.Post("/api/checkout", auth.RequireCustomer(verifier), checkouts.Handler, h.handleCheckout)
 	app.Get("/api/orders/:id", auth.RequireCustomer(verifier), orders.Handler, h.handleGetOrder)
+
+	r.Require(service.Probe{Name: "database", Check: r.Pools["customer"].Ping})
+	// The provider, saga workers and consumer are all set up by now, and the
+	// server listens only once this returns.
+	r.Require(service.Probe{Name: "payment_processing", Check: func(context.Context) error { return nil }})
 	return nil
 }

@@ -81,6 +81,10 @@ func registerRoutes(app *fiber.App, r *service.Resources) error {
 	r.OnStop(stores.client.Close)
 	r.OnStop(func() { _ = room.close() })
 
+	r.Require(service.Probe{Name: "database", Check: r.Pools["customer"].Ping})
+	r.Require(service.Probe{Name: "pricing_projection", Check: pricingInitialized(r.Pools["customer"])})
+	r.Report(service.Probe{Name: "redis", Check: func(ctx context.Context) error { return r.Redis.Ping(ctx).Err() }})
+
 	internalAuth := auth.NewInternalAuth(r.Config.InternalSecrets)
 	h := &inventoryHandler{svc: &inventoryService{pool: r.Pools["customer"]}}
 	app.Post("/internal/eval/seed", internalAuth.Allow("gateway"), h.evalSeed)

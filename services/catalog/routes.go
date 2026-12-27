@@ -74,6 +74,12 @@ func registerRoutes(app *fiber.App, r *service.Resources) error {
 	r.Go(index.run)
 	r.OnStop(cache.loading.Wait) // Loads outlive the requests that started them.
 
+	// Either source of catalog data will do (Flow 09 §9.10).
+	r.Require(
+		service.Probe{Name: "database", Check: r.Pools["customer"].Ping},
+		service.Probe{Name: "cached_catalog", Check: cache.holdsProducts},
+	)
+
 	internalAuth := auth.NewInternalAuth(r.Config.InternalSecrets)
 	h := &catalogHandler{svc: &catalogService{pool: r.Pools["customer"], cache: cache}}
 	app.Post("/internal/eval/setup", internalAuth.Allow("gateway"), h.evalSetup)

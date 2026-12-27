@@ -32,6 +32,11 @@ func HTTP(register func(*fiber.App, *Resources) error) Run {
 		app := fiber.New(fiber.Config{ReadTimeout: r.Config.ReadTimeout, DisablePreParseMultipartForm: true})
 		app.Use(telemetry.HTTP())
 		app.Get("/healthz", Health)
+		ready, err := r.readiness()
+		if err != nil {
+			return err
+		}
+		app.Get("/readyz", ready)
 		if err := register(app, r); err != nil {
 			return err
 		}

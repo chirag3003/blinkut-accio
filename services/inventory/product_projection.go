@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"strings"
 	"time"
 
@@ -11,7 +12,21 @@ import (
 	inventorydb "blinkut/services/inventory/db/generated"
 
 	"github.com/jackc/pgx/v5"
+	"github.com/jackc/pgx/v5/pgxpool"
 )
+
+// pricingInitialized passes once the product projection, which prices every
+// new Reservation, holds its first product.
+func pricingInitialized(pool *pgxpool.Pool) func(context.Context) error {
+	return func(ctx context.Context) error {
+		var initialized bool
+		err := pool.QueryRow(ctx, `SELECT EXISTS (SELECT 1 FROM inventory.product_projection)`).Scan(&initialized)
+		if err == nil && !initialized {
+			return errors.New("the pricing projection is empty")
+		}
+		return err
+	}
+}
 
 // productSnapshot is the replicated state of one product at one revision.
 type productSnapshot struct {

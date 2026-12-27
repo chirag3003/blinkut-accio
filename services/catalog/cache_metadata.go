@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"time"
 
 	catalogdb "blinkut/services/catalog/db/generated"
@@ -79,6 +80,20 @@ func readSet[T any](ctx context.Context, c *cache, set cachedSet[T]) (map[string
 		c.count(ctx, set.name, "hit")
 	}
 	return values, nil
+}
+
+// holdsProducts reports whether Redis has a complete set of products, stale or
+// not, to serve without the database. It starts no load and, being a probe,
+// stays clear of the circuit breaker.
+func (c *cache) holdsProducts(ctx context.Context) error {
+	fields, err := c.redis.HGetAll(ctx, c.products.key()).Result()
+	if err != nil {
+		return err
+	}
+	if values, _ := decodeSet[productMetadata](fields); len(values) == 0 {
+		return errors.New("no cached products")
+	}
+	return nil
 }
 
 // decodeSet returns nil unless every entry the index names is present.
