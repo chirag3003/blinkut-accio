@@ -9,7 +9,7 @@ snapshot() {
     sql "SELECT count(*), sum(total_stocked), sum(sold) FROM inventory.stocks"
     sql "SELECT count(*), max(id) FROM catalog.stores"
     sql "SELECT id, status FROM checkout.orders ORDER BY id"
-    for service in "${DEPENDENCIES[@]}" "${APP_SERVICES[@]}"; do
+    for service in "${DEPENDENCIES[@]}" "${APP_SERVICES[@]}" caddy; do
         containers "$service"
     done
     docker volume inspect -f '{{.Name}} {{index .Labels "blinkut.volume-id"}}' "${VOLUMES[@]}"

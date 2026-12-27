@@ -65,6 +65,47 @@ x-app-secrets:
   - &internal_secret_catalog {source: internal_secret_catalog, uid: "65532", gid: "65532", mode: 0400}
 
 services:
+  # The only service with published ports (Flow 09 §9.3). In host mode, so that
+  # it sees each client's own address.
+  caddy:
+    image: caddy:2.11.9-alpine@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    environment:
+      DOMAIN: ${DOMAIN:?}
+      TLS_ISSUER: ${TLS_ISSUER:-acme}
+      UPSTREAM_KEEPALIVE: ${CADDY_UPSTREAM_KEEPALIVE:-2s}
+    ports:
+      - {target: 80, published: 80, protocol: tcp, mode: host}
+      - {target: 443, published: 443, protocol: tcp, mode: host}
+    configs:
+      - source: caddy_conf
+        target: /etc/caddy/Caddyfile
+    volumes:
+      # Certificates, their keys and the ACME account.
+      - caddy-data:/data
+      # The configuration that Caddy last ran.
+      - caddy-config:/config
+    networks: [edge]
+    healthcheck:
+      # The admin endpoint, which listens inside the container only.
+      test: ["CMD", "wget", "-q", "-T", "2", "-O", "/dev/null", "http://127.0.0.1:2019/config/"]
+      interval: 10s
+      timeout: 3s
+      retries: 3
+      start_period: 30s
+      start_interval: 1s
+    logging: *logging
+    stop_grace_period: ${STOP_GRACE_PERIOD:-30s}
+    deploy:
+      replicas: 1
+      restart_policy: *restart
+      update_config: *singleton-update
+      resources:
+        reservations:
+          cpus: "${CADDY_CPU_RESERVATION:-0.1}"
+          memory: ${CADDY_MEMORY_RESERVATION:-64M}
+        limits:
+          memory: ${CADDY_MEMORY_LIMIT:-256M}
+
   gateway:
     image: blinkut-gateway:${IMAGE_TAG:?}
     env_file: ${GATEWAY_ENV_FILE:-/dev/null}
@@ -386,8 +427,11 @@ networks:
 volumes:
   postgres-data: {external: true, name: blinkut-postgres-data}
   rabbitmq-data: {external: true, name: blinkut-rabbitmq-data}
+  caddy-data: {external: true, name: blinkut-caddy-data}
+  caddy-config: {external: true, name: blinkut-caddy-config}
 
 configs:
+  caddy_conf: {external: true, name: "${CADDY_CONF_CONFIG:?}"}
   rabbitmq_conf: {external: true, name: "${RABBITMQ_CONF_CONFIG:?}"}
   jwt_previous_key: {external: true, name: "${JWT_PREVIOUS_KEY_CONFIG:?}"}
 

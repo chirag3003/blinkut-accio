@@ -53,6 +53,10 @@ for service in "${APP_SERVICES[@]}"; do
     wait_service "$service"
     wait_ready "$service"
 done
+# Last, so that the public reaches only a system that is ready.
+log "starting caddy"
+deploy_services "$stack" caddy
+wait_service caddy
 wait_projections
 record_release
 log "release $IMAGE_TAG is running"

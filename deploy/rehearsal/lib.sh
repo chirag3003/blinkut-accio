@@ -128,7 +128,7 @@ paid() { answers 200 GET "/api/orders/$2" "$1" && [[ $(jq -r .status <<<"$BODY")
 # scenario with it: the next one starts from there.
 assert_healthy() {
     local service
-    for service in "${DEPENDENCIES[@]}" "${APP_SERVICES[@]}"; do
+    for service in "${DEPENDENCIES[@]}" "${APP_SERVICES[@]}" caddy; do
         wait_service "$service"
     done
     for service in "${APP_SERVICES[@]}"; do

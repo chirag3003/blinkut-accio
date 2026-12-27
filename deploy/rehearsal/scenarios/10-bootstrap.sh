@@ -50,7 +50,9 @@ gateway: database_url internal_secret_gateway jwt_signing_key otp_hmac_secret re
 postgres: postgres_password
 redis: redis_password
 rabbitmq: /etc/rabbitmq/conf.d/60-login.conf"
-assert "no port is published" equal "$(docker service ls -q | xargs docker service inspect -f '{{range .Endpoint.Ports}}{{.PublishedPort}}{{end}}' | xargs)" ""
+assert "only the proxy publishes ports: 80 and 443, on the host itself" equal \
+    "$(docker service ls -q | xargs docker service inspect -f '{{$name := .Spec.Name}}{{with .Spec.EndpointSpec}}{{range .Ports}}{{$name}}:{{.PublishedPort}}/{{.Protocol}}/{{.PublishMode}} {{end}}{{end}}' | xargs)" \
+    "blinkut_caddy:80/tcp/host blinkut_caddy:443/tcp/host"
 
 tag=$(current_release)
 for image in "${APP_SERVICES[@]}" tools; do

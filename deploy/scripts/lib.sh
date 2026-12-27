@@ -9,7 +9,7 @@ DEPENDENCIES=(postgres redis rabbitmq)
 # In starting order: Inventory is ready once Catalog's relay has published the
 # products, and customers arrive through the Gateway.
 APP_SERVICES=(catalog inventory checkout notification gateway)
-VOLUMES=(blinkut-postgres-data blinkut-rabbitmq-data)
+VOLUMES=(blinkut-postgres-data blinkut-rabbitmq-data blinkut-caddy-data blinkut-caddy-config)
 # The secrets that the stack mounts as the operator supplies them. Those that
 # hold a password inside a URL or a file are derived in publish_secrets.
 PLAIN_SECRETS=(postgres_password redis_password jwt_signing_key otp_hmac_secret
@@ -232,6 +232,7 @@ publish_secrets() {
 
 publish_configs() {
     RABBITMQ_CONF_CONFIG=$(publish config rabbitmq_conf <"$ROOT/deploy/rabbitmq/rabbitmq.conf")
+    CADDY_CONF_CONFIG=$(publish config caddy_conf <"$ROOT/deploy/proxy/Caddyfile")
     # Public, and only read when JWT_PREVIOUS_KEY_ID names it.
     if [[ -n ${JWT_PREVIOUS_KEY_ID:-} ]]; then
         [[ -r ${JWT_PREVIOUS_PUBLIC_KEY_FILE:-} ]] || die "JWT_PREVIOUS_KEY_ID needs a readable JWT_PREVIOUS_PUBLIC_KEY_FILE"
@@ -239,7 +240,7 @@ publish_configs() {
     else
         JWT_PREVIOUS_KEY_CONFIG=$(echo none | publish config jwt_previous_key)
     fi
-    export RABBITMQ_CONF_CONFIG JWT_PREVIOUS_KEY_CONFIG
+    export CADDY_CONF_CONFIG RABBITMQ_CONF_CONFIG JWT_PREVIOUS_KEY_CONFIG
 }
 
 # --- Stack ------------------------------------------------------------------

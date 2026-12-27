@@ -19,7 +19,8 @@ RENDER
 # of §9.5 and two dedicated ones where there is an outbox relay and a consumer.
 assert "the replicas, update orders and pools of Flow 09" equal \
     "$(stack_facts "$WORK/default.yaml" | cut -d' ' -f1-4)" \
-    "catalog 2 start-first 22
+    "caddy 1 stop-first 0
+catalog 2 start-first 22
 checkout 2 start-first 37
 gateway 2 start-first 10
 inventory 2 start-first 52

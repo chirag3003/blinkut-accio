@@ -1,0 +1,50 @@
+# The public entry point (Flow 09 §9.3): HTTPS for DOMAIN in front of the
+# Gateway. HTTP is redirected. The variables are set on the caddy service in
+# deploy/stack.yaml.
+#
+# Caddy drops the forwarding headers that a client sends and names the peer
+# itself, which the Gateway believes from the edge subnet only.
+{
+	skip_install_trust
+	# Only TCP ports are published, so HTTP/3 is not offered.
+	servers {
+		protocols h1 h2
+	}
+	# Errors are logged with the request. Caddy leaves out credentials and
+	# cookies by itself, but not the callback's signature.
+	log default {
+		format filter {
+			wrap json
+			fields {
+				request>headers>X-Signature delete
+			}
+		}
+	}
+}
+
+# TLS_ISSUER names one of these.
+(tls_acme) {
+}
+(tls_internal) {
+	tls internal
+}
+
+{$DOMAIN} {
+	import tls_{$TLS_ISSUER}
+
+	# The public routes of docs/openapi.yaml. Nothing else reaches the Gateway,
+	# so readiness and internal routes stay private.
+	@public path /api/* /.well-known/jwks.json /healthz /healthz/catalog
+	handle @public {
+		reverse_proxy gateway:8080 {
+			transport http {
+				# Below the Gateway's HTTP_READ_TIMEOUT, after which it closes an
+				# idle connection. A POST sent on one as it closes gets a 502.
+				keepalive {$UPSTREAM_KEEPALIVE}
+			}
+		}
+	}
+	handle {
+		respond 404
+	}
+}
