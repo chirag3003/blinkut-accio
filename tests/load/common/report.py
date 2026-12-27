@@ -4,8 +4,9 @@ import importlib
 import json
 from collections import Counter
 
-from common import metrics
+from common import graphs, limits, metrics, render, resources
 from common.evidence import Evidence
+from common.settings import FACTS
 from common.verdict import Checks, check_generator
 
 LABELS = {
@@ -24,6 +25,9 @@ def evaluate(directory):
     if settings:
         gates = importlib.import_module(f"scenarios.{settings['scenario'].replace('-', '_')}.gates")
         sales = gates.check(checks, evidence)
+    operator = {name: (settings.get("operator") or {}).get(name) for name in FACTS}
+    measurements = _measurements(evidence)
+    found, limited = limits.limitations(evidence, operator)
     return checks.verdict, {
         "label": LABELS.get(settings.get("target"), "Unknown target."),
         "run_id": settings.get("run_id"),
@@ -33,8 +37,17 @@ def evaluate(directory):
         "refusals": _refusals(evidence),
         "journeys": {role: dict(Counter(j["outcome"] for j in evidence.of("journey", role=role)))
                      for role in evidence.pairs},
-        **_measurements(evidence),
-        "facts": [r for r in evidence.records if r["kind"] == "fact"],
+        **measurements,
+        "targets": _targets(evidence, measurements["metrics"]),
+        "limitations": found,
+        "measurement_limited": limited,
+        "concurrency": _concurrency(evidence),
+        "workers": evidence.of("worker"),
+        "resources": _resources(evidence),
+        "dataset": list(evidence.pairs.values()),
+        "facts": evidence.of("fact"),
+        "stages_run": evidence.of("stage"),
+        "operator": operator,
         "settings": settings,
         "generator": evidence.generator,
     }
@@ -57,74 +70,83 @@ def _measurements(evidence):
     measured = evidence.measured()
     starts = sorted(a["at"] for a in evidence.of("attempt", why="first", opening=True))
     reserved = {a["reservation_id"] for a in measured if a["reservation_id"]}
+    journeys = evidence.of("journey")
+    confirmed = {j["order_id"] for j in journeys if j["outcome"] == "confirmed" and j.get("order_id")}
     return {
         "window": {"opened_at": opened, "seconds": seconds},
         "dispatch_spread_ms": (starts[-1] - starts[0]) * 1000 if starts else None,
-        "useful": {"reservations_per_s": len(reserved) / seconds},
+        "useful": {
+            "reservations_per_s": len(reserved) / seconds,
+            "orders_confirmed_per_s": len(confirmed) / seconds,
+            "journeys_per_s": len(journeys) / seconds,
+            # A scenario that checks out records confirmation_s: initiation to confirmation.
+            "confirmation_s": metrics.spread(j["confirmation_s"] for j in journeys if j.get("confirmation_s") is not None),
+        },
         "metrics": {
             "overall": metrics.summarize(measured, opened, seconds),
             "routes": metrics.by("route", measured, opened, seconds),
-            "stages": metrics.by("stage", measured, opened, seconds),
+            "stages": _stages(measured, opened, seconds, evidence.of("stage")),
         },
     }
 
 
+def _stages(measured, opened, seconds, run):
+    """Every stage, over its own interval. run holds the "stage" records of a
+    staged scenario, whose plateau and ramp are separate intervals. Without them
+    a stage lasts from its first attempt to its last answer."""
+    planned = {}
+    for record in run:
+        for name, start, end in ((record["name"], record["plateau_from"], record["to"]),
+                                 (f"{record['name']} ramp", record["from"], record["plateau_from"])):
+            first, last = planned.get(name, (start, end))
+            planned[name] = min(first, start), max(last, end)
+    groups = {}
+    for attempt in measured:
+        groups.setdefault(attempt["stage"] or "unnamed", []).append(attempt)
+    stages = {}
+    for name, attempts in sorted(groups.items(), key=lambda g: min(a["at"] for a in g[1])):
+        start, length = opened, seconds
+        if name in planned:
+            start, length = planned[name][0], planned[name][1] - planned[name][0]
+        elif len(groups) > 1:
+            start = min(a["at"] for a in attempts)
+            length = max(a["at"] + a["ms"] / 1000 for a in attempts) - start
+        stages[name] = metrics.summarize(attempts, start, length) | {
+            "seconds": length, "routes": metrics.by("route", attempts, start, length)}
+    return stages
+
+
+def _targets(evidence, measured):
+    rows = []
+    if measured:
+        rows = limits.targets("run", measured["overall"] | {"routes": measured["routes"]})
+        if len(measured["stages"]) > 1:
+            rows += [row for name, stage in measured["stages"].items() for row in limits.targets(name, stage)]
+    return rows + [limits.projection_target([f["value"] for f in evidence.of("fact", name="projection_lag_s")])]
+
+
+def _concurrency(evidence):
+    """What actually ran at once, and how long the customers took to start."""
+    peaks = {}
+    for sample in evidence.of("resources"):
+        peaks[sample["worker"]] = max(sample["users"], peaks.get(sample["worker"], 0))
+    ready = evidence.of("barrier")
+    return {
+        "customers": evidence.settings.get("users"),
+        "peak_customers": max(sum(peaks.values()), sum(b["ready"] for b in ready)) or None,
+        "spawn_s": max((b["spawn_s"] for b in ready if "spawn_s" in b), default=None),
+    }
+
+
+def _resources(evidence):
+    samples = evidence.of("resources")
+    workers = sorted({s["worker"] for s in samples})
+    return {"peaks": {str(w): resources.peaks([s for s in samples if s["worker"] == w]) for w in workers}, "samples": samples}
+
+
 def write(directory, summary):
     (directory / "summary.json").write_text(json.dumps(summary, indent=2) + "\n")
-    (directory / "report.md").write_text(render(summary))
-
-
-def render(summary):
-    lines = [f"# {summary['run_id']}: {summary['verdict']}", "", f"**{summary['label']}**", ""]
-    if summary["sales"]:
-        lines += ["## Sales", "", "| Figure | Units |", "| --- | ---: |"]
-        lines += [f"| {name.replace('_', ' ')} | {_text(value)} |" for name, value in summary["sales"].items()]
-        lines += ["", "Oversell is the larger of the two excesses. They observe the same units.", ""]
-    lines += ["## Checks", "", "| Check | Result | Detail |", "| --- | --- | --- |"]
-    lines += [f"| {c['check']} | {c['result']} | {c['detail'].replace('|', '/')} |" for c in summary["checks"]]
-    lines += ["", "## Outcomes", "", "| Journeys | Outcome | Customers |", "| --- | --- | ---: |"]
-    for role, outcomes in summary["journeys"].items():
-        lines += [f"| {role} | {outcome} | {n} |" for outcome, n in outcomes.items()]
-    refusals = summary["refusals"]
-    lines += ["", f"Refusals, which are not sales: {refusals['answers'] or 'none'}. "
-              f"{refusals['queued_customers']} customers met the waiting room.", ""]
-    if summary["metrics"]:
-        lines += _render_metrics(summary)
-    return "\n".join(lines) + "\n"
-
-
-def _render_metrics(summary):
-    lines = [
-        "## Measurements", "",
-        f"Measured for {summary['window']['seconds']:.2f} s. First requests left within {_text(summary['dispatch_spread_ms'])} ms. "
-        f"{_text(summary['useful']['reservations_per_s'])} reservations/s.", "",
-        "| Route | Attempts | RPS | Peak RPS | p50 ms | p95 ms | p99 ms | p95 ms of successes | Technical errors |",
-        "| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |",
-    ]
-    rows = {"all": summary["metrics"]["overall"], **summary["metrics"]["routes"]}
-    for name, m in rows.items():
-        latency, errors = m["latency_ms"], m["technical_error_rate"]
-        lines.append(f"| {name} | {m['attempts']} | " + " | ".join(map(_text, (
-            m["rps_sustained"], m["rps_peak"], *(latency["all"][p] for p in ("p50", "p95", "p99")),
-            latency["success"]["p95"]))) + f" | {_percent(errors)} |")
-    overall = summary["metrics"]["overall"]
-    lines += ["", "| Of all measured attempts | |", "| --- | ---: |"]
-    lines += [f"| {name} | {_percent(overall[field])} |" for name, field in (
-        ("technical errors: 5xx and lost responses", "technical_error_rate"), ("5xx of completed responses", "http_5xx_rate"),
-        ("completed responses other than 2xx", "non_2xx_share"), ("failures as Locust counts them", "locust_failure_rate"))]
-    lines += [f"| {name} | {overall['why'].get(why, 0)} |" for name, why in (
-        ("first attempts", "first"), ("retries after a refusal", "retry"), ("replays after a failure", "replay"))]
-    lines += ["", "| Route | Answer | Count |", "| --- | --- | ---: |"]
-    for name, m in summary["metrics"]["routes"].items():
-        lines += [f"| {name} | {status} | {n} |" for status, n in m["status"].items()]
-    return lines
-
-
-def _percent(share):
-    return "none measured" if share is None else f"{share:.2%}"
-
-
-def _text(value):
-    if value is None:
-        return "missing"
-    return f"{value:.1f}" if isinstance(value, float) else str(value)
+    (directory / "report.md").write_text(render.run(summary))
+    chart = graphs.resources(summary["resources"]["samples"])
+    if chart:
+        (directory / "resources.svg").write_text(chart)

@@ -14,12 +14,14 @@ from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 
 class Gateway:
-    def __init__(self, oversell=0, lose=0, always_lose=0):
+    def __init__(self, oversell=0, lose=0, always_lose=0, on_first_reserve=None):
         """lose: how many customers get no answer to their first request, though it
-        was done. always_lose: how many never get one."""
+        was done. always_lose: how many never get one. on_first_reserve: called
+        once, before anybody's reservation is answered."""
         self.oversell, self.lose, self.always_lose = oversell, lose, always_lose
         self.stocks, self.held, self.owners, self.unlucky = {}, {}, {}, {}
         self.lock = threading.Lock()
+        self.on_first_reserve = on_first_reserve
         stub = self
 
         class Handler(BaseHTTPRequestHandler):
@@ -52,6 +54,9 @@ class Gateway:
             request_queue_size = 128
             daemon_threads = True
 
+            def handle_error(self, request, client_address):
+                pass  # A test killed the worker that was asking.
+
         self.server = Server(("127.0.0.1", 0), Handler)
         self.url = f"http://127.0.0.1:{self.server.server_port}"
         threading.Thread(target=self.server.serve_forever, daemon=True).start()
@@ -72,6 +77,9 @@ class Gateway:
     def reserve(self, body, token):
         pair, owner = (body["store_id"], body["product_id"]), self.owners[token]
         with self.lock:
+            if self.on_first_reserve:
+                hook, self.on_first_reserve = self.on_first_reserve, None
+                hook()
             held = self.held.setdefault(pair, {})
             if owner not in held and len(held) < self.stocks[pair] + (self.oversell if self.stocks[pair] > 2 else 0):
                 held[owner] = str(uuid.uuid4())

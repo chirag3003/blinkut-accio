@@ -20,7 +20,7 @@ from datetime import UTC, datetime
 from importlib.metadata import version
 from pathlib import Path
 
-from common import audit, fixtures, report, settings
+from common import audit, fixtures, launch, report, settings
 from common.verdict import EXIT_CODES, Verdict
 
 HERE = Path(__file__).resolve().parent
@@ -38,10 +38,14 @@ OPTIONS = {
     "revision": "deployed commit, for the report",
     "audit": "command that prints the audit; -pair arguments are added to it",
     "reports": "directory for raw reports",
+    "facts": "JSON file of what only the operator knows about the system, for the report",
+    "local_workers": "worker processes to start here (default all of WORKERS)",
+    "coordinator": "host:port that workers connect to (default a free loopback port)",
+    "join": "run one worker for the coordinator at host:port, and nothing else",
+    "join_wait_s": "how long a joining worker tries to connect (default 600)",
+    "ui": "1 to watch the first worker in Locust's web UI, on http://127.0.0.1:8089",
     **{name: f"default {value}" for name, value in settings.LIMITS.items()},
 }
-# All that the generator inherits. It must never see a database or a secret.
-GENERATOR_ENVIRONMENT = ("PATH", "HOME", "LANG", "LC_ALL", "TMPDIR", "SSL_CERT_FILE", "SSL_CERT_DIR")
 
 
 def main():
@@ -49,27 +53,35 @@ def main():
     for name, text in OPTIONS.items():
         parser.add_argument("--" + name.replace("_", "-"), default=os.environ.get(name.upper()), help=text)
     options = vars(parser.parse_args())
+    reports = Path(options["reports"] or HERE / "reports")
+    key = os.environ.get("LOAD_KEY")
     try:
+        if options["join"]:
+            if not key:
+                raise ValueError("set LOAD_KEY to the key of the coordinator")
+            return launch.join(options["join"], key, reports, float(options["join_wait_s"] or 600))
         runs = settings.resolve(options)
         audit_command = audit.command(options["audit"])
+        workers = settings.workers(options, runs, key)
+        facts = settings.operator_facts(options["facts"])
     except ValueError as problem:
         parser.error(str(problem))
-    reports = Path(options["reports"] or HERE / "reports")
+    workers |= {"key": key, "ui": options["ui"] == "1"}
     verdicts = []
     for run in runs:
-        run |= {"flash_product": options["flash_product"] or "product-01", "revision": options["revision"] or None}
-        verdicts.append(execute(run, reports / run["run_id"], audit_command))
+        run |= {"flash_product": options["flash_product"] or "product-01", "revision": options["revision"] or None, "operator": facts}
+        verdicts.append(execute(run, reports / run["run_id"], audit_command, workers))
     return EXIT_CODES[max(verdicts)]
 
 
-def execute(run, directory, audit_command):
+def execute(run, directory, audit_command, workers):
     print(f"{run['run_id']}: {run['scenario']} at {run['profile']} against {run['host']}", flush=True)
     try:
         directory.mkdir(parents=True)
     except FileExistsError:
         print(f"  {directory} exists: choose another RUN_ID", file=sys.stderr)
         return Verdict.INCONCLUSIVE
-    run |= {"started_at": f"{datetime.now(UTC):%Y-%m-%dT%H:%M:%SZ}", "command": make_command(run), "generator": describe_generator()}
+    run |= {"started_at": now(), "command": make_command(run), "generator": describe_generator()}
     save(directory / "settings.json", run)
     try:
         api = fixtures.Api(run["host"])
@@ -80,9 +92,14 @@ def execute(run, directory, audit_command):
         return finish(directory)
     save(directory / "fixture.json", fixtures.without_tokens(fixture))
     take_audit(audit_command, fixture, directory, "opening")
-    save(directory / "generator.json", {"exit_code": generate(run, fixture, directory)})
+    ended = launch.generate(run, fixture, directory, **workers)
+    save(directory / "generator.json", ended | {"finished_at": now()})
     take_audit(audit_command, fixture, directory, "closing")
     return finish(directory)
+
+
+def now():
+    return f"{datetime.now(UTC):%Y-%m-%dT%H:%M:%SZ}"
 
 
 def make_command(run):
@@ -102,37 +119,6 @@ def take_audit(command, fixture, directory, when):
     problem = audit.take(command, fixture["pairs"], directory / f"audit-{when}.json")
     if problem:
         print(f"  {when} audit missing: {problem}", file=sys.stderr)
-
-
-def generator_environment():
-    return {name: os.environ[name] for name in GENERATOR_ENVIRONMENT if name in os.environ}
-
-
-def generate(run, fixture, directory):
-    """Runs Locust until its conductor ends it. Returns its exit code, or None if it hung."""
-    reader, writer = os.pipe()
-    environment = generator_environment() | {"LOAD_DIRECTORY": str(directory), "LOAD_CREDENTIALS_FD": str(reader)}
-    users = str(run["users"])
-    argv = [sys.executable, "-m", "locust", "-f", str(HERE / "locustfile.py"), "--headless", "--host", run["host"],
-            "--users", users, "--spawn-rate", users, "--csv", str(directory / "locust"), "--csv-full-history",
-            "--html", str(directory / "locust.html")]
-    longest = sum(run[name] for name in ("barrier_timeout_s", "window_s", "drain_s", "request_timeout_s")) + run.get("duration_s", 0) + 120
-    with open(directory / "locust.log", "w") as log:
-        process = subprocess.Popen(argv, cwd=HERE, env=environment, pass_fds=[reader], stdin=subprocess.DEVNULL, stdout=log, stderr=log)
-    os.close(reader)
-    try:
-        with os.fdopen(writer, "w") as pipe:
-            json.dump(fixture, pipe)
-    except BrokenPipeError:
-        pass  # It ended before reading. Its exit code says so.
-    try:
-        return process.wait(longest)
-    except subprocess.TimeoutExpired:
-        return None
-    finally:
-        if process.poll() is None:
-            process.kill()
-            process.wait()
 
 
 def finish(directory):

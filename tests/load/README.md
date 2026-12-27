@@ -38,7 +38,57 @@ which takes the same settings as options (`--help`).
 
 Other settings: `USERS`, `STOCK`, `DURATION_S`, `SEED`, `RUN_ID` (must be new),
 `REVISION` (deployed commit, for the report), `REPORTS` (directory), `WINDOW_S`,
-`REQUEST_TIMEOUT_S`, `BARRIER_TIMEOUT_S` and `DRAIN_S`.
+`REQUEST_TIMEOUT_S`, `BARRIER_TIMEOUT_S` and `DRAIN_S`; `WORKERS`, `FACTS` and
+`SATURATION_PERCENT` below.
+
+## Headless, or watched
+
+Runs are headless, which is how published evidence is made. `UI=1` also serves
+Locust's web UI on `http://127.0.0.1:8089` while the run lasts, for exploration.
+It shows the first worker's share only.
+
+## Several workers on one machine
+
+One Locust process uses one CPU core. `WORKERS=4` starts four:
+
+```sh
+make load SCENARIO=hot-sku PROFILE=standard WORKERS=4
+```
+
+`run.py` gives each worker a range of customers of its own, starts them together
+once every one is ready and writes what each observes to `shard-<n>.jsonl`.
+Percentiles come from the attempts of all shards together. A worker that is
+missing, dies or does not finish its shard makes the run inconclusive.
+
+## Distributed: workers on other machines
+
+`run.py` stays the coordinator. It hands tokens to workers, so it listens on
+loopback: bring the other machines to it through SSH. Agree on a key, and keep
+the clocks synchronized (the run is inconclusive if they are 0.5 s apart).
+
+```sh
+# Coordinator: one worker here, one elsewhere.
+export LOAD_KEY=$(openssl rand -hex 16)
+make load SCENARIO=hot-sku VARIANT=ordinary PROFILE=standard \
+  WORKERS=2 LOCAL_WORKERS=1 COORDINATOR=127.0.0.1:5557 BARRIER_TIMEOUT_S=300
+
+# The other machine, with the same checkout and LOAD_KEY.
+ssh -fN -L 5557:127.0.0.1:5557 operator@coordinator
+make load JOIN=127.0.0.1:5557
+```
+
+A joining worker waits up to `JOIN_WAIT_S` (600) for the coordinator, takes its
+scenario and settings from it, and serves one run. Join one run at a time: set
+`VARIANT`. `LOCAL_WORKERS=0` runs every worker elsewhere.
+
+## Generator limits
+
+Each worker records its CPU, its machine's CPU and memory, network bytes without
+loopback, and how late its event loop wakes, every second. A worker at
+`SATURATION_PERCENT` (90) of a core, of its machine or of its link, or with a
+loop 500 ms late, is named under Limitations: the figures are then what the
+generator could measure, not what the system can take. Use more workers or
+machines. A measured interval too short to sample is reported as unknown.
 
 ## The audit
 
@@ -62,12 +112,45 @@ scripts and the checks and is never M6 evidence.
 
 `make test-load` runs the unit tests, without Docker.
 
+## What only you know
+
+`FACTS=facts.json` adds it to the report. Every name is optional, and those left
+out are listed as not given:
+
+```json
+{
+  "host": "4 vCPU, 8 GB", "replicas": "2 of each service", "limits": "as deploy/.env.example",
+  "payment_profile": "success", "dataset": "bootstrap seed", "warm_up": "none", "cleanup": "none",
+  "source_ips": 1, "generator": "laptop, wired", "generator_network_mbit": 1000,
+  "resource_graphs": "SigNoz link or exported files", "gateway_red": "rates and p95 for the same interval",
+  "notes": ""
+}
+```
+
+## Repeated runs and publication
+
+Run the standard hot SKU and mixed benchmarks three times, then:
+
+```sh
+make load-combine RUNS="tests/load/reports/a tests/load/reports/b tests/load/reports/c"
+make load-publish RUN=tests/load/reports/combined-a
+make load-publish RUN=tests/load/reports/a
+```
+
+Combining lists every run, failed ones too, with the median of each figure, and
+refuses runs with other settings or shared fixtures. Publishing writes the
+summary, the report and the generator graphs to `docs/results/<run-id>/`, with
+secrets and setup responses removed. Records, audits, fixtures and logs stay
+behind. Read the result before you commit it.
+
 ## Reports
 
 `reports/<run-id>/` is ignored by Git:
 
-- `report.md` and `summary.json`: verdict, checks, sales, refusals and figures.
+- `report.md` and `summary.json`: verdict, checks, limitations, sales, refusals,
+  figures by route and stage, targets and the generator.
+- `resources.svg`: what each worker used over time.
 - `shard-*.jsonl`: every attempt and outcome. All figures come from these.
 - `audit-opening.json`, `audit-closing.json`, `settings.json`, `fixture.json`.
-- `locust.html`, `locust_*.csv`, `locust.log`: Locust's own output. It also counts
-  requests outside the measured interval, such as the replays of a keyed request.
+- `locust*.html`, `locust*.csv`, `locust*.log`: each worker's Locust output. It also
+  counts requests outside the measured interval, such as the replays of a keyed request.

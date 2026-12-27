@@ -69,6 +69,16 @@ func TestLoadScenarios(t *testing.T) {
 			checkNoSecrets(t, sys, reports)
 		})
 	}
+	t.Run("several workers", func(t *testing.T) {
+		reports := reportsDir(t, "hot-sku-workers")
+		out, code := makeLoad(t, s, "SCENARIO=hot-sku", "VARIANT=ordinary", "WORKERS=3", "HOST="+sys.Gateway.URL, "RUN_ID=w", "REPORTS="+reports, "AUDIT="+s.dir+"/audit")
+		got := readSummary(t, reports, "w-ordinary")
+		if code != 0 || got.Verdict != "passed" || got.Sales.OversellUnits == nil || *got.Sales.OversellUnits != 0 {
+			logGenerator(t, reports)
+			t.Errorf("exit code %d, %+v\n%s", code, got, out)
+		}
+		checkNoSecrets(t, sys, reports)
+	})
 	t.Run("a run without an audit does not pass", func(t *testing.T) {
 		reports := t.TempDir()
 		out, code := makeLoad(t, s, "SCENARIO=hot-sku", "VARIANT=ordinary", "USERS=20", "STOCK=5", "HOST="+sys.Gateway.URL, "RUN_ID=t", "REPORTS="+reports, "AUDIT=false")
@@ -115,7 +125,7 @@ func readSummary(t *testing.T, reports, runID string) (out loadSummary) {
 }
 
 func logGenerator(t *testing.T, reports string) {
-	logs, _ := filepath.Glob(filepath.Join(reports, "*", "locust.log"))
+	logs, _ := filepath.Glob(filepath.Join(reports, "*", "locust*.log"))
 	for _, name := range logs {
 		t.Logf("%s:\n%s", name, readFile(t, name))
 	}

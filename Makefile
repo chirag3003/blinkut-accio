@@ -1,5 +1,5 @@
 SERVICE ?= gateway
-.PHONY: build run lint test e2e drill load test-load load-local migrate generate seed restock update-product dlq-list dlq-inspect dlq-replay dlq-replay-all projection-rebuild projection-recover up down
+.PHONY: build run lint test e2e drill load load-combine load-publish test-load load-local migrate generate seed restock update-product dlq-list dlq-inspect dlq-replay dlq-replay-all projection-rebuild projection-recover up down
 
 build:
 	go build -o bin/ ./services/...
@@ -34,6 +34,14 @@ $(LOAD_VENV)/synced: tests/load/requirements.txt
 # Variables given to make reach run.py in its environment.
 load: $(LOAD_VENV)/synced
 	@$(LOAD_VENV)/bin/python tests/load/run.py
+
+# Repeated runs side by side, with medians: RUNS="dir dir dir".
+load-combine: $(LOAD_VENV)/synced
+	@$(LOAD_VENV)/bin/python tests/load/combine.py $(RUNS)
+
+# The sanitized version of a report, under docs/results: RUN=dir.
+load-publish: $(LOAD_VENV)/synced
+	@$(LOAD_VENV)/bin/python tests/load/publish.py $(RUN)
 
 # The unit tests of the load scripts. They need no Docker.
 test-load: $(LOAD_VENV)/synced

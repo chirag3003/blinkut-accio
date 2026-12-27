@@ -2,8 +2,7 @@ import os
 import unittest
 from unittest import mock
 
-import run
-from common import fixtures
+from common import fixtures, launch
 from common.fixtures import SetupError
 from scenarios import hot_sku
 
@@ -65,4 +64,4 @@ class Secrets(unittest.TestCase):
     def test_the_generator_gets_no_credentials(self):
         given = {"DATABASE_URL": "postgres://u:p@h/d", "DATABASE_URL_FILE": "/run/x", "PAYMENT_WEBHOOK_SECRET": "s", "AUDIT": "ssh h audit", "PATH": "/bin"}
         with mock.patch.dict(os.environ, given, clear=True):
-            self.assertEqual(run.generator_environment(), {"PATH": "/bin"})
+            self.assertEqual(launch.generator_environment(), {"PATH": "/bin"})

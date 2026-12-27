@@ -39,6 +39,14 @@ class HotSkuVerdict(unittest.TestCase):
         self.assertIn("LOCAL RUN", text)
         self.assertIn("not M6 evidence", text)
 
+    def test_every_stage_of_a_staged_run_is_reported_with_its_own_interval(self):
+        for name, target, start, reached in (("contest", 4, 100.0, 100.2), ("idle", 8, 101.0, None)):
+            self.run.records.append({"kind": "stage", "name": name, "measured": True, "target": target, "from": start,
+                                     "plateau_from": start, "to": start + 0.5, "reached_at": reached, "users_at_end": 4})
+        summary, text = self.judge(PASSED)
+        self.assertEqual(summary["metrics"]["stages"]["contest"]["rps_sustained"], 8)  # 4 answers in its 0.5 s.
+        self.assertIn("| idle | yes | 8 | missed | 4 |", text)
+
     def test_only_passed_exits_with_zero(self):
         self.assertEqual([v for v, code in EXIT_CODES.items() if code == 0], [PASSED])
         self.assertEqual(set(EXIT_CODES), set(Verdict))

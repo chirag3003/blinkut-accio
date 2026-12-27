@@ -1,12 +1,12 @@
-"""Writes what one generator process observes to its shard of the evidence."""
+"""Writes what one generator process observes to the stream that becomes its shard."""
 
 import json
 
 
 class Recorder:
-    def __init__(self, path):
+    def __init__(self, stream):
         self.phase, self.stage = "setup", None
-        self._file = open(path, "x", encoding="utf-8")
+        self._file = stream
         self._written = 0
 
     def attempt(self, record):

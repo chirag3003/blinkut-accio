@@ -4,13 +4,13 @@ Imported only inside a generator process, because Locust patches the standard
 library on import.
 """
 
-import json
 import logging
 import os
+import platform
 import random
 import time
 from functools import partial
-from pathlib import Path
+from importlib.metadata import version
 
 import gevent
 from gevent.event import Event
@@ -18,7 +18,9 @@ from locust import events, task
 from locust.contrib.fasthttp import FastHttpSession, FastHttpUser
 from locust.exception import StopUser
 
+from common import resources
 from common.client import Customer
+from common.cluster import Link
 from common.recorder import Recorder
 from common.transport import exchange
 
@@ -28,18 +30,23 @@ log = logging.getLogger(__name__)
 class Run:
     """One generator process's share of a run."""
 
-    def __init__(self, directory, credentials):
-        directory = Path(directory)
-        self.settings = json.loads((directory / "settings.json").read_text())
-        random.seed(self.settings["seed"])
-        self.fixture = credentials
+    def __init__(self, link):
+        self.link, self.index = link, link.index  # Which worker this is, from 0.
+        self.settings = link.settings  # users counts this worker's share only.
+        self.fixture = credentials = link.fixture
+        random.seed(self.settings["seed"] + link.index)
         self.pairs = {p["role"]: p for p in credentials["pairs"]}
-        self.recorder = Recorder(directory / "shard-local.jsonl")
+        self.recorder = Recorder(link)
         self.environment = None
         self._customers = iter(credentials["customers"])
         self._expected = len(credentials["customers"])
         self._ready = self._finished = 0
         self._all_ready, self._opened, self._all_finished = Event(), Event(), Event()
+        self._sampler, self._watcher = resources.Sampler(), None
+        self.recorder.write({
+            "kind": "worker", "index": link.index, "customers": self._expected, "clock_offset_s": link.clock_offset_s,
+            "system": platform.platform(), "python": platform.python_version(), "locust": version("locust"), **resources.machine(),
+        })
 
     def next_customer(self, session):
         return self.customer(next(self._customers), session)
@@ -65,23 +72,56 @@ class Run:
         if self._finished == self._expected:
             self._all_finished.set()
 
+    def start_together(self, ready):
+        """Reports this worker ready and waits for the others. False if one is missing."""
+        return self.link.await_start(ready, self.settings["barrier_timeout_s"])
+
+    def drained(self):
+        """Reports the measured work done. True on the one worker that goes on to
+        what must follow everybody's work, once all have drained."""
+        limit = sum(self.settings[name] for name in ("window_s", "drain_s", "request_timeout_s"))
+        return self.link.drained(limit + self.settings.get("duration_s", 0))
+
+    def watch(self):
+        """Samples every second until the end, whoever conducts the run."""
+        self._watcher = gevent.spawn(self._watch)
+
     def conduct(self, window_s, drain_s, afterwards=lambda: None):
-        """Opens the barrier, measures until everybody has finished or the window
-        is over, lets work in flight drain and ends the process."""
-        opened = self._all_ready.wait(self.settings["barrier_timeout_s"])
-        self.recorder.write({"kind": "barrier", "expected": self._expected, "ready": self._ready, "opened": opened, "at": time.time()})
+        """Opens the barrier with the other workers, measures until everybody has
+        finished or the window is over, lets work in flight drain and ends the
+        process. afterwards() runs on one worker, after all have drained."""
+        began, limit = time.monotonic(), self.settings["barrier_timeout_s"]
+        opened = self._all_ready.wait(limit) and self.start_together(self._ready)
+        self.recorder.write({"kind": "barrier", "expected": self._expected, "ready": self._ready, "opened": opened,
+                             "spawn_s": time.monotonic() - began, "at": time.time()})
         if opened:
             self.environment.stats.reset_all()
+            self._sample()
             self.recorder.phase = "measured"
             opened_at, began = time.time(), time.monotonic()
             self._opened.set()
             self._all_finished.wait(window_s)
+            seconds = time.monotonic() - began
+            self._sample()
             self.recorder.phase = "drain"
-            self.recorder.write({"kind": "window", "opened_at": opened_at, "seconds": time.monotonic() - began})
+            self.recorder.write({"kind": "window", "opened_at": opened_at, "seconds": seconds})
             self._all_finished.wait(drain_s)
             self.recorder.phase = "after"
-            afterwards()
+            if self.drained():
+                afterwards()
         self.end()
+
+    def _watch(self):
+        """Samples every second. A late wake-up shows a generator that cannot keep up."""
+        while True:
+            before = time.monotonic()
+            gevent.sleep(1)
+            self._sample(lag_ms=max(time.monotonic() - before - 1, 0) * 1000)
+
+    def _sample(self, lag_ms=None):
+        """One record of what was used since the previous one, in the phase it covers."""
+        self.recorder.write({"kind": "resources", "worker": self.link.index, "phase": self.recorder.phase,
+                             "users": self.environment.runner.user_count, "lag_ms": lag_ms, **self._sampler.sample()})
 
     def fault(self, error):
         """A defect of the generator itself. It leaves the run inconclusive."""
@@ -89,8 +129,12 @@ class Run:
         self.recorder.write({"kind": "fault", "error": repr(error)[:200]})
 
     def end(self):
-        self.environment.runner.stop()  # Nobody writes to the shard after this.
+        self.environment.runner.stop()
+        if self._watcher:
+            self._watcher.kill()  # Nobody writes to the shard after this.
         self.recorder.finish()
+        if self.environment.web_ui:
+            self.environment.web_ui.stop()
         # Failed requests are evidence for the report, not a failure to run.
         self.environment.process_exit_code = 0
         self.environment.runner.quit()
@@ -124,13 +168,20 @@ class OneJourneyUser(FastHttpUser):
 
 
 def _open_run():
-    """Tokens arrive on a pipe, so they are never on disk or in the environment."""
-    with os.fdopen(int(os.environ["LOAD_CREDENTIALS_FD"])) as pipe:
-        credentials = json.load(pipe)
-    return Run(os.environ["LOAD_DIRECTORY"], credentials)
+    """Settings and tokens arrive from the coordinator, so tokens are never on disk."""
+    host, port = os.environ["LOAD_COORDINATOR"].rsplit(":", 1)
+    return Run(Link((host, int(port)), os.environ["LOAD_KEY"], float(os.environ["LOAD_JOIN_WAIT_S"])))
 
 
 current = _open_run()
+
+
+@events.init.add_listener
+def _apply_share(environment, **_):
+    """A worker learns its host and its number of customers only when it joins."""
+    options, users = environment.parsed_options, current.settings["users"]
+    environment.host = current.settings["host"]
+    options.num_users = options.spawn_rate = users
 
 
 def on_start(conductor):
@@ -146,4 +197,5 @@ def on_start(conductor):
     @events.test_start.add_listener
     def start(environment, **_):
         current.environment = environment
+        current.watch()
         gevent.spawn(conducted)

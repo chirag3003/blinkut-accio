@@ -34,6 +34,9 @@ class Checks:
         return max((verdict for _, verdict, _ in self.found), default=Verdict.INCONCLUSIVE)
 
 
+CLOCKS_APART_S = 0.5  # Beyond this, the merged interval and dispatch spread mislead.
+
+
 def check_generator(checks, evidence):
     """The records are complete and every answer kept the contract."""
     checks.confirm("generator records complete", not evidence.gaps, "; ".join(evidence.gaps))
@@ -44,6 +47,10 @@ def check_generator(checks, evidence):
     windows = len(evidence.of("window"))
     checks.confirm("a measured window was recorded", evidence.window is not None,
                    "" if evidence.window else f"{windows} window records, without a positive length" if windows else "none")
+    offsets = [w["clock_offset_s"] for w in evidence.of("worker")]
+    apart = max(offsets, default=0) - min(offsets, default=0)
+    checks.confirm("worker clocks agree", apart <= CLOCKS_APART_S,
+                   f"they are {apart:.2f} s apart: synchronize the machines" if apart > CLOCKS_APART_S else "")
     broken = [f"{a['route']}: {a['reason']}" for a in evidence.of("attempt", ruling="broken")]
     checks.require("every answer keeps the contract", not broken,
                    f"{len(broken)} did not, such as {broken[0]}" if broken else "")
