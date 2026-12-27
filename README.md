@@ -33,8 +33,10 @@ Flow diagrams:
 | `catalog` | 8083 | Product and category browsing, location lookup, Redis-cached read model, stock projector, outbox relay, internal eval setup |
 | `notification` | — | Consumes order events from RabbitMQ, persists notification jobs, and delivers them via a mock provider with retry and DLQ support |
 
-All four HTTP services expose `GET /healthz`. Gateway also exposes
-`GET /healthz/catalog`.
+All four HTTP services expose `GET /healthz` (the process is up) and
+`GET /readyz` (`200` when its requirements hold, `503` when not, naming each
+component). Gateway also exposes `GET /healthz/catalog`. The deployment's proxy
+does not serve `/readyz` to the public.
 
 ## Run locally
 
@@ -214,6 +216,8 @@ it needs is unset, and answers internal calls with a wrong one with `401`.
 | `HTTP_READ_TIMEOUT` | `5s` | HTTP server read timeout |
 | `PROXY_TIMEOUT` | `3s` | Upstream proxy timeout |
 | `SHUTDOWN_TIMEOUT` | `10s` | Graceful shutdown timeout |
+| `READINESS_TIMEOUT` | `2s` | Longest `GET /readyz` waits for its checks |
+| `ENVIRONMENT` | `local` (`production` in the deployment) | Named in every log line, trace and metric |
 | `REDIS_POOL_SIZE` | `10` | `gateway`, `inventory`, `catalog` |
 | `RABBITMQ_RECONNECT_MAX` | `5s` | `inventory`, `checkout`, `catalog`, `notification` |
 | `OTEL_EXPORTER_OTLP_ENDPOINT` | unset | OTLP/HTTP collector base URL |
@@ -416,22 +420,23 @@ make lint     # gofmt, go vet and staticcheck
 
 `make e2e` and `make drill` do not need a `.env` file or a pre-running Compose stack.
 
-## Not yet implemented
+## Deployment status
 
-Two items from the evaluation brief still need deployment evidence:
+| Area | Built and rehearsed locally | Still to be proven on the deployment |
+| --- | --- | --- |
+| Deployment ([Flow 09](docs/flows/09-deployment-and-infrastructure.md)) | Swarm stack, HTTPS proxy, `make bootstrap`, backup and restore | A run on EC2 with a public domain and certificate |
+| Observability and AI ops ([Flow 08](docs/flows/08-observability-and-ai-ops.md), M7) | Telemetry, Collector, dashboard and alert files with their loader | SigNoz Cloud, alert email, the MCP investigation |
+| Load and chaos ([Flow 10](docs/flows/10-load-testing-and-evaluation.md), M6, G1) | Locust scenarios, stock audit, fault commands | Deployed measurements and the recovery timeline |
 
-- **[Load testing, chaos and evaluation (M6)](docs/flows/10-load-testing-and-evaluation.md):**
-  the Locust workload and evidence requirements are designed. The scripts,
-  deployed measurements and stock reconciliation report are pending.
-- **[Observability and AI ops (M7)](docs/flows/08-observability-and-ai-ops.md):**
-  services export traces and metrics when `OTEL_EXPORTER_OTLP_ENDPOINT` is
-  set. Collector configuration, dashboards, alerts and a demonstrated incident
-  investigation using SigNoz Cloud's hosted MCP server are pending.
+Automatic deployment and rollback were **not built**: a release is
+`git pull && make bootstrap`. The [operator runbook](docs/runbook.md) takes an
+empty host to an evaluated deployment.
 
 ## Further reading
 
 - [Evaluation brief](docs/brief.md)
 - [Feature flows](docs/flows/README.md)
+- [Operator runbook](docs/runbook.md)
 - [Deployment and infrastructure design](docs/flows/09-deployment-and-infrastructure.md)
 - [OpenAPI specification](docs/openapi.yaml)
 - [Event contracts](docs/events.md) and [JSON Schema](docs/events.schema.json)

@@ -1,8 +1,8 @@
 # Test coverage of the acceptance checks
 
-Acceptance checks and their tests for [Flows 01–07](flows/README.md).
-The [deployed evaluation plan](flows/10-load-testing-and-evaluation.md)
-tracks additional evidence separately. A name after `/` is a subtest.
+Acceptance checks and their tests for [Flows 01–10](flows/README.md).
+For Flows 08–10 a local test proves nothing about the deployment: the evidence
+still to capture there is in the [runbook](runbook.md#11-evidence-checklist). A name after `/` is a subtest.
 Tests are in `tests/integration` unless a package is given. `make test` runs all
 of them.
 
@@ -143,3 +143,50 @@ scenarios that the payment provider ran.
 | Missing callback or timeout | `TestPaymentReconciliation`; `TestPaymentTimeoutAndRaces` |
 | Late capture after stock has returned | `TestRefundOutcomes/a capture after the units were sold elsewhere`; `TestLateSuccess` |
 | Invalid signature, stale timestamp, replay | `TestWebhookProtection`; `TestWebhookConfirmation` |
+
+## Flows 08–10: operations
+
+"Rehearsal" is a scenario of `deploy/rehearsal/scenarios`, run by
+`make rehearse`, not by `make test`. A name in `code` under "On the deployment"
+is a file of the [runbook's checklist](runbook.md#11-evidence-checklist).
+
+### Flow 08: Observability and AI ops
+
+| Acceptance exercise | Built and rehearsed locally | On the deployment |
+| --- | --- | --- |
+| Follow one purchase through payment and notification | `TestPurchaseTrace`; `TestCustomerJourney`; `TestCollectorMapsContainerLogs`, `TestCollectorRedactsBeforeExport`; rehearsal `60-telemetry` | `correlated-logs.md` |
+| Replay a keyed reservation and duplicate webhook | `TestReservationMetrics`; `TestCheckoutMetrics` | `replay.md` |
+| Overload a hot product | `TestOutcomeCodes`; `TestWaitingRoomMetrics` | `overload.md` |
+| Interrupt collection and restore it | `TestCollectorResumesFromSavedOffsets`, `TestCollectorUnavailableReceiverDoesNotBlockOthers`; `TestTelemetryOutage`; rehearsal `60-telemetry` | `collector-outage.md` |
+| Import dashboards and exercise an alert | No automated test against SigNoz | `dashboards/`, `alerts.md` |
+| Inject Inventory latency and investigate | Rehearsal `70-faults` covers the fault command only | `investigation.md` |
+
+### Flow 09: Deployment
+
+| Acceptance scenario | Built and rehearsed locally | On the deployment |
+| --- | --- | --- |
+| Bootstrap, then an ordinary release | Rehearsals `10-bootstrap`, `20-rerun` (release by `make bootstrap`) | Runbook §5 |
+| Concurrent deploy, missing volume, failed backup, insufficient overlap budget | Lock in `20-rerun`; missing volume and both budgets in `10-bootstrap`. A failed backup stopping a release: **not built** (no deploy command) | Runbook §5 |
+| New replica alive but not ready fails verification | `TestReadiness`; bootstrap waits for every replica's `/readyz`. No rehearsal of a release that never becomes ready | Runbook §5 |
+| Failed smoke test after partial rollout returns to the previous release | **Not built** (no release smoke test, no rollback) | None |
+| Container replacements and host reboot | Rehearsals `40-replace-containers`, `50-restart-node` | `reboot.md` |
+| Restore rehearsal | Rehearsal `60-backup-restore` | `restore.md` |
+| Public ingress | Rehearsal `60-public-ingress` | `ingress.md` |
+
+### Flow 10: Load, degradation and chaos
+
+§10.6 is above. `make test-load` tests the load scripts, and `make load-local`
+(`TestLoadScenarios`) runs every scenario at `small` against a local stack.
+
+| §10.7 fault and §10.8 chaos | Built and rehearsed locally | On the deployment |
+| --- | --- | --- |
+| Slow Inventory | `TestCheckoutBreakers`, `TestGatewayBreakers`; `TestHeartbeatsDegradeAndRecover`; rehearsal `70-faults` | `degradation.md` |
+| Reservation saturation | `TestLoadShedding`; `TestWaitingRoom` | `overload.md` |
+| Redis unavailable | `TestServicesStartWithoutRedis`; `TestRateLimitRefillIdleTTLAndRedisRecovery`; rehearsal `40-replace-containers` | Not exercised there |
+| RabbitMQ unavailable | `TestRelayBrokerOutage`; `TestNotificationBrokerOutage` | Not exercised there |
+| Collector interrupted | `TestTelemetryOutage`; rehearsal `60-telemetry` | `collector-outage.md` |
+| Consumer killed mid-flow (G1) | `TestCatalogProjectorFailover`; rehearsal `70-faults` | `consumer-kill.md` |
+| Dead-letter inspection and replay | `TestDeadLetters` and the `TestReplay…` tests | `dead-letters.md` |
+
+The [§10.10 submission checklist](flows/10-load-testing-and-evaluation.md#1010-submission-checklist)
+needs the deployment throughout and is covered by the runbook's checklist.

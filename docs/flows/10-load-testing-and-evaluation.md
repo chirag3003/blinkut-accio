@@ -1,6 +1,6 @@
 # Flow 10 — Load testing, chaos and evaluation
 
-[All flows](README.md) · **Design finalized** · Implementation pending
+[All flows](README.md) · **Design finalized** · Built and rehearsed locally; not yet proven on the deployment
 
 Use **Python and Locust** against the public HTTPS deployment. The primary
 correctness result is the number of excess units promised for one product at
@@ -10,6 +10,10 @@ for a mixed customer journey. Publish both; fast rejections are not sales.
 This is the test specification, not a benchmark report. All workloads and
 thresholds below are initial settings. [M6](../brief.md#mandatory) requires
 actual deployed results and a smaller reproducible run.
+
+**Status:** the Locust scripts, audit and fault commands are built and run
+against local stacks. No deployed measurement exists yet: see the
+[runbook](../runbook.md#7-load-runs).
 
 ## 10.1 Scenarios
 

@@ -1,11 +1,17 @@
 # Flow 09 — Deployment and infrastructure
 
-[All flows](README.md) · **Design finalized** · Implementation pending
+[All flows](README.md) · **Design finalized** · Built in part and rehearsed locally; not yet proven on the deployment
 
 An operator deploys a CI-verified Git revision to a single EC2 host.
 Production builds run on that host. Each successful release retains the
 images and configuration needed to roll back the application without
-reverting committed orders. The commands and files below are planned.
+reverting committed orders.
+
+**Status:** the Swarm stack, Caddy, secrets, `make bootstrap`, backup and restore
+are built and rehearsed locally, not yet proven on EC2. **Automatic deployment
+(§9.11's operator command and its smoke tests) and release rollback (§9.10) were
+not built**, so read those parts as design only. You release with `make
+bootstrap`: see the [runbook](../runbook.md).
 
 ## 9.1–9.2 Topology and repository layout
 

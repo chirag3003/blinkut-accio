@@ -1,6 +1,6 @@
 # Flow 08 — Observability, SigNoz Cloud and AI operations
 
-[All flows](README.md) · **Design finalized** · Implementation partial
+[All flows](README.md) · **Design finalized** · Built and rehearsed locally; not yet proven on the deployment
 
 An operator must be able to answer [M7](../brief.md): **“Why did checkout
 errors spike at 20:03?”** Start with the rate, errors and duration (RED)
@@ -11,7 +11,12 @@ initiation succeeded; it does not prove the order was confirmed.
 **Existing foundation:** [OTLP export](../../internal/telemetry/otel.go),
 [HTTP tracing, correlation and duration](../../internal/telemetry/http.go),
 JSON stdout logs and service-specific instruments. The policies, additional
-instruments, deployment assets and investigation below are design targets.
+instruments, deployment assets and investigation below are the design.
+
+**Status:** instrumentation, the Collector, dashboards, alert rules and their
+loader are built, and collection is rehearsed against a local stand-in. SigNoz
+Cloud, the alert email and the MCP investigation are still to be proven, with the
+[runbook](../runbook.md#6-monitoring-optional).
 No new customer endpoint, database schema or domain event is required.
 
 ## 8.1–8.2 SigNoz Cloud and collection
@@ -229,5 +234,5 @@ Never infer a database bottleneck from an HTTP timeout alone.
 | Import dashboards and exercise an alert | Panels populate for the deployed environment; capture firing and resolved email |
 | Inject controlled Inventory latency, then restore it | Save the actual incident timeline, baseline, measured impact, MCP prompt and answer, supporting log/metric references and recovery evidence. Compare with the injected cause. |
 
-The incident exercise is planned. Publish a sanitized transcript and dashboard
+The incident exercise has not been run. Publish a sanitized transcript and dashboard
 evidence from the deployment; example numbers are not evaluation results.
