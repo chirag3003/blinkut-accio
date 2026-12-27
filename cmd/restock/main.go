@@ -12,9 +12,9 @@ import (
 	"flag"
 	"fmt"
 	"log"
-	"os"
 	"time"
 
+	"blinkut/internal/config"
 	"blinkut/internal/events"
 	"blinkut/internal/postgres"
 	inventorydb "blinkut/services/inventory/db/generated"
@@ -36,7 +36,10 @@ func main() {
 		log.Fatalf("restock: invalid quantity %d: must be positive", *qty)
 	}
 	ctx := context.Background()
-	url := os.Getenv("DATABASE_URL")
+	url, err := config.Secret("DATABASE_URL")
+	if err != nil {
+		log.Fatalf("restock: %v", err)
+	}
 	if url == "" {
 		log.Fatal("restock: DATABASE_URL is required")
 	}

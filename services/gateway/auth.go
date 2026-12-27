@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"os"
+	"strings"
 
 	"blinkut/internal/auth"
 	"blinkut/internal/config"
@@ -13,6 +14,9 @@ import (
 )
 
 func loadSigner(cfg config.Config) (*auth.Signer, error) {
+	if cfg.JWTSigningKeyFile != "" && cfg.JWTSigningKeyPEM != "" {
+		return nil, errors.New("JWT_SIGNING_KEY_FILE and JWT_SIGNING_KEY_PEM must not both be set")
+	}
 	var (
 		priv *rsa.PrivateKey
 		err  error
@@ -21,7 +25,14 @@ func loadSigner(cfg config.Config) (*auth.Signer, error) {
 	case cfg.JWTSigningKeyFile != "":
 		data, readErr := os.ReadFile(cfg.JWTSigningKeyFile)
 		if readErr != nil {
-			return nil, fmt.Errorf("read JWT_SIGNING_KEY_FILE: %w", readErr)
+			var pathErr *os.PathError
+			if errors.As(readErr, &pathErr) {
+				return nil, fmt.Errorf("read JWT_SIGNING_KEY_FILE: %w", pathErr.Err)
+			}
+			return nil, errors.New("read JWT_SIGNING_KEY_FILE: cannot read file")
+		}
+		if strings.TrimSpace(string(data)) == "" {
+			return nil, errors.New("JWT_SIGNING_KEY_FILE is empty")
 		}
 		priv, err = auth.ParseRSAPrivateKeyPEM(data)
 		if err != nil {

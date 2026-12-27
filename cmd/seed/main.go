@@ -13,7 +13,6 @@ import (
 	"flag"
 	"fmt"
 	"log"
-	"os"
 	"time"
 
 	"blinkut/internal/config"
@@ -99,7 +98,10 @@ func main() {
 }
 
 func databaseURL() string {
-	url := os.Getenv("DATABASE_URL")
+	url, err := config.Secret("DATABASE_URL")
+	if err != nil {
+		log.Fatalf("seed: %v", err)
+	}
 	if url == "" {
 		log.Fatal("seed: DATABASE_URL is required")
 	}

@@ -8,6 +8,8 @@ import (
 	"crypto/sha256"
 	"encoding/base64"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -48,6 +50,39 @@ func TestLoadSignInConfigDefaultsAndValidation(t *testing.T) {
 		cfg.PhoneLimit != 5 || cfg.IPLimit != 30 ||
 		cfg.RefreshTTL != 30*24*time.Hour || cfg.MockEnabled || cfg.MockCode != "004200" {
 		t.Fatalf("unexpected defaults: %+v", cfg)
+	}
+}
+
+func TestLoadSignInConfigSecretFile(t *testing.T) {
+	base := config.Config{JWTAccessTTL: 15 * time.Minute}
+	const secret32 = "0123456789abcdef0123456789abcdef"
+
+	write := func(name, body string) string {
+		path := filepath.Join(t.TempDir(), name)
+		if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+
+	t.Setenv("OTP_HMAC_SECRET", "")
+	t.Setenv("OTP_HMAC_SECRET_FILE", write("short", secret32[:31]+"\n"))
+	if _, err := loadSignInConfig(base); err == nil {
+		t.Fatal("expected error for 31-byte secret with trailing newline")
+	}
+
+	t.Setenv("OTP_HMAC_SECRET_FILE", write("valid", secret32+"\n"))
+	cfg, err := loadSignInConfig(base)
+	if err != nil {
+		t.Fatalf("loadSignInConfig from file: %v", err)
+	}
+	if string(cfg.secret) != secret32 {
+		t.Fatalf("secret = %q, want %q", cfg.secret, secret32)
+	}
+
+	t.Setenv("OTP_HMAC_SECRET", secret32)
+	if _, err := loadSignInConfig(base); err == nil || !strings.Contains(err.Error(), "OTP_HMAC_SECRET_FILE") {
+		t.Fatalf("expected conflict error, got %v", err)
 	}
 }
 

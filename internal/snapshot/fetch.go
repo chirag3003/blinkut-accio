@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
-	"os"
 	"strings"
 	"time"
 
@@ -25,7 +24,10 @@ func Fetch(ctx context.Context, endpoint, caller string, each func(json.RawMessa
 		return err
 	}
 	key := "INTERNAL_SECRET_" + strings.ToUpper(caller)
-	secret := os.Getenv(key)
+	secret, err := config.Secret(key)
+	if err != nil {
+		return err
+	}
 	if secret == "" {
 		return errors.New(key + " is required")
 	}

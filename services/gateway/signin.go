@@ -80,7 +80,11 @@ func loadSignInConfig(base config.Config) (signInConfig, error) {
 	if !isOTP(c.MockCode) {
 		return signInConfig{}, errors.New("MOCK_OTP_CODE must be six digits")
 	}
-	c.secret = []byte(os.Getenv("OTP_HMAC_SECRET"))
+	secret, err := config.Secret("OTP_HMAC_SECRET")
+	if err != nil {
+		return signInConfig{}, err
+	}
+	c.secret = []byte(secret)
 	if len(c.secret) < 32 {
 		return signInConfig{}, errors.New("OTP_HMAC_SECRET must be set to at least 32 bytes")
 	}

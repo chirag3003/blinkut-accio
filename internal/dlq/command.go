@@ -79,7 +79,10 @@ func run(ctx context.Context, service string, sources map[string]Source, args []
 	if err != nil {
 		return err
 	}
-	url := os.Getenv("DATABASE_URL")
+	url, err := config.Secret("DATABASE_URL")
+	if err != nil {
+		return err
+	}
 	if url == "" {
 		return errors.New("DATABASE_URL is required")
 	}

@@ -42,9 +42,16 @@ func newDispatcher(pool *pgxpool.Pool) (*dispatcher, error) {
 		u.User != nil || u.RawQuery != "" || u.Fragment != "" || strings.Trim(u.Path, "/") != "" {
 		return nil, errors.New("invalid GATEWAY_URL")
 	}
+	secret, err := config.Secret("PAYMENT_WEBHOOK_SECRET")
+	if err != nil {
+		return nil, err
+	}
+	if secret == "" {
+		return nil, errors.New("PAYMENT_WEBHOOK_SECRET is required")
+	}
 	d := &dispatcher{
 		q: checkoutdb.New(pool), target: strings.TrimRight(target, "/") + webhook.Path,
-		secret:   []byte(os.Getenv("PAYMENT_WEBHOOK_SECRET")),
+		secret:   []byte(secret),
 		interval: 200 * time.Millisecond, lease: 30 * time.Second, retryBase: time.Second, retryCap: time.Minute,
 		batch: 100, concurrency: 25, attempts: 8,
 		client: &http.Client{Timeout: 3 * time.Second, CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }},

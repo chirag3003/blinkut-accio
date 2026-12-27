@@ -8,13 +8,18 @@ import (
 	"log"
 	"os"
 
+	"blinkut/internal/config"
+
 	"github.com/jackc/pgx/v5"
 	"github.com/jackc/pgx/v5/stdlib"
 	"github.com/pressly/goose/v3"
 )
 
 func main() {
-	url := os.Getenv("DATABASE_URL")
+	url, err := config.Secret("DATABASE_URL")
+	if err != nil {
+		log.Fatal(err)
+	}
 	if url == "" {
 		log.Fatal("DATABASE_URL is required")
 	}

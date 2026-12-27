@@ -54,10 +54,21 @@ func Command(service string, actions map[string]func(context.Context, Operator) 
 }
 
 func operate(ctx context.Context, action func(context.Context, Operator) error) error {
-	o := Operator{Config: config.Config{DatabaseURL: os.Getenv("DATABASE_URL"), RabbitMQURL: os.Getenv("RABBITMQ_URL")}}
-	if o.Config.DatabaseURL == "" || o.Config.RabbitMQURL == "" {
-		return errors.New("DATABASE_URL and RABBITMQ_URL are required")
+	dbURL, err := config.Secret("DATABASE_URL")
+	if err != nil {
+		return err
 	}
+	if dbURL == "" {
+		return errors.New("DATABASE_URL is required")
+	}
+	brokerURL, err := config.Secret("RABBITMQ_URL")
+	if err != nil {
+		return err
+	}
+	if brokerURL == "" {
+		return errors.New("RABBITMQ_URL is required")
+	}
+	o := Operator{Config: config.Config{DatabaseURL: dbURL, RabbitMQURL: brokerURL}}
 	timeout, err := config.Duration("CONNECT_TIMEOUT", 5*time.Second)
 	if err != nil {
 		return err

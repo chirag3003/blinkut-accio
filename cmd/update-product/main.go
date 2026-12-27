@@ -12,9 +12,9 @@ import (
 	"flag"
 	"fmt"
 	"log"
-	"os"
 	"time"
 
+	"blinkut/internal/config"
 	"blinkut/internal/events"
 	"blinkut/internal/postgres"
 	catalogdb "blinkut/services/catalog/db/generated"
@@ -42,7 +42,10 @@ func main() {
 		log.Fatal("update-product: -product is required")
 	}
 	ctx := context.Background()
-	url := os.Getenv("DATABASE_URL")
+	url, err := config.Secret("DATABASE_URL")
+	if err != nil {
+		log.Fatalf("update-product: %v", err)
+	}
 	if url == "" {
 		log.Fatal("update-product: DATABASE_URL is required")
 	}

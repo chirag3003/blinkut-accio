@@ -2,6 +2,7 @@ package config
 
 import (
 	"cmp"
+	"errors"
 	"fmt"
 	"math"
 	"os"
@@ -54,8 +55,15 @@ var requiredSecrets = map[string][]string{
 }
 
 func Load(service string) (Config, error) {
+	dbURL, err := Secret("DATABASE_URL")
+	if err != nil {
+		return Config{}, fmt.Errorf("%s: %w", service, err)
+	}
+	if dbURL == "" {
+		return Config{}, fmt.Errorf("%s: DATABASE_URL is required", service)
+	}
 	c := Config{
-		DatabaseURL:            os.Getenv("DATABASE_URL"),
+		DatabaseURL:            dbURL,
 		ConnectTimeout:         5 * time.Second,
 		ShutdownTimeout:        10 * time.Second,
 		ReadTimeout:            5 * time.Second,
@@ -63,17 +71,12 @@ func Load(service string) (Config, error) {
 		RabbitMQReconnectMax:   5 * time.Second,
 		EvalCleanupInterval:    time.Minute,
 		JWTSigningKeyID:        cmp.Or(os.Getenv("JWT_SIGNING_KEY_ID"), "blinkut-key-01"),
-		JWTSigningKeyFile:      os.Getenv("JWT_SIGNING_KEY_FILE"),
-		JWTSigningKeyPEM:       os.Getenv("JWT_SIGNING_KEY_PEM"),
 		JWTAccessTTL:           15 * time.Minute,
 		JWTClockSkew:           30 * time.Second,
 		JWKSRefreshInterval:    5 * time.Minute,
 		JWKSUnknownKeyCooldown: 10 * time.Second,
 		InternalSecrets:        make(map[string]string),
 		JWTExtraPublicKeyFiles: make(map[string]string),
-	}
-	if c.DatabaseURL == "" {
-		return Config{}, fmt.Errorf("%s: DATABASE_URL is required", service)
 	}
 	// Only the Gateway is public. The others listen beyond the host if told to.
 	switch service {
@@ -82,6 +85,15 @@ func Load(service string) (Config, error) {
 		c.CatalogURL = cmp.Or(os.Getenv("CATALOG_URL"), "http://127.0.0.1:8083")
 		c.InventoryURL = cmp.Or(os.Getenv("INVENTORY_URL"), "http://127.0.0.1:8081")
 		c.CheckoutURL = cmp.Or(os.Getenv("CHECKOUT_URL"), "http://127.0.0.1:8082")
+		c.JWTSigningKeyFile = os.Getenv("JWT_SIGNING_KEY_FILE")
+		if c.JWTSigningKeyFile != "" && (os.Getenv("JWT_SIGNING_KEY_PEM") != "" || os.Getenv("JWT_SIGNING_KEY_PEM_FILE") != "") {
+			return Config{}, fmt.Errorf("%s: JWT_SIGNING_KEY_FILE and JWT_SIGNING_KEY_PEM must not both be set", service)
+		}
+		pemKey, err := Secret("JWT_SIGNING_KEY_PEM")
+		if err != nil {
+			return Config{}, fmt.Errorf("%s: %w", service, err)
+		}
+		c.JWTSigningKeyPEM = pemKey
 		// Above the catalog group's 500 requests in flight to one upstream.
 		max, err := PositiveInt("PROXY_MAX_CONNS", 512)
 		if err != nil {
@@ -117,10 +129,14 @@ func Load(service string) (Config, error) {
 		c.HTTPAddr = cmp.Or(os.Getenv("HTTP_ADDR"), c.HTTPAddr)
 	}
 	if service == "gateway" || service == "inventory" || service == "catalog" {
-		c.RedisURL = os.Getenv("REDIS_URL")
-		if c.RedisURL == "" {
+		redisURL, err := Secret("REDIS_URL")
+		if err != nil {
+			return Config{}, fmt.Errorf("%s: %w", service, err)
+		}
+		if redisURL == "" {
 			return Config{}, fmt.Errorf("%s: REDIS_URL is required", service)
 		}
+		c.RedisURL = redisURL
 		size, err := PositiveInt("REDIS_POOL_SIZE", 10)
 		if err != nil {
 			return Config{}, err
@@ -128,10 +144,14 @@ func Load(service string) (Config, error) {
 		c.RedisPoolSize = size
 	}
 	if service != "gateway" {
-		c.RabbitMQURL = os.Getenv("RABBITMQ_URL")
-		if c.RabbitMQURL == "" {
+		rmqURL, err := Secret("RABBITMQ_URL")
+		if err != nil {
+			return Config{}, fmt.Errorf("%s: %w", service, err)
+		}
+		if rmqURL == "" {
 			return Config{}, fmt.Errorf("%s: RABBITMQ_URL is required", service)
 		}
+		c.RabbitMQURL = rmqURL
 	}
 	required := requiredSecrets[service]
 	if c.EvalEnabled {
@@ -139,7 +159,10 @@ func Load(service string) (Config, error) {
 	}
 	for _, caller := range knownServices {
 		key := "INTERNAL_SECRET_" + strings.ToUpper(caller)
-		secret := os.Getenv(key)
+		secret, err := Secret(key)
+		if err != nil {
+			return Config{}, fmt.Errorf("%s: %w", service, err)
+		}
 		if secret != "" {
 			c.InternalSecrets[caller] = secret
 		} else if slices.Contains(required, caller) {
@@ -176,6 +199,35 @@ func Load(service string) (Config, error) {
 		*dst = d
 	}
 	return c, nil
+}
+
+// Secret resolves a credential from name or name+"_FILE". When read from a
+// file, trailing CR/LF characters are stripped. It rejects conflicting inputs
+// and missing, empty or unreadable files without printing any secret value or
+// file contents. It returns ("", nil) when neither variable is set.
+func Secret(name string) (string, error) {
+	direct := os.Getenv(name)
+	fileKey := name + "_FILE"
+	file := os.Getenv(fileKey)
+	if direct != "" && file != "" {
+		return "", fmt.Errorf("%s and %s must not both be set", name, fileKey)
+	}
+	if file == "" {
+		return direct, nil
+	}
+	data, err := os.ReadFile(file)
+	if err != nil {
+		var pathErr *os.PathError
+		if errors.As(err, &pathErr) {
+			return "", fmt.Errorf("read %s: %w", fileKey, pathErr.Err)
+		}
+		return "", fmt.Errorf("read %s: cannot read file", fileKey)
+	}
+	val := strings.TrimRight(string(data), "\r\n")
+	if strings.TrimSpace(val) == "" {
+		return "", fmt.Errorf("%s is empty", fileKey)
+	}
+	return val, nil
 }
 
 func PositiveInt(key string, fallback int) (int, error) {
