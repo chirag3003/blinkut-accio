@@ -137,6 +137,12 @@ func TestReadiness(t *testing.T) {
 	})
 
 	t.Run("a hung database gives 503 in bounded time", func(t *testing.T) {
+		// An event published after the restart above may have emptied the cache.
+		Eventually(t, 10*time.Second, func() bool {
+			categories()
+			getStatus(t, catalog.URL+"/api/stores/store-001/products")
+			return readyz(t, catalog).Components["cached_catalog"] == "up"
+		})
 		s.docker(t, "pause", "postgres")
 		paused := true
 		defer func() {
