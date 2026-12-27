@@ -183,21 +183,27 @@ products, prices, and reservations stay available.
 ### Required variables
 
 Every required variable is listed in [`.env.example`](.env.example) with a safe
-local placeholder:
+local placeholder. Any credential below may be supplied directly as `<NAME>` or
+from a file as `<NAME>_FILE` (for example, pointing into `/run/secrets/` in
+Docker Swarm, readable by the container's non-root user `65532:65532`). Trailing
+newlines in secret files are stripped. Setting both forms, or supplying a
+missing, empty, or unreadable file, stops startup naming the setting without
+printing its value or contents.
 
 | Variable | Required by | Notes |
 | --- | --- | --- |
-| `DATABASE_URL` | All services and operator commands | PostgreSQL connection URL |
-| `REDIS_URL` | `gateway`, `inventory`, `catalog` | Redis connection URL |
-| `RABBITMQ_URL` | `inventory`, `checkout`, `catalog`, `notification`, `projection` | RabbitMQ AMQP URL |
-| `JWT_SIGNING_KEY_FILE` or `JWT_SIGNING_KEY_PEM` | `gateway` | Shared RS256 private key |
-| `OTP_HMAC_SECRET` | `gateway` | At least 32 bytes |
-| `PAYMENT_WEBHOOK_SECRET` | `checkout` | Shared HMAC secret for webhooks |
+| `DATABASE_URL` / `DATABASE_URL_FILE` | All services and operator commands | PostgreSQL connection URL |
+| `REDIS_URL` / `REDIS_URL_FILE` | `gateway`, `inventory`, `catalog` | Redis connection URL |
+| `RABBITMQ_URL` / `RABBITMQ_URL_FILE` | `inventory`, `checkout`, `catalog`, `notification`, `projection` | RabbitMQ AMQP URL |
+| `JWT_SIGNING_KEY_FILE` or `JWT_SIGNING_KEY_PEM` (or `JWT_SIGNING_KEY_PEM_FILE`) | `gateway` | Shared RS256 private key; set only one form. Extra rotation public keys use `JWT_EXTRA_PUBLIC_KEYS` (`kid=path,...`). |
+| `OTP_HMAC_SECRET` / `OTP_HMAC_SECRET_FILE` | `gateway` | At least 32 bytes |
+| `PAYMENT_WEBHOOK_SECRET` / `PAYMENT_WEBHOOK_SECRET_FILE` | `checkout` | Shared HMAC secret for webhooks |
 
 Internal routes check `INTERNAL_SECRET_GATEWAY`, `INTERNAL_SECRET_INVENTORY`,
-`INTERNAL_SECRET_CHECKOUT`, and `INTERNAL_SECRET_CATALOG`. Set the same values
-in every service (included in `.env.example`). A service refuses to start when
-one it needs is unset, and answers internal calls with a wrong one with `401`.
+`INTERNAL_SECRET_CHECKOUT`, and `INTERNAL_SECRET_CATALOG` (or their `*_FILE`
+equivalents, including during `projection recover`). Set the same values in
+every service (included in `.env.example`). A service refuses to start when one
+it needs is unset, and answers internal calls with a wrong one with `401`.
 
 ### Shared optional settings
 
