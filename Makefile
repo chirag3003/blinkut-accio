@@ -91,7 +91,7 @@ up:
 down:
 	docker compose down
 
-.PHONY: backup restore restore-switch bootstrap prod-seed prod-restock prod-update-product prod-audit fault-slow-inventory fault-kill-consumer rehearse rehearse-clean lint-deploy
+.PHONY: backup restore restore-switch bootstrap prod-seed prod-restock prod-update-product prod-audit fault-slow-inventory fault-kill-consumer rehearse rehearse-clean lint-deploy signoz-load
 
 # Production commands. They act on the Swarm that the docker command talks to,
 # with the settings in deploy/.env or DEPLOY_ENV_FILE.
@@ -117,6 +117,11 @@ restore:
 
 restore-switch:
 	@deploy/scripts/restore.sh switch "$(DATABASE)"
+
+# Dashboards, alerts and their email channel into SigNoz. It reads SIGNOZ_URL,
+# SIGNOZ_API_KEY_FILE and ALERT_EMAILS: deploy/observability/README.md.
+signoz-load:
+	@deploy/scripts/signoz-load.sh
 
 # The production commands against a throwaway Swarm inside a container.
 # SCENARIOS="rerun restart-node" runs only those, after bootstrap.

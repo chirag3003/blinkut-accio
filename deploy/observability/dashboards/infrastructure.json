@@ -1,0 +1,2791 @@
+{
+  "schemaVersion": "v6",
+  "name": "blinkut-infrastructure",
+  "tags": [
+    {
+      "key": "project",
+      "value": "blinkut"
+    }
+  ],
+  "spec": {
+    "display": {
+      "name": "Blinkut infrastructure",
+      "description": "The host, PostgreSQL, Redis, RabbitMQ, event delivery and the Collector."
+    },
+    "duration": "30m",
+    "variables": [
+      {
+        "kind": "ListVariable",
+        "spec": {
+          "name": "environment",
+          "display": {
+            "name": "environment"
+          },
+          "allowAllValue": true,
+          "allowMultiple": true,
+          "sort": "alphabetical-asc",
+          "plugin": {
+            "kind": "signoz/DynamicVariable",
+            "spec": {
+              "name": "deployment.environment.name",
+              "signal": "metrics"
+            }
+          }
+        }
+      }
+    ],
+    "panels": {
+      "host-cpu-used": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Host CPU used",
+            "description": ""
+          },
+          "plugin": {
+            "kind": "signoz/TimeSeriesPanel",
+            "spec": {
+              "formatting": {
+                "unit": "percent",
+                "decimalPrecision": "2"
+              },
+              "legend": {
+                "position": "bottom"
+              },
+              "visualization": {
+                "fillSpans": false
+              },
+              "thresholds": [
+                {
+                  "value": 85,
+                  "unit": "percent",
+                  "color": "#f1575f",
+                  "label": "alert"
+                }
+              ]
+            }
+          },
+          "queries": [
+            {
+              "kind": "time_series",
+              "spec": {
+                "plugin": {
+                  "kind": "signoz/CompositeQuery",
+                  "spec": {
+                    "queries": [
+                      {
+                        "type": "builder_query",
+                        "spec": {
+                          "name": "A",
+                          "signal": "metrics",
+                          "disabled": true,
+                          "stepInterval": 60,
+                          "aggregations": [
+                            {
+                              "metricName": "system.cpu.utilization",
+                              "timeAggregation": "avg",
+                              "spaceAggregation": "avg"
+                            }
+                          ],
+                          "filter": {
+                            "expression": "deployment.environment.name IN $environment AND state = 'idle'"
+                          }
+                        }
+                      },
+                      {
+                        "type": "builder_formula",
+                        "spec": {
+                          "name": "F1",
+                          "expression": "(1 - A) * 100",
+                          "legend": "used"
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "host-memory-used": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Host memory used",
+            "description": ""
+          },
+          "plugin": {
+            "kind": "signoz/TimeSeriesPanel",
+            "spec": {
+              "formatting": {
+                "unit": "percentunit",
+                "decimalPrecision": "2"
+              },
+              "legend": {
+                "position": "bottom"
+              },
+              "visualization": {
+                "fillSpans": false
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "time_series",
+              "spec": {
+                "plugin": {
+                  "kind": "signoz/BuilderQuery",
+                  "spec": {
+                    "name": "A",
+                    "signal": "metrics",
+                    "disabled": false,
+                    "stepInterval": 60,
+                    "aggregations": [
+                      {
+                        "metricName": "system.memory.utilization",
+                        "timeAggregation": "avg",
+                        "spaceAggregation": "max"
+                      }
+                    ],
+                    "filter": {
+                      "expression": "deployment.environment.name IN $environment AND state = 'used'"
+                    },
+                    "legend": "used"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "filesystem-used": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Filesystem used",
+            "description": ""
+          },
+          "plugin": {
+            "kind": "signoz/TimeSeriesPanel",
+            "spec": {
+              "formatting": {
+                "unit": "percentunit",
+                "decimalPrecision": "2"
+              },
+              "legend": {
+                "position": "bottom"
+              },
+              "visualization": {
+                "fillSpans": false
+              },
+              "thresholds": [
+                {
+                  "value": 0.9,
+                  "unit": "percentunit",
+                  "color": "#f1575f",
+                  "label": "alert"
+                }
+              ]
+            }
+          },
+          "queries": [
+            {
+              "kind": "time_series",
+              "spec": {
+                "plugin": {
+                  "kind": "signoz/BuilderQuery",
+                  "spec": {
+                    "name": "A",
+                    "signal": "metrics",
+                    "disabled": false,
+                    "stepInterval": 60,
+                    "aggregations": [
+                      {
+                        "metricName": "system.filesystem.utilization",
+                        "timeAggregation": "max",
+                        "spaceAggregation": "max"
+                      }
+                    ],
+                    "filter": {
+                      "expression": "deployment.environment.name IN $environment"
+                    },
+                    "groupBy": [
+                      {
+                        "name": "mountpoint"
+                      }
+                    ],
+                    "legend": "{{mountpoint}}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "load-average-1-minute": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Load average (1 minute)",
+            "description": ""
+          },
+          "plugin": {
+            "kind": "signoz/TimeSeriesPanel",
+            "spec": {
+              "formatting": {
+                "unit": "none",
+                "decimalPrecision": "2"
+              },
+              "legend": {
+                "position": "bottom"
+              },
+              "visualization": {
+                "fillSpans": false
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "time_series",
+              "spec": {
+                "plugin": {
+                  "kind": "signoz/BuilderQuery",
+                  "spec": {
+                    "name": "A",
+                    "signal": "metrics",
+                    "disabled": false,
+                    "stepInterval": 60,
+                    "aggregations": [
+                      {
+                        "metricName": "system.cpu.load_average.1m",
+                        "timeAggregation": "avg",
+                        "spaceAggregation": "max"
+                      }
+                    ],
+                    "filter": {
+                      "expression": "deployment.environment.name IN $environment"
+                    },
+                    "legend": "load"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "disk-i-o": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Disk I/O",
+            "description": ""
+          },
+          "plugin": {
+            "kind": "signoz/TimeSeriesPanel",
+            "spec": {
+              "formatting": {
+                "unit": "By/s",
+                "decimalPrecision": "2"
+              },
+              "legend": {
+                "position": "bottom"
+              },
+              "visualization": {
+                "fillSpans": false
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "time_series",
+              "spec": {
+                "plugin": {
+                  "kind": "signoz/BuilderQuery",
+                  "spec": {
+                    "name": "A",
+                    "signal": "metrics",
+                    "disabled": false,
+                    "stepInterval": 60,
+                    "aggregations": [
+                      {
+                        "metricName": "system.disk.io",
+                        "timeAggregation": "rate",
+                        "spaceAggregation": "sum"
+                      }
+                    ],
+                    "filter": {
+                      "expression": "deployment.environment.name IN $environment"
+                    },
+                    "groupBy": [
+                      {
+                        "name": "direction"
+                      }
+                    ],
+                    "legend": "{{direction}}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "network-i-o": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Network I/O",
+            "description": ""
+          },
+          "plugin": {
+            "kind": "signoz/TimeSeriesPanel",
+            "spec": {
+              "formatting": {
+                "unit": "By/s",
+                "decimalPrecision": "2"
+              },
+              "legend": {
+                "position": "bottom"
+              },
+              "visualization": {
+                "fillSpans": false
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "time_series",
+              "spec": {
+                "plugin": {
+                  "kind": "signoz/BuilderQuery",
+                  "spec": {
+                    "name": "A",
+                    "signal": "metrics",
+                    "disabled": false,
+                    "stepInterval": 60,
+                    "aggregations": [
+                      {
+                        "metricName": "system.network.io",
+                        "timeAggregation": "rate",
+                        "spaceAggregation": "sum"
+                      }
+                    ],
+                    "filter": {
+                      "expression": "deployment.environment.name IN $environment"
+                    },
+                    "groupBy": [
+                      {
+                        "name": "direction"
+                      }
+                    ],
+                    "legend": "{{direction}}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "postgresql-connections": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "PostgreSQL connections",
+            "description": ""
+          },
+          "plugin": {
+            "kind": "signoz/TimeSeriesPanel",
+            "spec": {
+              "formatting": {
+                "unit": "none",
+                "decimalPrecision": "2"
+              },
+              "legend": {
+                "position": "bottom"
+              },
+              "visualization": {
+                "fillSpans": false
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "time_series",
+              "spec": {
+                "plugin": {
+                  "kind": "signoz/BuilderQuery",
+                  "spec": {
+                    "name": "A",
+                    "signal": "metrics",
+                    "disabled": false,
+                    "stepInterval": 60,
+                    "aggregations": [
+                      {
+                        "metricName": "postgresql.backends",
+                        "timeAggregation": "latest",
+                        "spaceAggregation": "sum"
+                      }
+                    ],
+                    "filter": {
+                      "expression": "deployment.environment.name IN $environment"
+                    },
+                    "legend": "backends"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "postgresql-transactions-per-second": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "PostgreSQL transactions per second",
+            "description": ""
+          },
+          "plugin": {
+            "kind": "signoz/TimeSeriesPanel",
+            "spec": {
+              "formatting": {
+                "unit": "ops",
+                "decimalPrecision": "2"
+              },
+              "legend": {
+                "position": "bottom"
+              },
+              "visualization": {
+                "fillSpans": false
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "time_series",
+              "spec": {
+                "plugin": {
+                  "kind": "signoz/CompositeQuery",
+                  "spec": {
+                    "queries": [
+                      {
+                        "type": "builder_query",
+                        "spec": {
+                          "name": "A",
+                          "signal": "metrics",
+                          "disabled": false,
+                          "stepInterval": 60,
+                          "aggregations": [
+                            {
+                              "metricName": "postgresql.commits",
+                              "timeAggregation": "rate",
+                              "spaceAggregation": "sum"
+                            }
+                          ],
+                          "filter": {
+                            "expression": "deployment.environment.name IN $environment"
+                          },
+                          "legend": "commits"
+                        }
+                      },
+                      {
+                        "type": "builder_query",
+                        "spec": {
+                          "name": "B",
+                          "signal": "metrics",
+                          "disabled": false,
+                          "stepInterval": 60,
+                          "aggregations": [
+                            {
+                              "metricName": "postgresql.rollbacks",
+                              "timeAggregation": "rate",
+                              "spaceAggregation": "sum"
+                            }
+                          ],
+                          "filter": {
+                            "expression": "deployment.environment.name IN $environment"
+                          },
+                          "legend": "rollbacks"
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "postgresql-locks-by-mode": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "PostgreSQL locks by mode",
+            "description": ""
+          },
+          "plugin": {
+            "kind": "signoz/TimeSeriesPanel",
+            "spec": {
+              "formatting": {
+                "unit": "none",
+                "decimalPrecision": "2"
+              },
+              "legend": {
+                "position": "bottom"
+              },
+              "visualization": {
+                "fillSpans": false
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "time_series",
+              "spec": {
+                "plugin": {
+                  "kind": "signoz/BuilderQuery",
+                  "spec": {
+                    "name": "A",
+                    "signal": "metrics",
+                    "disabled": false,
+                    "stepInterval": 60,
+                    "aggregations": [
+                      {
+                        "metricName": "postgresql.database.locks",
+                        "timeAggregation": "max",
+                        "spaceAggregation": "sum"
+                      }
+                    ],
+                    "filter": {
+                      "expression": "deployment.environment.name IN $environment"
+                    },
+                    "groupBy": [
+                      {
+                        "name": "mode"
+                      }
+                    ],
+                    "legend": "{{mode}}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "postgresql-deadlocks": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "PostgreSQL deadlocks",
+            "description": ""
+          },
+          "plugin": {
+            "kind": "signoz/TimeSeriesPanel",
+            "spec": {
+              "formatting": {
+                "unit": "none",
+                "decimalPrecision": "2"
+              },
+              "legend": {
+                "position": "bottom"
+              },
+              "visualization": {
+                "fillSpans": false
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "time_series",
+              "spec": {
+                "plugin": {
+                  "kind": "signoz/BuilderQuery",
+                  "spec": {
+                    "name": "A",
+                    "signal": "metrics",
+                    "disabled": false,
+                    "stepInterval": 60,
+                    "aggregations": [
+                      {
+                        "metricName": "postgresql.deadlocks",
+                        "timeAggregation": "increase",
+                        "spaceAggregation": "sum"
+                      }
+                    ],
+                    "filter": {
+                      "expression": "deployment.environment.name IN $environment"
+                    },
+                    "legend": "deadlocks"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "database-size": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Database size",
+            "description": ""
+          },
+          "plugin": {
+            "kind": "signoz/TimeSeriesPanel",
+            "spec": {
+              "formatting": {
+                "unit": "By",
+                "decimalPrecision": "2"
+              },
+              "legend": {
+                "position": "bottom"
+              },
+              "visualization": {
+                "fillSpans": false
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "time_series",
+              "spec": {
+                "plugin": {
+                  "kind": "signoz/BuilderQuery",
+                  "spec": {
+                    "name": "A",
+                    "signal": "metrics",
+                    "disabled": false,
+                    "stepInterval": 60,
+                    "aggregations": [
+                      {
+                        "metricName": "postgresql.db_size",
+                        "timeAggregation": "latest",
+                        "spaceAggregation": "max"
+                      }
+                    ],
+                    "filter": {
+                      "expression": "deployment.environment.name IN $environment"
+                    },
+                    "legend": "size"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "connection-pool-used": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Connection pool used",
+            "description": ""
+          },
+          "plugin": {
+            "kind": "signoz/TimeSeriesPanel",
+            "spec": {
+              "formatting": {
+                "unit": "percent",
+                "decimalPrecision": "2"
+              },
+              "legend": {
+                "position": "bottom"
+              },
+              "visualization": {
+                "fillSpans": false
+              },
+              "thresholds": [
+                {
+                  "value": 85,
+                  "unit": "percent",
+                  "color": "#f1575f",
+                  "label": "alert"
+                }
+              ]
+            }
+          },
+          "queries": [
+            {
+              "kind": "time_series",
+              "spec": {
+                "plugin": {
+                  "kind": "signoz/CompositeQuery",
+                  "spec": {
+                    "queries": [
+                      {
+                        "type": "builder_query",
+                        "spec": {
+                          "name": "A",
+                          "signal": "metrics",
+                          "disabled": true,
+                          "stepInterval": 60,
+                          "aggregations": [
+                            {
+                              "metricName": "db.pool.connections",
+                              "timeAggregation": "max",
+                              "spaceAggregation": "max"
+                            }
+                          ],
+                          "filter": {
+                            "expression": "deployment.environment.name IN $environment AND state = 'used'"
+                          },
+                          "groupBy": [
+                            {
+                              "name": "service.name"
+                            },
+                            {
+                              "name": "service.instance.id"
+                            },
+                            {
+                              "name": "pool"
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "type": "builder_query",
+                        "spec": {
+                          "name": "B",
+                          "signal": "metrics",
+                          "disabled": true,
+                          "stepInterval": 60,
+                          "aggregations": [
+                            {
+                              "metricName": "db.pool.connections",
+                              "timeAggregation": "max",
+                              "spaceAggregation": "max"
+                            }
+                          ],
+                          "filter": {
+                            "expression": "deployment.environment.name IN $environment AND state = 'max'"
+                          },
+                          "groupBy": [
+                            {
+                              "name": "service.name"
+                            },
+                            {
+                              "name": "service.instance.id"
+                            },
+                            {
+                              "name": "pool"
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "type": "builder_formula",
+                        "spec": {
+                          "name": "F1",
+                          "expression": "A * 100 / B",
+                          "legend": "{{service.name}} {{pool}}"
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "mean-wait-to-get-a-connection": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Mean wait to get a connection",
+            "description": ""
+          },
+          "plugin": {
+            "kind": "signoz/TimeSeriesPanel",
+            "spec": {
+              "formatting": {
+                "unit": "s",
+                "decimalPrecision": "2"
+              },
+              "legend": {
+                "position": "bottom"
+              },
+              "visualization": {
+                "fillSpans": false
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "time_series",
+              "spec": {
+                "plugin": {
+                  "kind": "signoz/CompositeQuery",
+                  "spec": {
+                    "queries": [
+                      {
+                        "type": "builder_query",
+                        "spec": {
+                          "name": "A",
+                          "signal": "metrics",
+                          "disabled": true,
+                          "stepInterval": 60,
+                          "aggregations": [
+                            {
+                              "metricName": "db.pool.acquire_time",
+                              "timeAggregation": "rate",
+                              "spaceAggregation": "sum"
+                            }
+                          ],
+                          "filter": {
+                            "expression": "deployment.environment.name IN $environment"
+                          },
+                          "groupBy": [
+                            {
+                              "name": "service.name"
+                            },
+                            {
+                              "name": "pool"
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "type": "builder_query",
+                        "spec": {
+                          "name": "B",
+                          "signal": "metrics",
+                          "disabled": true,
+                          "stepInterval": 60,
+                          "aggregations": [
+                            {
+                              "metricName": "db.pool.acquires",
+                              "timeAggregation": "rate",
+                              "spaceAggregation": "sum"
+                            }
+                          ],
+                          "filter": {
+                            "expression": "deployment.environment.name IN $environment"
+                          },
+                          "groupBy": [
+                            {
+                              "name": "service.name"
+                            },
+                            {
+                              "name": "pool"
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "type": "builder_formula",
+                        "spec": {
+                          "name": "F1",
+                          "expression": "A / B",
+                          "legend": "{{service.name}} {{pool}}"
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "acquisitions-that-found-the-pool-empty": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Acquisitions that found the pool empty",
+            "description": ""
+          },
+          "plugin": {
+            "kind": "signoz/TimeSeriesPanel",
+            "spec": {
+              "formatting": {
+                "unit": "none",
+                "decimalPrecision": "2"
+              },
+              "legend": {
+                "position": "bottom"
+              },
+              "visualization": {
+                "fillSpans": false
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "time_series",
+              "spec": {
+                "plugin": {
+                  "kind": "signoz/BuilderQuery",
+                  "spec": {
+                    "name": "A",
+                    "signal": "metrics",
+                    "disabled": false,
+                    "stepInterval": 60,
+                    "aggregations": [
+                      {
+                        "metricName": "db.pool.empty_acquires",
+                        "timeAggregation": "increase",
+                        "spaceAggregation": "sum"
+                      }
+                    ],
+                    "filter": {
+                      "expression": "deployment.environment.name IN $environment"
+                    },
+                    "groupBy": [
+                      {
+                        "name": "service.name"
+                      },
+                      {
+                        "name": "pool"
+                      }
+                    ],
+                    "legend": "{{service.name}} {{pool}}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "redis-memory-used": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Redis memory used",
+            "description": ""
+          },
+          "plugin": {
+            "kind": "signoz/TimeSeriesPanel",
+            "spec": {
+              "formatting": {
+                "unit": "By",
+                "decimalPrecision": "2"
+              },
+              "legend": {
+                "position": "bottom"
+              },
+              "visualization": {
+                "fillSpans": false
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "time_series",
+              "spec": {
+                "plugin": {
+                  "kind": "signoz/CompositeQuery",
+                  "spec": {
+                    "queries": [
+                      {
+                        "type": "builder_query",
+                        "spec": {
+                          "name": "A",
+                          "signal": "metrics",
+                          "disabled": false,
+                          "stepInterval": 60,
+                          "aggregations": [
+                            {
+                              "metricName": "redis.memory.used",
+                              "timeAggregation": "max",
+                              "spaceAggregation": "max"
+                            }
+                          ],
+                          "filter": {
+                            "expression": "deployment.environment.name IN $environment"
+                          },
+                          "legend": "used"
+                        }
+                      },
+                      {
+                        "type": "builder_query",
+                        "spec": {
+                          "name": "B",
+                          "signal": "metrics",
+                          "disabled": false,
+                          "stepInterval": 60,
+                          "aggregations": [
+                            {
+                              "metricName": "redis.maxmemory",
+                              "timeAggregation": "max",
+                              "spaceAggregation": "max"
+                            }
+                          ],
+                          "filter": {
+                            "expression": "deployment.environment.name IN $environment"
+                          },
+                          "legend": "limit"
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "redis-clients": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Redis clients",
+            "description": ""
+          },
+          "plugin": {
+            "kind": "signoz/TimeSeriesPanel",
+            "spec": {
+              "formatting": {
+                "unit": "none",
+                "decimalPrecision": "2"
+              },
+              "legend": {
+                "position": "bottom"
+              },
+              "visualization": {
+                "fillSpans": false
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "time_series",
+              "spec": {
+                "plugin": {
+                  "kind": "signoz/BuilderQuery",
+                  "spec": {
+                    "name": "A",
+                    "signal": "metrics",
+                    "disabled": false,
+                    "stepInterval": 60,
+                    "aggregations": [
+                      {
+                        "metricName": "redis.clients.connected",
+                        "timeAggregation": "max",
+                        "spaceAggregation": "max"
+                      }
+                    ],
+                    "filter": {
+                      "expression": "deployment.environment.name IN $environment"
+                    },
+                    "legend": "connected"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "redis-commands-per-second": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Redis commands per second",
+            "description": ""
+          },
+          "plugin": {
+            "kind": "signoz/TimeSeriesPanel",
+            "spec": {
+              "formatting": {
+                "unit": "ops",
+                "decimalPrecision": "2"
+              },
+              "legend": {
+                "position": "bottom"
+              },
+              "visualization": {
+                "fillSpans": false
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "time_series",
+              "spec": {
+                "plugin": {
+                  "kind": "signoz/BuilderQuery",
+                  "spec": {
+                    "name": "A",
+                    "signal": "metrics",
+                    "disabled": false,
+                    "stepInterval": 60,
+                    "aggregations": [
+                      {
+                        "metricName": "redis.commands",
+                        "timeAggregation": "avg",
+                        "spaceAggregation": "max"
+                      }
+                    ],
+                    "filter": {
+                      "expression": "deployment.environment.name IN $environment"
+                    },
+                    "legend": "commands"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "redis-evictions-and-refused-connections": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Redis evictions and refused connections",
+            "description": ""
+          },
+          "plugin": {
+            "kind": "signoz/TimeSeriesPanel",
+            "spec": {
+              "formatting": {
+                "unit": "none",
+                "decimalPrecision": "2"
+              },
+              "legend": {
+                "position": "bottom"
+              },
+              "visualization": {
+                "fillSpans": false
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "time_series",
+              "spec": {
+                "plugin": {
+                  "kind": "signoz/CompositeQuery",
+                  "spec": {
+                    "queries": [
+                      {
+                        "type": "builder_query",
+                        "spec": {
+                          "name": "A",
+                          "signal": "metrics",
+                          "disabled": false,
+                          "stepInterval": 60,
+                          "aggregations": [
+                            {
+                              "metricName": "redis.keys.evicted",
+                              "timeAggregation": "increase",
+                              "spaceAggregation": "sum"
+                            }
+                          ],
+                          "filter": {
+                            "expression": "deployment.environment.name IN $environment"
+                          },
+                          "legend": "evicted keys"
+                        }
+                      },
+                      {
+                        "type": "builder_query",
+                        "spec": {
+                          "name": "B",
+                          "signal": "metrics",
+                          "disabled": false,
+                          "stepInterval": 60,
+                          "aggregations": [
+                            {
+                              "metricName": "redis.connections.rejected",
+                              "timeAggregation": "increase",
+                              "spaceAggregation": "sum"
+                            }
+                          ],
+                          "filter": {
+                            "expression": "deployment.environment.name IN $environment"
+                          },
+                          "legend": "refused connections"
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "redis-request-p95-seen-by-services": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Redis request p95 seen by services",
+            "description": ""
+          },
+          "plugin": {
+            "kind": "signoz/TimeSeriesPanel",
+            "spec": {
+              "formatting": {
+                "unit": "s",
+                "decimalPrecision": "2"
+              },
+              "legend": {
+                "position": "bottom"
+              },
+              "visualization": {
+                "fillSpans": false
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "time_series",
+              "spec": {
+                "plugin": {
+                  "kind": "signoz/BuilderQuery",
+                  "spec": {
+                    "name": "A",
+                    "signal": "metrics",
+                    "disabled": false,
+                    "stepInterval": 60,
+                    "aggregations": [
+                      {
+                        "metricName": "redis.client.request.duration.bucket",
+                        "timeAggregation": "rate",
+                        "spaceAggregation": "p95"
+                      }
+                    ],
+                    "filter": {
+                      "expression": "deployment.environment.name IN $environment"
+                    },
+                    "groupBy": [
+                      {
+                        "name": "service.name"
+                      }
+                    ],
+                    "legend": "{{service.name}}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "rabbitmq-backlog": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "RabbitMQ backlog",
+            "description": ""
+          },
+          "plugin": {
+            "kind": "signoz/TimeSeriesPanel",
+            "spec": {
+              "formatting": {
+                "unit": "none",
+                "decimalPrecision": "2"
+              },
+              "legend": {
+                "position": "bottom"
+              },
+              "visualization": {
+                "fillSpans": false
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "time_series",
+              "spec": {
+                "plugin": {
+                  "kind": "signoz/BuilderQuery",
+                  "spec": {
+                    "name": "A",
+                    "signal": "metrics",
+                    "disabled": false,
+                    "stepInterval": 60,
+                    "aggregations": [
+                      {
+                        "metricName": "rabbitmq.message.current",
+                        "timeAggregation": "max",
+                        "spaceAggregation": "sum"
+                      }
+                    ],
+                    "filter": {
+                      "expression": "deployment.environment.name IN $environment"
+                    },
+                    "groupBy": [
+                      {
+                        "name": "rabbitmq.queue.name"
+                      },
+                      {
+                        "name": "state"
+                      }
+                    ],
+                    "legend": "{{rabbitmq.queue.name}} {{state}}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "rabbitmq-consumers": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "RabbitMQ consumers",
+            "description": ""
+          },
+          "plugin": {
+            "kind": "signoz/TimeSeriesPanel",
+            "spec": {
+              "formatting": {
+                "unit": "none",
+                "decimalPrecision": "2"
+              },
+              "legend": {
+                "position": "bottom"
+              },
+              "visualization": {
+                "fillSpans": false
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "time_series",
+              "spec": {
+                "plugin": {
+                  "kind": "signoz/BuilderQuery",
+                  "spec": {
+                    "name": "A",
+                    "signal": "metrics",
+                    "disabled": false,
+                    "stepInterval": 60,
+                    "aggregations": [
+                      {
+                        "metricName": "rabbitmq.consumer.count",
+                        "timeAggregation": "max",
+                        "spaceAggregation": "sum"
+                      }
+                    ],
+                    "filter": {
+                      "expression": "deployment.environment.name IN $environment"
+                    },
+                    "groupBy": [
+                      {
+                        "name": "rabbitmq.queue.name"
+                      }
+                    ],
+                    "legend": "{{rabbitmq.queue.name}}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "rabbitmq-node-memory": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "RabbitMQ node memory",
+            "description": ""
+          },
+          "plugin": {
+            "kind": "signoz/TimeSeriesPanel",
+            "spec": {
+              "formatting": {
+                "unit": "By",
+                "decimalPrecision": "2"
+              },
+              "legend": {
+                "position": "bottom"
+              },
+              "visualization": {
+                "fillSpans": false
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "time_series",
+              "spec": {
+                "plugin": {
+                  "kind": "signoz/CompositeQuery",
+                  "spec": {
+                    "queries": [
+                      {
+                        "type": "builder_query",
+                        "spec": {
+                          "name": "A",
+                          "signal": "metrics",
+                          "disabled": false,
+                          "stepInterval": 60,
+                          "aggregations": [
+                            {
+                              "metricName": "rabbitmq.node.mem_used",
+                              "timeAggregation": "max",
+                              "spaceAggregation": "max"
+                            }
+                          ],
+                          "filter": {
+                            "expression": "deployment.environment.name IN $environment"
+                          },
+                          "legend": "used"
+                        }
+                      },
+                      {
+                        "type": "builder_query",
+                        "spec": {
+                          "name": "B",
+                          "signal": "metrics",
+                          "disabled": false,
+                          "stepInterval": 60,
+                          "aggregations": [
+                            {
+                              "metricName": "rabbitmq.node.mem_limit",
+                              "timeAggregation": "max",
+                              "spaceAggregation": "max"
+                            }
+                          ],
+                          "filter": {
+                            "expression": "deployment.environment.name IN $environment"
+                          },
+                          "legend": "alarm limit"
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "rabbitmq-memory-and-disk-alarms": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "RabbitMQ memory and disk alarms",
+            "description": ""
+          },
+          "plugin": {
+            "kind": "signoz/TimeSeriesPanel",
+            "spec": {
+              "formatting": {
+                "unit": "none",
+                "decimalPrecision": "2"
+              },
+              "legend": {
+                "position": "bottom"
+              },
+              "visualization": {
+                "fillSpans": false
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "time_series",
+              "spec": {
+                "plugin": {
+                  "kind": "signoz/CompositeQuery",
+                  "spec": {
+                    "queries": [
+                      {
+                        "type": "builder_query",
+                        "spec": {
+                          "name": "A",
+                          "signal": "metrics",
+                          "disabled": false,
+                          "stepInterval": 60,
+                          "aggregations": [
+                            {
+                              "metricName": "rabbitmq.node.mem_alarm",
+                              "timeAggregation": "max",
+                              "spaceAggregation": "max"
+                            }
+                          ],
+                          "filter": {
+                            "expression": "deployment.environment.name IN $environment"
+                          },
+                          "legend": "memory alarm"
+                        }
+                      },
+                      {
+                        "type": "builder_query",
+                        "spec": {
+                          "name": "B",
+                          "signal": "metrics",
+                          "disabled": false,
+                          "stepInterval": 60,
+                          "aggregations": [
+                            {
+                              "metricName": "rabbitmq.node.disk_free_alarm",
+                              "timeAggregation": "max",
+                              "spaceAggregation": "max"
+                            }
+                          ],
+                          "filter": {
+                            "expression": "deployment.environment.name IN $environment"
+                          },
+                          "legend": "disk alarm"
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "oldest-unpublished-event": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Oldest unpublished event",
+            "description": ""
+          },
+          "plugin": {
+            "kind": "signoz/TimeSeriesPanel",
+            "spec": {
+              "formatting": {
+                "unit": "s",
+                "decimalPrecision": "2"
+              },
+              "legend": {
+                "position": "bottom"
+              },
+              "visualization": {
+                "fillSpans": false
+              },
+              "thresholds": [
+                {
+                  "value": 60,
+                  "unit": "s",
+                  "color": "#f1575f",
+                  "label": "alert"
+                }
+              ]
+            }
+          },
+          "queries": [
+            {
+              "kind": "time_series",
+              "spec": {
+                "plugin": {
+                  "kind": "signoz/CompositeQuery",
+                  "spec": {
+                    "queries": [
+                      {
+                        "type": "builder_query",
+                        "spec": {
+                          "name": "A",
+                          "signal": "metrics",
+                          "disabled": false,
+                          "stepInterval": 60,
+                          "aggregations": [
+                            {
+                              "metricName": "inventory.outbox.oldest_unpublished_age",
+                              "timeAggregation": "max",
+                              "spaceAggregation": "max"
+                            }
+                          ],
+                          "filter": {
+                            "expression": "deployment.environment.name IN $environment"
+                          },
+                          "legend": "inventory"
+                        }
+                      },
+                      {
+                        "type": "builder_query",
+                        "spec": {
+                          "name": "B",
+                          "signal": "metrics",
+                          "disabled": false,
+                          "stepInterval": 60,
+                          "aggregations": [
+                            {
+                              "metricName": "catalog.outbox.oldest_unpublished_age",
+                              "timeAggregation": "max",
+                              "spaceAggregation": "max"
+                            }
+                          ],
+                          "filter": {
+                            "expression": "deployment.environment.name IN $environment"
+                          },
+                          "legend": "catalog"
+                        }
+                      },
+                      {
+                        "type": "builder_query",
+                        "spec": {
+                          "name": "C",
+                          "signal": "metrics",
+                          "disabled": false,
+                          "stepInterval": 60,
+                          "aggregations": [
+                            {
+                              "metricName": "checkout.outbox.oldest_unpublished_age",
+                              "timeAggregation": "max",
+                              "spaceAggregation": "max"
+                            }
+                          ],
+                          "filter": {
+                            "expression": "deployment.environment.name IN $environment"
+                          },
+                          "legend": "checkout"
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "outbox-publications": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Outbox publications",
+            "description": ""
+          },
+          "plugin": {
+            "kind": "signoz/TimeSeriesPanel",
+            "spec": {
+              "formatting": {
+                "unit": "none",
+                "decimalPrecision": "2"
+              },
+              "legend": {
+                "position": "bottom"
+              },
+              "visualization": {
+                "fillSpans": false
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "time_series",
+              "spec": {
+                "plugin": {
+                  "kind": "signoz/BuilderQuery",
+                  "spec": {
+                    "name": "A",
+                    "signal": "metrics",
+                    "disabled": false,
+                    "stepInterval": 60,
+                    "aggregations": [
+                      {
+                        "metricName": "outbox.publications",
+                        "timeAggregation": "increase",
+                        "spaceAggregation": "sum"
+                      }
+                    ],
+                    "filter": {
+                      "expression": "deployment.environment.name IN $environment"
+                    },
+                    "groupBy": [
+                      {
+                        "name": "service.name"
+                      },
+                      {
+                        "name": "result"
+                      }
+                    ],
+                    "legend": "{{service.name}} {{result}}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "projector-lag-p95": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Projector lag p95",
+            "description": ""
+          },
+          "plugin": {
+            "kind": "signoz/TimeSeriesPanel",
+            "spec": {
+              "formatting": {
+                "unit": "s",
+                "decimalPrecision": "2"
+              },
+              "legend": {
+                "position": "bottom"
+              },
+              "visualization": {
+                "fillSpans": false
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "time_series",
+              "spec": {
+                "plugin": {
+                  "kind": "signoz/CompositeQuery",
+                  "spec": {
+                    "queries": [
+                      {
+                        "type": "builder_query",
+                        "spec": {
+                          "name": "A",
+                          "signal": "metrics",
+                          "disabled": false,
+                          "stepInterval": 60,
+                          "aggregations": [
+                            {
+                              "metricName": "catalog.projection.lag.bucket",
+                              "timeAggregation": "rate",
+                              "spaceAggregation": "p95"
+                            }
+                          ],
+                          "filter": {
+                            "expression": "deployment.environment.name IN $environment"
+                          },
+                          "legend": "catalog"
+                        }
+                      },
+                      {
+                        "type": "builder_query",
+                        "spec": {
+                          "name": "B",
+                          "signal": "metrics",
+                          "disabled": false,
+                          "stepInterval": 60,
+                          "aggregations": [
+                            {
+                              "metricName": "inventory.product.projection.lag.bucket",
+                              "timeAggregation": "rate",
+                              "spaceAggregation": "p95"
+                            }
+                          ],
+                          "filter": {
+                            "expression": "deployment.environment.name IN $environment"
+                          },
+                          "legend": "inventory"
+                        }
+                      },
+                      {
+                        "type": "builder_query",
+                        "spec": {
+                          "name": "C",
+                          "signal": "metrics",
+                          "disabled": false,
+                          "stepInterval": 60,
+                          "aggregations": [
+                            {
+                              "metricName": "checkout.reservation.projection.lag.bucket",
+                              "timeAggregation": "rate",
+                              "spaceAggregation": "p95"
+                            }
+                          ],
+                          "filter": {
+                            "expression": "deployment.environment.name IN $environment"
+                          },
+                          "legend": "checkout"
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "active-projectors": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Active projectors",
+            "description": "1 for each healthy projector."
+          },
+          "plugin": {
+            "kind": "signoz/TimeSeriesPanel",
+            "spec": {
+              "formatting": {
+                "unit": "none",
+                "decimalPrecision": "2"
+              },
+              "legend": {
+                "position": "bottom"
+              },
+              "visualization": {
+                "fillSpans": false
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "time_series",
+              "spec": {
+                "plugin": {
+                  "kind": "signoz/CompositeQuery",
+                  "spec": {
+                    "queries": [
+                      {
+                        "type": "builder_query",
+                        "spec": {
+                          "name": "A",
+                          "signal": "metrics",
+                          "disabled": false,
+                          "stepInterval": 60,
+                          "aggregations": [
+                            {
+                              "metricName": "catalog.projector.active",
+                              "timeAggregation": "latest",
+                              "spaceAggregation": "sum"
+                            }
+                          ],
+                          "filter": {
+                            "expression": "deployment.environment.name IN $environment"
+                          },
+                          "legend": "catalog"
+                        }
+                      },
+                      {
+                        "type": "builder_query",
+                        "spec": {
+                          "name": "B",
+                          "signal": "metrics",
+                          "disabled": false,
+                          "stepInterval": 60,
+                          "aggregations": [
+                            {
+                              "metricName": "inventory.product.projector.active",
+                              "timeAggregation": "latest",
+                              "spaceAggregation": "sum"
+                            }
+                          ],
+                          "filter": {
+                            "expression": "deployment.environment.name IN $environment"
+                          },
+                          "legend": "inventory.product"
+                        }
+                      },
+                      {
+                        "type": "builder_query",
+                        "spec": {
+                          "name": "C",
+                          "signal": "metrics",
+                          "disabled": false,
+                          "stepInterval": 60,
+                          "aggregations": [
+                            {
+                              "metricName": "checkout.projector.active",
+                              "timeAggregation": "latest",
+                              "spaceAggregation": "sum"
+                            }
+                          ],
+                          "filter": {
+                            "expression": "deployment.environment.name IN $environment"
+                          },
+                          "legend": "checkout"
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "dead-letters": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Dead letters",
+            "description": "Empty until something is dead-lettered."
+          },
+          "plugin": {
+            "kind": "signoz/TimeSeriesPanel",
+            "spec": {
+              "formatting": {
+                "unit": "none",
+                "decimalPrecision": "2"
+              },
+              "legend": {
+                "position": "bottom"
+              },
+              "visualization": {
+                "fillSpans": false
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "time_series",
+              "spec": {
+                "plugin": {
+                  "kind": "signoz/CompositeQuery",
+                  "spec": {
+                    "queries": [
+                      {
+                        "type": "builder_query",
+                        "spec": {
+                          "name": "A",
+                          "signal": "metrics",
+                          "disabled": false,
+                          "stepInterval": 60,
+                          "aggregations": [
+                            {
+                              "metricName": "catalog.projector.dead_letters",
+                              "timeAggregation": "increase",
+                              "spaceAggregation": "sum"
+                            }
+                          ],
+                          "filter": {
+                            "expression": "deployment.environment.name IN $environment"
+                          },
+                          "legend": "catalog projector"
+                        }
+                      },
+                      {
+                        "type": "builder_query",
+                        "spec": {
+                          "name": "B",
+                          "signal": "metrics",
+                          "disabled": false,
+                          "stepInterval": 60,
+                          "aggregations": [
+                            {
+                              "metricName": "inventory.product.projector.dead_letters",
+                              "timeAggregation": "increase",
+                              "spaceAggregation": "sum"
+                            }
+                          ],
+                          "filter": {
+                            "expression": "deployment.environment.name IN $environment"
+                          },
+                          "legend": "inventory.product projector"
+                        }
+                      },
+                      {
+                        "type": "builder_query",
+                        "spec": {
+                          "name": "C",
+                          "signal": "metrics",
+                          "disabled": false,
+                          "stepInterval": 60,
+                          "aggregations": [
+                            {
+                              "metricName": "checkout.projector.dead_letters",
+                              "timeAggregation": "increase",
+                              "spaceAggregation": "sum"
+                            }
+                          ],
+                          "filter": {
+                            "expression": "deployment.environment.name IN $environment"
+                          },
+                          "legend": "checkout projector"
+                        }
+                      },
+                      {
+                        "type": "builder_query",
+                        "spec": {
+                          "name": "D",
+                          "signal": "metrics",
+                          "disabled": false,
+                          "stepInterval": 60,
+                          "aggregations": [
+                            {
+                              "metricName": "notification.ingested",
+                              "timeAggregation": "increase",
+                              "spaceAggregation": "sum"
+                            }
+                          ],
+                          "filter": {
+                            "expression": "deployment.environment.name IN $environment AND result = 'dead_letter'"
+                          },
+                          "legend": "notification events"
+                        }
+                      },
+                      {
+                        "type": "builder_query",
+                        "spec": {
+                          "name": "E",
+                          "signal": "metrics",
+                          "disabled": false,
+                          "stepInterval": 60,
+                          "aggregations": [
+                            {
+                              "metricName": "notification.deliveries",
+                              "timeAggregation": "increase",
+                              "spaceAggregation": "sum"
+                            }
+                          ],
+                          "filter": {
+                            "expression": "deployment.environment.name IN $environment AND result = 'dead_letter'"
+                          },
+                          "legend": "notification deliveries"
+                        }
+                      },
+                      {
+                        "type": "builder_query",
+                        "spec": {
+                          "name": "F",
+                          "signal": "metrics",
+                          "disabled": false,
+                          "stepInterval": 60,
+                          "aggregations": [
+                            {
+                              "metricName": "checkout.webhook.processing.duration.count",
+                              "timeAggregation": "increase",
+                              "spaceAggregation": "sum"
+                            }
+                          ],
+                          "filter": {
+                            "expression": "deployment.environment.name IN $environment AND result = 'dead_letter'"
+                          },
+                          "legend": "payment webhooks"
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "collector-export-failures": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Collector export failures",
+            "description": "Empty while every export succeeds."
+          },
+          "plugin": {
+            "kind": "signoz/TimeSeriesPanel",
+            "spec": {
+              "formatting": {
+                "unit": "none",
+                "decimalPrecision": "2"
+              },
+              "legend": {
+                "position": "bottom"
+              },
+              "visualization": {
+                "fillSpans": false
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "time_series",
+              "spec": {
+                "plugin": {
+                  "kind": "signoz/CompositeQuery",
+                  "spec": {
+                    "queries": [
+                      {
+                        "type": "builder_query",
+                        "spec": {
+                          "name": "A",
+                          "signal": "metrics",
+                          "disabled": false,
+                          "stepInterval": 60,
+                          "aggregations": [
+                            {
+                              "metricName": "otelcol_exporter_send_failed_spans",
+                              "timeAggregation": "increase",
+                              "spaceAggregation": "sum"
+                            }
+                          ],
+                          "filter": {
+                            "expression": "deployment.environment.name IN $environment"
+                          },
+                          "legend": "spans"
+                        }
+                      },
+                      {
+                        "type": "builder_query",
+                        "spec": {
+                          "name": "B",
+                          "signal": "metrics",
+                          "disabled": false,
+                          "stepInterval": 60,
+                          "aggregations": [
+                            {
+                              "metricName": "otelcol_exporter_send_failed_metric_points",
+                              "timeAggregation": "increase",
+                              "spaceAggregation": "sum"
+                            }
+                          ],
+                          "filter": {
+                            "expression": "deployment.environment.name IN $environment"
+                          },
+                          "legend": "metric points"
+                        }
+                      },
+                      {
+                        "type": "builder_query",
+                        "spec": {
+                          "name": "C",
+                          "signal": "metrics",
+                          "disabled": false,
+                          "stepInterval": 60,
+                          "aggregations": [
+                            {
+                              "metricName": "otelcol_exporter_send_failed_log_records",
+                              "timeAggregation": "increase",
+                              "spaceAggregation": "sum"
+                            }
+                          ],
+                          "filter": {
+                            "expression": "deployment.environment.name IN $environment"
+                          },
+                          "legend": "log records"
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "collector-drops-and-refusals": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Collector drops and refusals",
+            "description": "Empty while nothing is dropped."
+          },
+          "plugin": {
+            "kind": "signoz/TimeSeriesPanel",
+            "spec": {
+              "formatting": {
+                "unit": "none",
+                "decimalPrecision": "2"
+              },
+              "legend": {
+                "position": "bottom"
+              },
+              "visualization": {
+                "fillSpans": false
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "time_series",
+              "spec": {
+                "plugin": {
+                  "kind": "signoz/CompositeQuery",
+                  "spec": {
+                    "queries": [
+                      {
+                        "type": "builder_query",
+                        "spec": {
+                          "name": "A",
+                          "signal": "metrics",
+                          "disabled": false,
+                          "stepInterval": 60,
+                          "aggregations": [
+                            {
+                              "metricName": "otelcol_exporter_enqueue_failed_spans",
+                              "timeAggregation": "increase",
+                              "spaceAggregation": "sum"
+                            }
+                          ],
+                          "filter": {
+                            "expression": "deployment.environment.name IN $environment"
+                          },
+                          "legend": "spans not queued"
+                        }
+                      },
+                      {
+                        "type": "builder_query",
+                        "spec": {
+                          "name": "B",
+                          "signal": "metrics",
+                          "disabled": false,
+                          "stepInterval": 60,
+                          "aggregations": [
+                            {
+                              "metricName": "otelcol_exporter_enqueue_failed_metric_points",
+                              "timeAggregation": "increase",
+                              "spaceAggregation": "sum"
+                            }
+                          ],
+                          "filter": {
+                            "expression": "deployment.environment.name IN $environment"
+                          },
+                          "legend": "metric points not queued"
+                        }
+                      },
+                      {
+                        "type": "builder_query",
+                        "spec": {
+                          "name": "C",
+                          "signal": "metrics",
+                          "disabled": false,
+                          "stepInterval": 60,
+                          "aggregations": [
+                            {
+                              "metricName": "otelcol_exporter_enqueue_failed_log_records",
+                              "timeAggregation": "increase",
+                              "spaceAggregation": "sum"
+                            }
+                          ],
+                          "filter": {
+                            "expression": "deployment.environment.name IN $environment"
+                          },
+                          "legend": "log records not queued"
+                        }
+                      },
+                      {
+                        "type": "builder_query",
+                        "spec": {
+                          "name": "D",
+                          "signal": "metrics",
+                          "disabled": false,
+                          "stepInterval": 60,
+                          "aggregations": [
+                            {
+                              "metricName": "otelcol_receiver_refused_spans",
+                              "timeAggregation": "increase",
+                              "spaceAggregation": "sum"
+                            }
+                          ],
+                          "filter": {
+                            "expression": "deployment.environment.name IN $environment"
+                          },
+                          "legend": "spans refused"
+                        }
+                      },
+                      {
+                        "type": "builder_query",
+                        "spec": {
+                          "name": "E",
+                          "signal": "metrics",
+                          "disabled": false,
+                          "stepInterval": 60,
+                          "aggregations": [
+                            {
+                              "metricName": "otelcol_receiver_refused_metric_points",
+                              "timeAggregation": "increase",
+                              "spaceAggregation": "sum"
+                            }
+                          ],
+                          "filter": {
+                            "expression": "deployment.environment.name IN $environment"
+                          },
+                          "legend": "metric points refused"
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "collector-queue-used": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Collector queue used",
+            "description": ""
+          },
+          "plugin": {
+            "kind": "signoz/TimeSeriesPanel",
+            "spec": {
+              "formatting": {
+                "unit": "percent",
+                "decimalPrecision": "2"
+              },
+              "legend": {
+                "position": "bottom"
+              },
+              "visualization": {
+                "fillSpans": false
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "time_series",
+              "spec": {
+                "plugin": {
+                  "kind": "signoz/CompositeQuery",
+                  "spec": {
+                    "queries": [
+                      {
+                        "type": "builder_query",
+                        "spec": {
+                          "name": "A",
+                          "signal": "metrics",
+                          "disabled": true,
+                          "stepInterval": 60,
+                          "aggregations": [
+                            {
+                              "metricName": "otelcol_exporter_queue_size",
+                              "timeAggregation": "max",
+                              "spaceAggregation": "max"
+                            }
+                          ],
+                          "filter": {
+                            "expression": "deployment.environment.name IN $environment"
+                          },
+                          "groupBy": [
+                            {
+                              "name": "data_type"
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "type": "builder_query",
+                        "spec": {
+                          "name": "B",
+                          "signal": "metrics",
+                          "disabled": true,
+                          "stepInterval": 60,
+                          "aggregations": [
+                            {
+                              "metricName": "otelcol_exporter_queue_capacity",
+                              "timeAggregation": "max",
+                              "spaceAggregation": "max"
+                            }
+                          ],
+                          "filter": {
+                            "expression": "deployment.environment.name IN $environment"
+                          },
+                          "groupBy": [
+                            {
+                              "name": "data_type"
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "type": "builder_formula",
+                        "spec": {
+                          "name": "F1",
+                          "expression": "A * 100 / B",
+                          "legend": "{{data_type}}"
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "log-records-suppressed-during-storms": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Log records suppressed during storms",
+            "description": "Empty until repeated errors are bounded."
+          },
+          "plugin": {
+            "kind": "signoz/TimeSeriesPanel",
+            "spec": {
+              "formatting": {
+                "unit": "none",
+                "decimalPrecision": "2"
+              },
+              "legend": {
+                "position": "bottom"
+              },
+              "visualization": {
+                "fillSpans": false
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "time_series",
+              "spec": {
+                "plugin": {
+                  "kind": "signoz/BuilderQuery",
+                  "spec": {
+                    "name": "A",
+                    "signal": "metrics",
+                    "disabled": false,
+                    "stepInterval": 60,
+                    "aggregations": [
+                      {
+                        "metricName": "blinkut.collector.suppressed_log_records",
+                        "timeAggregation": "increase",
+                        "spaceAggregation": "sum"
+                      }
+                    ],
+                    "filter": {
+                      "expression": "deployment.environment.name IN $environment"
+                    },
+                    "legend": "suppressed"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "layouts": [
+      {
+        "kind": "Grid",
+        "spec": {
+          "display": {
+            "title": "Host",
+            "collapse": {
+              "open": true
+            }
+          },
+          "items": [
+            {
+              "x": 0,
+              "y": 0,
+              "width": 6,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/host-cpu-used"
+              }
+            },
+            {
+              "x": 6,
+              "y": 0,
+              "width": 6,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/host-memory-used"
+              }
+            },
+            {
+              "x": 0,
+              "y": 6,
+              "width": 6,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/filesystem-used"
+              }
+            },
+            {
+              "x": 6,
+              "y": 6,
+              "width": 6,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/load-average-1-minute"
+              }
+            },
+            {
+              "x": 0,
+              "y": 12,
+              "width": 6,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/disk-i-o"
+              }
+            },
+            {
+              "x": 6,
+              "y": 12,
+              "width": 6,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/network-i-o"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "kind": "Grid",
+        "spec": {
+          "display": {
+            "title": "PostgreSQL and connection pools",
+            "collapse": {
+              "open": true
+            }
+          },
+          "items": [
+            {
+              "x": 0,
+              "y": 0,
+              "width": 6,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/postgresql-connections"
+              }
+            },
+            {
+              "x": 6,
+              "y": 0,
+              "width": 6,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/postgresql-transactions-per-second"
+              }
+            },
+            {
+              "x": 0,
+              "y": 6,
+              "width": 6,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/postgresql-locks-by-mode"
+              }
+            },
+            {
+              "x": 6,
+              "y": 6,
+              "width": 6,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/postgresql-deadlocks"
+              }
+            },
+            {
+              "x": 0,
+              "y": 12,
+              "width": 6,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/database-size"
+              }
+            },
+            {
+              "x": 6,
+              "y": 12,
+              "width": 6,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/connection-pool-used"
+              }
+            },
+            {
+              "x": 0,
+              "y": 18,
+              "width": 6,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/mean-wait-to-get-a-connection"
+              }
+            },
+            {
+              "x": 6,
+              "y": 18,
+              "width": 6,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/acquisitions-that-found-the-pool-empty"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "kind": "Grid",
+        "spec": {
+          "display": {
+            "title": "Redis",
+            "collapse": {
+              "open": true
+            }
+          },
+          "items": [
+            {
+              "x": 0,
+              "y": 0,
+              "width": 6,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/redis-memory-used"
+              }
+            },
+            {
+              "x": 6,
+              "y": 0,
+              "width": 6,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/redis-clients"
+              }
+            },
+            {
+              "x": 0,
+              "y": 6,
+              "width": 6,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/redis-commands-per-second"
+              }
+            },
+            {
+              "x": 6,
+              "y": 6,
+              "width": 6,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/redis-evictions-and-refused-connections"
+              }
+            },
+            {
+              "x": 0,
+              "y": 12,
+              "width": 6,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/redis-request-p95-seen-by-services"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "kind": "Grid",
+        "spec": {
+          "display": {
+            "title": "RabbitMQ and event delivery",
+            "collapse": {
+              "open": true
+            }
+          },
+          "items": [
+            {
+              "x": 0,
+              "y": 0,
+              "width": 6,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/rabbitmq-backlog"
+              }
+            },
+            {
+              "x": 6,
+              "y": 0,
+              "width": 6,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/rabbitmq-consumers"
+              }
+            },
+            {
+              "x": 0,
+              "y": 6,
+              "width": 6,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/rabbitmq-node-memory"
+              }
+            },
+            {
+              "x": 6,
+              "y": 6,
+              "width": 6,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/rabbitmq-memory-and-disk-alarms"
+              }
+            },
+            {
+              "x": 0,
+              "y": 12,
+              "width": 6,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/oldest-unpublished-event"
+              }
+            },
+            {
+              "x": 6,
+              "y": 12,
+              "width": 6,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/outbox-publications"
+              }
+            },
+            {
+              "x": 0,
+              "y": 18,
+              "width": 6,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/projector-lag-p95"
+              }
+            },
+            {
+              "x": 6,
+              "y": 18,
+              "width": 6,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/active-projectors"
+              }
+            },
+            {
+              "x": 0,
+              "y": 24,
+              "width": 6,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/dead-letters"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "kind": "Grid",
+        "spec": {
+          "display": {
+            "title": "Telemetry pipeline",
+            "collapse": {
+              "open": true
+            }
+          },
+          "items": [
+            {
+              "x": 0,
+              "y": 0,
+              "width": 6,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/collector-export-failures"
+              }
+            },
+            {
+              "x": 6,
+              "y": 0,
+              "width": 6,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/collector-drops-and-refusals"
+              }
+            },
+            {
+              "x": 0,
+              "y": 6,
+              "width": 6,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/collector-queue-used"
+              }
+            },
+            {
+              "x": 6,
+              "y": 6,
+              "width": 6,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/log-records-suppressed-during-storms"
+              }
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

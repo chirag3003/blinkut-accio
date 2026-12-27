@@ -1,0 +1,791 @@
+[
+  {
+    "alert": "Inventory stock invariant violated",
+    "alertType": "METRIC_BASED_ALERT",
+    "description": "Inventory found stock and reservations that disagree. Check for oversell before anything else.",
+    "ruleType": "threshold_rule",
+    "schemaVersion": "v2alpha1",
+    "version": "v5",
+    "condition": {
+      "compositeQuery": {
+        "queryType": "builder",
+        "panelType": "graph",
+        "queries": [
+          {
+            "type": "builder_query",
+            "spec": {
+              "name": "A",
+              "signal": "metrics",
+              "disabled": false,
+              "stepInterval": 60,
+              "aggregations": [
+                {
+                  "metricName": "inventory.stock.invariant_violations",
+                  "timeAggregation": "increase",
+                  "spaceAggregation": "sum"
+                }
+              ],
+              "groupBy": [
+                {
+                  "name": "deployment.environment.name"
+                },
+                {
+                  "name": "service.name"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "selectedQueryName": "A",
+      "thresholds": {
+        "kind": "basic",
+        "spec": [
+          {
+            "name": "critical",
+            "op": "above",
+            "matchType": "at_least_once",
+            "target": 0,
+            "targetUnit": "",
+            "channels": [
+              "blinkut-operators"
+            ]
+          }
+        ]
+      }
+    },
+    "evaluation": {
+      "kind": "rolling",
+      "spec": {
+        "evalWindow": "1m",
+        "frequency": "1m0s"
+      }
+    },
+    "notificationSettings": {
+      "groupBy": [
+        "deployment.environment.name",
+        "service.name"
+      ],
+      "renotify": {
+        "enabled": true,
+        "interval": "15m",
+        "alertStates": [
+          "firing"
+        ]
+      }
+    },
+    "labels": {
+      "project": "blinkut",
+      "severity": "critical"
+    },
+    "annotations": {
+      "summary": "Inventory stock invariant violated in {{$deployment.environment.name}} {{$service.name}}: {{$value}}, threshold {{$threshold}}",
+      "description": "Inventory found stock and reservations that disagree. Check for oversell before anything else.",
+      "dashboard": "__SIGNOZ_URL__/dashboard/__DASHBOARD:blinkut-flash-sale-overview__",
+      "service": "{{$service.name}}",
+      "observed": "{{$value}}",
+      "threshold": "above {{$threshold}}"
+    }
+  },
+  {
+    "alert": "Checkout 5xx rate above 5%",
+    "alertType": "METRIC_BASED_ALERT",
+    "description": "More than 5% of Gateway checkout responses are 5xx, counted once the traffic floor is met.",
+    "ruleType": "threshold_rule",
+    "schemaVersion": "v2alpha1",
+    "version": "v5",
+    "condition": {
+      "compositeQuery": {
+        "queryType": "builder",
+        "panelType": "graph",
+        "queries": [
+          {
+            "type": "builder_query",
+            "spec": {
+              "name": "A",
+              "signal": "metrics",
+              "disabled": true,
+              "stepInterval": 60,
+              "aggregations": [
+                {
+                  "metricName": "http.server.request.duration.count",
+                  "timeAggregation": "increase",
+                  "spaceAggregation": "sum"
+                }
+              ],
+              "filter": {
+                "expression": "service.name = 'gateway' AND http.route IN ('/api/checkout', '/api/orders/:id') AND http.response.status_code >= 500"
+              },
+              "groupBy": [
+                {
+                  "name": "deployment.environment.name"
+                }
+              ]
+            }
+          },
+          {
+            "type": "builder_query",
+            "spec": {
+              "name": "B",
+              "signal": "metrics",
+              "disabled": true,
+              "stepInterval": 60,
+              "aggregations": [
+                {
+                  "metricName": "http.server.request.duration.count",
+                  "timeAggregation": "increase",
+                  "spaceAggregation": "sum"
+                }
+              ],
+              "filter": {
+                "expression": "service.name = 'gateway' AND http.route IN ('/api/checkout', '/api/orders/:id')"
+              },
+              "groupBy": [
+                {
+                  "name": "deployment.environment.name"
+                }
+              ]
+            }
+          },
+          {
+            "type": "builder_formula",
+            "spec": {
+              "name": "F1",
+              "expression": "B >= __TRAFFIC_FLOOR__ ? A * 100 / B : 0",
+              "disabled": false
+            }
+          }
+        ],
+        "unit": "percent"
+      },
+      "selectedQueryName": "F1",
+      "thresholds": {
+        "kind": "basic",
+        "spec": [
+          {
+            "name": "critical",
+            "op": "above",
+            "matchType": "all_the_times",
+            "target": 5,
+            "targetUnit": "percent",
+            "channels": [
+              "blinkut-operators"
+            ]
+          }
+        ]
+      }
+    },
+    "evaluation": {
+      "kind": "rolling",
+      "spec": {
+        "evalWindow": "1m",
+        "frequency": "1m0s"
+      }
+    },
+    "notificationSettings": {
+      "groupBy": [
+        "deployment.environment.name"
+      ],
+      "renotify": {
+        "enabled": true,
+        "interval": "15m",
+        "alertStates": [
+          "firing"
+        ]
+      }
+    },
+    "labels": {
+      "project": "blinkut",
+      "severity": "critical"
+    },
+    "annotations": {
+      "summary": "Checkout 5xx rate above 5% in {{$deployment.environment.name}}: {{$value}}, threshold {{$threshold}}",
+      "description": "More than 5% of Gateway checkout responses are 5xx, counted once the traffic floor is met.",
+      "dashboard": "__SIGNOZ_URL__/dashboard/__DASHBOARD:blinkut-service-reliability__",
+      "service": "checkout",
+      "observed": "{{$value}}",
+      "threshold": "above {{$threshold}}"
+    }
+  },
+  {
+    "alert": "Reservation 5xx rate above 5%",
+    "alertType": "METRIC_BASED_ALERT",
+    "description": "More than 5% of Gateway reservation responses are 5xx, counted once the traffic floor is met.",
+    "ruleType": "threshold_rule",
+    "schemaVersion": "v2alpha1",
+    "version": "v5",
+    "condition": {
+      "compositeQuery": {
+        "queryType": "builder",
+        "panelType": "graph",
+        "queries": [
+          {
+            "type": "builder_query",
+            "spec": {
+              "name": "A",
+              "signal": "metrics",
+              "disabled": true,
+              "stepInterval": 60,
+              "aggregations": [
+                {
+                  "metricName": "http.server.request.duration.count",
+                  "timeAggregation": "increase",
+                  "spaceAggregation": "sum"
+                }
+              ],
+              "filter": {
+                "expression": "service.name = 'gateway' AND http.route IN ('/api/cart/reserve', '/api/cart/revalidate', '/api/cart/reservations/:id') AND http.response.status_code >= 500"
+              },
+              "groupBy": [
+                {
+                  "name": "deployment.environment.name"
+                }
+              ]
+            }
+          },
+          {
+            "type": "builder_query",
+            "spec": {
+              "name": "B",
+              "signal": "metrics",
+              "disabled": true,
+              "stepInterval": 60,
+              "aggregations": [
+                {
+                  "metricName": "http.server.request.duration.count",
+                  "timeAggregation": "increase",
+                  "spaceAggregation": "sum"
+                }
+              ],
+              "filter": {
+                "expression": "service.name = 'gateway' AND http.route IN ('/api/cart/reserve', '/api/cart/revalidate', '/api/cart/reservations/:id')"
+              },
+              "groupBy": [
+                {
+                  "name": "deployment.environment.name"
+                }
+              ]
+            }
+          },
+          {
+            "type": "builder_formula",
+            "spec": {
+              "name": "F1",
+              "expression": "B >= __TRAFFIC_FLOOR__ ? A * 100 / B : 0",
+              "disabled": false
+            }
+          }
+        ],
+        "unit": "percent"
+      },
+      "selectedQueryName": "F1",
+      "thresholds": {
+        "kind": "basic",
+        "spec": [
+          {
+            "name": "critical",
+            "op": "above",
+            "matchType": "all_the_times",
+            "target": 5,
+            "targetUnit": "percent",
+            "channels": [
+              "blinkut-operators"
+            ]
+          }
+        ]
+      }
+    },
+    "evaluation": {
+      "kind": "rolling",
+      "spec": {
+        "evalWindow": "1m",
+        "frequency": "1m0s"
+      }
+    },
+    "notificationSettings": {
+      "groupBy": [
+        "deployment.environment.name"
+      ],
+      "renotify": {
+        "enabled": true,
+        "interval": "15m",
+        "alertStates": [
+          "firing"
+        ]
+      }
+    },
+    "labels": {
+      "project": "blinkut",
+      "severity": "critical"
+    },
+    "annotations": {
+      "summary": "Reservation 5xx rate above 5% in {{$deployment.environment.name}}: {{$value}}, threshold {{$threshold}}",
+      "description": "More than 5% of Gateway reservation responses are 5xx, counted once the traffic floor is met.",
+      "dashboard": "__SIGNOZ_URL__/dashboard/__DASHBOARD:blinkut-service-reliability__",
+      "service": "inventory",
+      "observed": "{{$value}}",
+      "threshold": "above {{$threshold}}"
+    }
+  },
+  {
+    "alert": "Checkout saga stuck",
+    "alertType": "METRIC_BASED_ALERT",
+    "description": "Checkout work is unresolved past its recovery threshold.",
+    "ruleType": "threshold_rule",
+    "schemaVersion": "v2alpha1",
+    "version": "v5",
+    "condition": {
+      "compositeQuery": {
+        "queryType": "builder",
+        "panelType": "graph",
+        "queries": [
+          {
+            "type": "builder_query",
+            "spec": {
+              "name": "A",
+              "signal": "metrics",
+              "disabled": false,
+              "stepInterval": 60,
+              "aggregations": [
+                {
+                  "metricName": "checkout.stuck_work",
+                  "timeAggregation": "latest",
+                  "spaceAggregation": "max"
+                }
+              ],
+              "filter": {
+                "expression": "kind = 'saga'"
+              },
+              "groupBy": [
+                {
+                  "name": "deployment.environment.name"
+                },
+                {
+                  "name": "service.name"
+                },
+                {
+                  "name": "kind"
+                }
+              ]
+            }
+          }
+        ]
+      },
+      "selectedQueryName": "A",
+      "thresholds": {
+        "kind": "basic",
+        "spec": [
+          {
+            "name": "critical",
+            "op": "above",
+            "matchType": "all_the_times",
+            "target": 0,
+            "targetUnit": "",
+            "channels": [
+              "blinkut-operators"
+            ]
+          }
+        ]
+      }
+    },
+    "evaluation": {
+      "kind": "rolling",
+      "spec": {
+        "evalWindow": "1m",
+        "frequency": "1m0s"
+      }
+    },
+    "notificationSettings": {
+      "groupBy": [
+        "deployment.environment.name",
+        "service.name",
+        "kind"
+      ],
+      "renotify": {
+        "enabled": true,
+        "interval": "15m",
+        "alertStates": [
+          "firing"
+        ]
+      }
+    },
+    "labels": {
+      "project": "blinkut",
+      "severity": "critical"
+    },
+    "annotations": {
+      "summary": "Checkout saga stuck in {{$deployment.environment.name}} {{$service.name}} {{$kind}}: {{$value}}, threshold {{$threshold}}",
+      "description": "Checkout work is unresolved past its recovery threshold.",
+      "dashboard": "__SIGNOZ_URL__/dashboard/__DASHBOARD:blinkut-checkout-health__",
+      "service": "{{$service.name}}",
+      "observed": "{{$value}}",
+      "threshold": "above {{$threshold}}",
+      "detail": "kind {{$kind}}"
+    }
+  },
+  {
+    "alert": "Inventory events unpublished for over 60 s",
+    "alertType": "METRIC_BASED_ALERT",
+    "description": "The oldest event in the Inventory outbox has waited too long to reach RabbitMQ.",
+    "ruleType": "threshold_rule",
+    "schemaVersion": "v2alpha1",
+    "version": "v5",
+    "condition": {
+      "compositeQuery": {
+        "queryType": "builder",
+        "panelType": "graph",
+        "queries": [
+          {
+            "type": "builder_query",
+            "spec": {
+              "name": "A",
+              "signal": "metrics",
+              "disabled": false,
+              "stepInterval": 60,
+              "aggregations": [
+                {
+                  "metricName": "inventory.outbox.oldest_unpublished_age",
+                  "timeAggregation": "latest",
+                  "spaceAggregation": "max"
+                }
+              ],
+              "groupBy": [
+                {
+                  "name": "deployment.environment.name"
+                },
+                {
+                  "name": "service.name"
+                }
+              ]
+            }
+          }
+        ],
+        "unit": "s"
+      },
+      "selectedQueryName": "A",
+      "thresholds": {
+        "kind": "basic",
+        "spec": [
+          {
+            "name": "critical",
+            "op": "above",
+            "matchType": "all_the_times",
+            "target": 60,
+            "targetUnit": "s",
+            "channels": [
+              "blinkut-operators"
+            ]
+          }
+        ]
+      }
+    },
+    "evaluation": {
+      "kind": "rolling",
+      "spec": {
+        "evalWindow": "1m",
+        "frequency": "1m0s"
+      }
+    },
+    "notificationSettings": {
+      "groupBy": [
+        "deployment.environment.name",
+        "service.name"
+      ],
+      "renotify": {
+        "enabled": true,
+        "interval": "15m",
+        "alertStates": [
+          "firing"
+        ]
+      }
+    },
+    "labels": {
+      "project": "blinkut",
+      "severity": "critical"
+    },
+    "annotations": {
+      "summary": "Inventory events unpublished for over 60 s in {{$deployment.environment.name}} {{$service.name}}: {{$value}}, threshold {{$threshold}}",
+      "description": "The oldest event in the Inventory outbox has waited too long to reach RabbitMQ.",
+      "dashboard": "__SIGNOZ_URL__/dashboard/__DASHBOARD:blinkut-infrastructure__",
+      "service": "{{$service.name}}",
+      "observed": "{{$value}}",
+      "threshold": "above {{$threshold}}"
+    }
+  },
+  {
+    "alert": "Catalog events unpublished for over 60 s",
+    "alertType": "METRIC_BASED_ALERT",
+    "description": "The oldest event in the Catalog outbox has waited too long to reach RabbitMQ.",
+    "ruleType": "threshold_rule",
+    "schemaVersion": "v2alpha1",
+    "version": "v5",
+    "condition": {
+      "compositeQuery": {
+        "queryType": "builder",
+        "panelType": "graph",
+        "queries": [
+          {
+            "type": "builder_query",
+            "spec": {
+              "name": "A",
+              "signal": "metrics",
+              "disabled": false,
+              "stepInterval": 60,
+              "aggregations": [
+                {
+                  "metricName": "catalog.outbox.oldest_unpublished_age",
+                  "timeAggregation": "latest",
+                  "spaceAggregation": "max"
+                }
+              ],
+              "groupBy": [
+                {
+                  "name": "deployment.environment.name"
+                },
+                {
+                  "name": "service.name"
+                }
+              ]
+            }
+          }
+        ],
+        "unit": "s"
+      },
+      "selectedQueryName": "A",
+      "thresholds": {
+        "kind": "basic",
+        "spec": [
+          {
+            "name": "critical",
+            "op": "above",
+            "matchType": "all_the_times",
+            "target": 60,
+            "targetUnit": "s",
+            "channels": [
+              "blinkut-operators"
+            ]
+          }
+        ]
+      }
+    },
+    "evaluation": {
+      "kind": "rolling",
+      "spec": {
+        "evalWindow": "1m",
+        "frequency": "1m0s"
+      }
+    },
+    "notificationSettings": {
+      "groupBy": [
+        "deployment.environment.name",
+        "service.name"
+      ],
+      "renotify": {
+        "enabled": true,
+        "interval": "15m",
+        "alertStates": [
+          "firing"
+        ]
+      }
+    },
+    "labels": {
+      "project": "blinkut",
+      "severity": "critical"
+    },
+    "annotations": {
+      "summary": "Catalog events unpublished for over 60 s in {{$deployment.environment.name}} {{$service.name}}: {{$value}}, threshold {{$threshold}}",
+      "description": "The oldest event in the Catalog outbox has waited too long to reach RabbitMQ.",
+      "dashboard": "__SIGNOZ_URL__/dashboard/__DASHBOARD:blinkut-infrastructure__",
+      "service": "{{$service.name}}",
+      "observed": "{{$value}}",
+      "threshold": "above {{$threshold}}"
+    }
+  },
+  {
+    "alert": "Checkout events unpublished for over 60 s",
+    "alertType": "METRIC_BASED_ALERT",
+    "description": "The oldest event in the Checkout outbox has waited too long to reach RabbitMQ.",
+    "ruleType": "threshold_rule",
+    "schemaVersion": "v2alpha1",
+    "version": "v5",
+    "condition": {
+      "compositeQuery": {
+        "queryType": "builder",
+        "panelType": "graph",
+        "queries": [
+          {
+            "type": "builder_query",
+            "spec": {
+              "name": "A",
+              "signal": "metrics",
+              "disabled": false,
+              "stepInterval": 60,
+              "aggregations": [
+                {
+                  "metricName": "checkout.outbox.oldest_unpublished_age",
+                  "timeAggregation": "latest",
+                  "spaceAggregation": "max"
+                }
+              ],
+              "groupBy": [
+                {
+                  "name": "deployment.environment.name"
+                },
+                {
+                  "name": "service.name"
+                }
+              ]
+            }
+          }
+        ],
+        "unit": "s"
+      },
+      "selectedQueryName": "A",
+      "thresholds": {
+        "kind": "basic",
+        "spec": [
+          {
+            "name": "critical",
+            "op": "above",
+            "matchType": "all_the_times",
+            "target": 60,
+            "targetUnit": "s",
+            "channels": [
+              "blinkut-operators"
+            ]
+          }
+        ]
+      }
+    },
+    "evaluation": {
+      "kind": "rolling",
+      "spec": {
+        "evalWindow": "1m",
+        "frequency": "1m0s"
+      }
+    },
+    "notificationSettings": {
+      "groupBy": [
+        "deployment.environment.name",
+        "service.name"
+      ],
+      "renotify": {
+        "enabled": true,
+        "interval": "15m",
+        "alertStates": [
+          "firing"
+        ]
+      }
+    },
+    "labels": {
+      "project": "blinkut",
+      "severity": "critical"
+    },
+    "annotations": {
+      "summary": "Checkout events unpublished for over 60 s in {{$deployment.environment.name}} {{$service.name}}: {{$value}}, threshold {{$threshold}}",
+      "description": "The oldest event in the Checkout outbox has waited too long to reach RabbitMQ.",
+      "dashboard": "__SIGNOZ_URL__/dashboard/__DASHBOARD:blinkut-infrastructure__",
+      "service": "{{$service.name}}",
+      "observed": "{{$value}}",
+      "threshold": "above {{$threshold}}"
+    }
+  },
+  {
+    "alert": "Host disk above 90%",
+    "alertType": "METRIC_BASED_ALERT",
+    "description": "A filesystem of the host is nearly full.",
+    "ruleType": "threshold_rule",
+    "schemaVersion": "v2alpha1",
+    "version": "v5",
+    "condition": {
+      "compositeQuery": {
+        "queryType": "builder",
+        "panelType": "graph",
+        "queries": [
+          {
+            "type": "builder_query",
+            "spec": {
+              "name": "A",
+              "signal": "metrics",
+              "disabled": true,
+              "stepInterval": 60,
+              "aggregations": [
+                {
+                  "metricName": "system.filesystem.utilization",
+                  "timeAggregation": "max",
+                  "spaceAggregation": "max"
+                }
+              ],
+              "groupBy": [
+                {
+                  "name": "deployment.environment.name"
+                },
+                {
+                  "name": "mountpoint"
+                }
+              ]
+            }
+          },
+          {
+            "type": "builder_formula",
+            "spec": {
+              "name": "F1",
+              "expression": "A * 100",
+              "disabled": false
+            }
+          }
+        ],
+        "unit": "percent"
+      },
+      "selectedQueryName": "F1",
+      "thresholds": {
+        "kind": "basic",
+        "spec": [
+          {
+            "name": "critical",
+            "op": "above",
+            "matchType": "all_the_times",
+            "target": 90,
+            "targetUnit": "percent",
+            "channels": [
+              "blinkut-operators"
+            ]
+          }
+        ]
+      }
+    },
+    "evaluation": {
+      "kind": "rolling",
+      "spec": {
+        "evalWindow": "2m",
+        "frequency": "1m0s"
+      }
+    },
+    "notificationSettings": {
+      "groupBy": [
+        "deployment.environment.name",
+        "mountpoint"
+      ],
+      "renotify": {
+        "enabled": true,
+        "interval": "15m",
+        "alertStates": [
+          "firing"
+        ]
+      }
+    },
+    "labels": {
+      "project": "blinkut",
+      "severity": "critical"
+    },
+    "annotations": {
+      "summary": "Host disk above 90% in {{$deployment.environment.name}} {{$mountpoint}}: {{$value}}, threshold {{$threshold}}",
+      "description": "A filesystem of the host is nearly full.",
+      "dashboard": "__SIGNOZ_URL__/dashboard/__DASHBOARD:blinkut-infrastructure__",
+      "service": "host",
+      "observed": "{{$value}}",
+      "threshold": "above {{$threshold}}",
+      "detail": "mountpoint {{$mountpoint}}"
+    }
+  }
+]

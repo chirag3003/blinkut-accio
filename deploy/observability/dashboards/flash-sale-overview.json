@@ -1,0 +1,1342 @@
+{
+  "schemaVersion": "v6",
+  "name": "blinkut-flash-sale-overview",
+  "tags": [
+    {
+      "key": "project",
+      "value": "blinkut"
+    }
+  ],
+  "spec": {
+    "display": {
+      "name": "Blinkut flash sale overview",
+      "description": "Is the sale healthy? Traffic, errors, stock promises, admission, payments and freshness."
+    },
+    "duration": "30m",
+    "variables": [
+      {
+        "kind": "ListVariable",
+        "spec": {
+          "name": "environment",
+          "display": {
+            "name": "environment"
+          },
+          "allowAllValue": true,
+          "allowMultiple": true,
+          "sort": "alphabetical-asc",
+          "plugin": {
+            "kind": "signoz/DynamicVariable",
+            "spec": {
+              "name": "deployment.environment.name",
+              "signal": "metrics"
+            }
+          }
+        }
+      }
+    ],
+    "panels": {
+      "gateway-requests-in-range": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Gateway requests in range",
+            "description": ""
+          },
+          "plugin": {
+            "kind": "signoz/NumberPanel",
+            "spec": {
+              "formatting": {
+                "unit": "none",
+                "decimalPrecision": "2"
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "scalar",
+              "spec": {
+                "plugin": {
+                  "kind": "signoz/BuilderQuery",
+                  "spec": {
+                    "name": "A",
+                    "signal": "metrics",
+                    "disabled": false,
+                    "stepInterval": 60,
+                    "aggregations": [
+                      {
+                        "metricName": "http.server.request.duration.count",
+                        "timeAggregation": "increase",
+                        "spaceAggregation": "sum",
+                        "reduceTo": "sum"
+                      }
+                    ],
+                    "filter": {
+                      "expression": "deployment.environment.name IN $environment AND service.name = 'gateway'"
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "gateway-p95-latency": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Gateway p95 latency",
+            "description": ""
+          },
+          "plugin": {
+            "kind": "signoz/NumberPanel",
+            "spec": {
+              "formatting": {
+                "unit": "s",
+                "decimalPrecision": "2"
+              },
+              "thresholds": [
+                {
+                  "value": 1,
+                  "operator": "above",
+                  "unit": "s",
+                  "color": "#f1575f",
+                  "format": "background"
+                }
+              ]
+            }
+          },
+          "queries": [
+            {
+              "kind": "scalar",
+              "spec": {
+                "plugin": {
+                  "kind": "signoz/BuilderQuery",
+                  "spec": {
+                    "name": "A",
+                    "signal": "metrics",
+                    "disabled": false,
+                    "stepInterval": 60,
+                    "aggregations": [
+                      {
+                        "metricName": "http.server.request.duration.bucket",
+                        "timeAggregation": "rate",
+                        "spaceAggregation": "p95",
+                        "reduceTo": "avg"
+                      }
+                    ],
+                    "filter": {
+                      "expression": "deployment.environment.name IN $environment AND service.name = 'gateway'"
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "technical-error-rate": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Technical error rate",
+            "description": ""
+          },
+          "plugin": {
+            "kind": "signoz/NumberPanel",
+            "spec": {
+              "formatting": {
+                "unit": "percent",
+                "decimalPrecision": "2"
+              },
+              "thresholds": [
+                {
+                  "value": 5,
+                  "operator": "above",
+                  "unit": "percent",
+                  "color": "#f1575f",
+                  "format": "background"
+                }
+              ]
+            }
+          },
+          "queries": [
+            {
+              "kind": "scalar",
+              "spec": {
+                "plugin": {
+                  "kind": "signoz/CompositeQuery",
+                  "spec": {
+                    "queries": [
+                      {
+                        "type": "builder_query",
+                        "spec": {
+                          "name": "A",
+                          "signal": "metrics",
+                          "disabled": true,
+                          "stepInterval": 60,
+                          "aggregations": [
+                            {
+                              "metricName": "http.server.request.duration.count",
+                              "timeAggregation": "increase",
+                              "spaceAggregation": "sum",
+                              "reduceTo": "sum"
+                            }
+                          ],
+                          "filter": {
+                            "expression": "deployment.environment.name IN $environment AND service.name = 'gateway' AND http.response.status_code >= 500"
+                          }
+                        }
+                      },
+                      {
+                        "type": "builder_query",
+                        "spec": {
+                          "name": "B",
+                          "signal": "metrics",
+                          "disabled": true,
+                          "stepInterval": 60,
+                          "aggregations": [
+                            {
+                              "metricName": "http.server.request.duration.count",
+                              "timeAggregation": "increase",
+                              "spaceAggregation": "sum",
+                              "reduceTo": "sum"
+                            }
+                          ],
+                          "filter": {
+                            "expression": "deployment.environment.name IN $environment AND service.name = 'gateway'"
+                          }
+                        }
+                      },
+                      {
+                        "type": "builder_formula",
+                        "spec": {
+                          "name": "F1",
+                          "expression": "A * 100 / B"
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "stock-invariant-violations": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Stock invariant violations",
+            "description": "Anything above zero means stock was promised wrongly."
+          },
+          "plugin": {
+            "kind": "signoz/NumberPanel",
+            "spec": {
+              "formatting": {
+                "unit": "none",
+                "decimalPrecision": "2"
+              },
+              "thresholds": [
+                {
+                  "value": 0,
+                  "operator": "above",
+                  "unit": "none",
+                  "color": "#f1575f",
+                  "format": "background"
+                }
+              ]
+            }
+          },
+          "queries": [
+            {
+              "kind": "scalar",
+              "spec": {
+                "plugin": {
+                  "kind": "signoz/BuilderQuery",
+                  "spec": {
+                    "name": "A",
+                    "signal": "metrics",
+                    "disabled": false,
+                    "stepInterval": 60,
+                    "aggregations": [
+                      {
+                        "metricName": "inventory.stock.invariant_violations",
+                        "timeAggregation": "increase",
+                        "spaceAggregation": "sum",
+                        "reduceTo": "sum"
+                      }
+                    ],
+                    "filter": {
+                      "expression": "deployment.environment.name IN $environment"
+                    }
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "gateway-requests-per-second-by-route": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Gateway requests per second by route",
+            "description": ""
+          },
+          "plugin": {
+            "kind": "signoz/TimeSeriesPanel",
+            "spec": {
+              "formatting": {
+                "unit": "reqps",
+                "decimalPrecision": "2"
+              },
+              "legend": {
+                "position": "bottom"
+              },
+              "visualization": {
+                "fillSpans": false
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "time_series",
+              "spec": {
+                "plugin": {
+                  "kind": "signoz/BuilderQuery",
+                  "spec": {
+                    "name": "A",
+                    "signal": "metrics",
+                    "disabled": false,
+                    "stepInterval": 60,
+                    "aggregations": [
+                      {
+                        "metricName": "http.server.request.duration.count",
+                        "timeAggregation": "rate",
+                        "spaceAggregation": "sum"
+                      }
+                    ],
+                    "filter": {
+                      "expression": "deployment.environment.name IN $environment AND service.name = 'gateway'"
+                    },
+                    "groupBy": [
+                      {
+                        "name": "http.route"
+                      }
+                    ],
+                    "legend": "{{http.route}}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "gateway-p95-latency-of-successful-requests": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Gateway p95 latency of successful requests",
+            "description": ""
+          },
+          "plugin": {
+            "kind": "signoz/TimeSeriesPanel",
+            "spec": {
+              "formatting": {
+                "unit": "s",
+                "decimalPrecision": "2"
+              },
+              "legend": {
+                "position": "bottom"
+              },
+              "visualization": {
+                "fillSpans": false
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "time_series",
+              "spec": {
+                "plugin": {
+                  "kind": "signoz/BuilderQuery",
+                  "spec": {
+                    "name": "A",
+                    "signal": "metrics",
+                    "disabled": false,
+                    "stepInterval": 60,
+                    "aggregations": [
+                      {
+                        "metricName": "http.server.request.duration.bucket",
+                        "timeAggregation": "rate",
+                        "spaceAggregation": "p95"
+                      }
+                    ],
+                    "filter": {
+                      "expression": "deployment.environment.name IN $environment AND service.name = 'gateway' AND outcome = 'OK'"
+                    },
+                    "groupBy": [
+                      {
+                        "name": "http.route"
+                      }
+                    ],
+                    "legend": "{{http.route}}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "gateway-technical-errors": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Gateway technical errors",
+            "description": "5xx responses as a share of all completed Gateway responses."
+          },
+          "plugin": {
+            "kind": "signoz/TimeSeriesPanel",
+            "spec": {
+              "formatting": {
+                "unit": "percent",
+                "decimalPrecision": "2"
+              },
+              "legend": {
+                "position": "bottom"
+              },
+              "visualization": {
+                "fillSpans": false
+              },
+              "thresholds": [
+                {
+                  "value": 5,
+                  "unit": "percent",
+                  "color": "#f1575f",
+                  "label": "alert"
+                }
+              ]
+            }
+          },
+          "queries": [
+            {
+              "kind": "time_series",
+              "spec": {
+                "plugin": {
+                  "kind": "signoz/CompositeQuery",
+                  "spec": {
+                    "queries": [
+                      {
+                        "type": "builder_query",
+                        "spec": {
+                          "name": "A",
+                          "signal": "metrics",
+                          "disabled": true,
+                          "stepInterval": 60,
+                          "aggregations": [
+                            {
+                              "metricName": "http.server.request.duration.count",
+                              "timeAggregation": "increase",
+                              "spaceAggregation": "sum"
+                            }
+                          ],
+                          "filter": {
+                            "expression": "deployment.environment.name IN $environment AND service.name = 'gateway' AND http.response.status_code >= 500"
+                          }
+                        }
+                      },
+                      {
+                        "type": "builder_query",
+                        "spec": {
+                          "name": "B",
+                          "signal": "metrics",
+                          "disabled": true,
+                          "stepInterval": 60,
+                          "aggregations": [
+                            {
+                              "metricName": "http.server.request.duration.count",
+                              "timeAggregation": "increase",
+                              "spaceAggregation": "sum"
+                            }
+                          ],
+                          "filter": {
+                            "expression": "deployment.environment.name IN $environment AND service.name = 'gateway'"
+                          }
+                        }
+                      },
+                      {
+                        "type": "builder_formula",
+                        "spec": {
+                          "name": "F1",
+                          "expression": "A * 100 / B",
+                          "legend": "5xx share"
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "gateway-admission-refusals-and-conflicts": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Gateway admission refusals and conflicts",
+            "description": "Expected 429 and 409 answers, split by stable code. None of them is an error."
+          },
+          "plugin": {
+            "kind": "signoz/TimeSeriesPanel",
+            "spec": {
+              "formatting": {
+                "unit": "none",
+                "decimalPrecision": "2"
+              },
+              "legend": {
+                "position": "bottom"
+              },
+              "visualization": {
+                "fillSpans": false
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "time_series",
+              "spec": {
+                "plugin": {
+                  "kind": "signoz/CompositeQuery",
+                  "spec": {
+                    "queries": [
+                      {
+                        "type": "builder_query",
+                        "spec": {
+                          "name": "A",
+                          "signal": "metrics",
+                          "disabled": false,
+                          "stepInterval": 60,
+                          "aggregations": [
+                            {
+                              "metricName": "http.server.request.duration.count",
+                              "timeAggregation": "increase",
+                              "spaceAggregation": "sum"
+                            }
+                          ],
+                          "filter": {
+                            "expression": "deployment.environment.name IN $environment AND service.name = 'gateway' AND outcome IN ('WAITING_ROOM', 'RATE_LIMIT_EXCEEDED', 'SERVICE_OVERLOADED')"
+                          },
+                          "groupBy": [
+                            {
+                              "name": "outcome"
+                            }
+                          ],
+                          "legend": "{{outcome}}"
+                        }
+                      },
+                      {
+                        "type": "builder_query",
+                        "spec": {
+                          "name": "B",
+                          "signal": "metrics",
+                          "disabled": false,
+                          "stepInterval": 60,
+                          "aggregations": [
+                            {
+                              "metricName": "http.server.request.duration.count",
+                              "timeAggregation": "increase",
+                              "spaceAggregation": "sum"
+                            }
+                          ],
+                          "filter": {
+                            "expression": "deployment.environment.name IN $environment AND service.name = 'gateway' AND http.response.status_code = 409"
+                          },
+                          "groupBy": [
+                            {
+                              "name": "outcome"
+                            }
+                          ],
+                          "legend": "{{outcome}}"
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "reservation-outcomes": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Reservation outcomes",
+            "description": "Committed transitions, summed across Inventory replicas."
+          },
+          "plugin": {
+            "kind": "signoz/TimeSeriesPanel",
+            "spec": {
+              "formatting": {
+                "unit": "none",
+                "decimalPrecision": "2"
+              },
+              "legend": {
+                "position": "bottom"
+              },
+              "visualization": {
+                "fillSpans": false
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "time_series",
+              "spec": {
+                "plugin": {
+                  "kind": "signoz/CompositeQuery",
+                  "spec": {
+                    "queries": [
+                      {
+                        "type": "builder_query",
+                        "spec": {
+                          "name": "A",
+                          "signal": "metrics",
+                          "disabled": false,
+                          "stepInterval": 60,
+                          "aggregations": [
+                            {
+                              "metricName": "inventory.reservations.created",
+                              "timeAggregation": "increase",
+                              "spaceAggregation": "sum"
+                            }
+                          ],
+                          "filter": {
+                            "expression": "deployment.environment.name IN $environment"
+                          },
+                          "legend": "created"
+                        }
+                      },
+                      {
+                        "type": "builder_query",
+                        "spec": {
+                          "name": "B",
+                          "signal": "metrics",
+                          "disabled": false,
+                          "stepInterval": 60,
+                          "aggregations": [
+                            {
+                              "metricName": "inventory.reservations.confirmed",
+                              "timeAggregation": "increase",
+                              "spaceAggregation": "sum"
+                            }
+                          ],
+                          "filter": {
+                            "expression": "deployment.environment.name IN $environment"
+                          },
+                          "legend": "confirmed"
+                        }
+                      },
+                      {
+                        "type": "builder_query",
+                        "spec": {
+                          "name": "C",
+                          "signal": "metrics",
+                          "disabled": false,
+                          "stepInterval": 60,
+                          "aggregations": [
+                            {
+                              "metricName": "inventory.reservations.released",
+                              "timeAggregation": "increase",
+                              "spaceAggregation": "sum"
+                            }
+                          ],
+                          "filter": {
+                            "expression": "deployment.environment.name IN $environment"
+                          },
+                          "legend": "released"
+                        }
+                      },
+                      {
+                        "type": "builder_query",
+                        "spec": {
+                          "name": "D",
+                          "signal": "metrics",
+                          "disabled": false,
+                          "stepInterval": 60,
+                          "aggregations": [
+                            {
+                              "metricName": "inventory.reservations.expired",
+                              "timeAggregation": "increase",
+                              "spaceAggregation": "sum"
+                            }
+                          ],
+                          "filter": {
+                            "expression": "deployment.environment.name IN $environment"
+                          },
+                          "legend": "expired"
+                        }
+                      },
+                      {
+                        "type": "builder_query",
+                        "spec": {
+                          "name": "E",
+                          "signal": "metrics",
+                          "disabled": false,
+                          "stepInterval": 60,
+                          "aggregations": [
+                            {
+                              "metricName": "inventory.reservations.sold_out",
+                              "timeAggregation": "increase",
+                              "spaceAggregation": "sum"
+                            }
+                          ],
+                          "filter": {
+                            "expression": "deployment.environment.name IN $environment"
+                          },
+                          "legend": "sold out"
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "waiting-pressure": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Waiting pressure",
+            "description": ""
+          },
+          "plugin": {
+            "kind": "signoz/TimeSeriesPanel",
+            "spec": {
+              "formatting": {
+                "unit": "none",
+                "decimalPrecision": "2"
+              },
+              "legend": {
+                "position": "bottom"
+              },
+              "visualization": {
+                "fillSpans": false
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "time_series",
+              "spec": {
+                "plugin": {
+                  "kind": "signoz/CompositeQuery",
+                  "spec": {
+                    "queries": [
+                      {
+                        "type": "builder_query",
+                        "spec": {
+                          "name": "A",
+                          "signal": "metrics",
+                          "disabled": false,
+                          "stepInterval": 60,
+                          "aggregations": [
+                            {
+                              "metricName": "waiting_room.depth",
+                              "timeAggregation": "max",
+                              "spaceAggregation": "max"
+                            }
+                          ],
+                          "filter": {
+                            "expression": "deployment.environment.name IN $environment"
+                          },
+                          "legend": "waiting"
+                        }
+                      },
+                      {
+                        "type": "builder_query",
+                        "spec": {
+                          "name": "B",
+                          "signal": "metrics",
+                          "disabled": false,
+                          "stepInterval": 60,
+                          "aggregations": [
+                            {
+                              "metricName": "waiting_room.joined",
+                              "timeAggregation": "increase",
+                              "spaceAggregation": "sum"
+                            }
+                          ],
+                          "filter": {
+                            "expression": "deployment.environment.name IN $environment"
+                          },
+                          "legend": "joined"
+                        }
+                      },
+                      {
+                        "type": "builder_query",
+                        "spec": {
+                          "name": "C",
+                          "signal": "metrics",
+                          "disabled": false,
+                          "stepInterval": 60,
+                          "aggregations": [
+                            {
+                              "metricName": "waiting_room.admitted",
+                              "timeAggregation": "increase",
+                              "spaceAggregation": "sum"
+                            }
+                          ],
+                          "filter": {
+                            "expression": "deployment.environment.name IN $environment"
+                          },
+                          "legend": "admitted"
+                        }
+                      },
+                      {
+                        "type": "builder_query",
+                        "spec": {
+                          "name": "D",
+                          "signal": "metrics",
+                          "disabled": false,
+                          "stepInterval": 60,
+                          "aggregations": [
+                            {
+                              "metricName": "waiting_room.expired",
+                              "timeAggregation": "increase",
+                              "spaceAggregation": "sum"
+                            }
+                          ],
+                          "filter": {
+                            "expression": "deployment.environment.name IN $environment"
+                          },
+                          "legend": "gave up"
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "stock-availability": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Stock availability",
+            "description": "There is no units-on-hand metric. These show stock being held, running out, or unknown to the catalog."
+          },
+          "plugin": {
+            "kind": "signoz/TimeSeriesPanel",
+            "spec": {
+              "formatting": {
+                "unit": "none",
+                "decimalPrecision": "2"
+              },
+              "legend": {
+                "position": "bottom"
+              },
+              "visualization": {
+                "fillSpans": false
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "time_series",
+              "spec": {
+                "plugin": {
+                  "kind": "signoz/CompositeQuery",
+                  "spec": {
+                    "queries": [
+                      {
+                        "type": "builder_query",
+                        "spec": {
+                          "name": "A",
+                          "signal": "metrics",
+                          "disabled": false,
+                          "stepInterval": 60,
+                          "aggregations": [
+                            {
+                              "metricName": "inventory.reservations.active",
+                              "timeAggregation": "max",
+                              "spaceAggregation": "max"
+                            }
+                          ],
+                          "filter": {
+                            "expression": "deployment.environment.name IN $environment"
+                          },
+                          "legend": "live reservations"
+                        }
+                      },
+                      {
+                        "type": "builder_query",
+                        "spec": {
+                          "name": "B",
+                          "signal": "metrics",
+                          "disabled": false,
+                          "stepInterval": 60,
+                          "aggregations": [
+                            {
+                              "metricName": "http.server.request.duration.count",
+                              "timeAggregation": "increase",
+                              "spaceAggregation": "sum"
+                            }
+                          ],
+                          "filter": {
+                            "expression": "deployment.environment.name IN $environment AND service.name = 'gateway' AND outcome = 'INSUFFICIENT_STOCK'"
+                          },
+                          "legend": "sold-out answers"
+                        }
+                      },
+                      {
+                        "type": "builder_query",
+                        "spec": {
+                          "name": "C",
+                          "signal": "metrics",
+                          "disabled": false,
+                          "stepInterval": 60,
+                          "aggregations": [
+                            {
+                              "metricName": "catalog.stock.unknown_keys",
+                              "timeAggregation": "max",
+                              "spaceAggregation": "max"
+                            }
+                          ],
+                          "filter": {
+                            "expression": "deployment.environment.name IN $environment"
+                          },
+                          "legend": "products with unknown stock"
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "payment-outcomes": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Payment outcomes",
+            "description": ""
+          },
+          "plugin": {
+            "kind": "signoz/TimeSeriesPanel",
+            "spec": {
+              "formatting": {
+                "unit": "none",
+                "decimalPrecision": "2"
+              },
+              "legend": {
+                "position": "bottom"
+              },
+              "visualization": {
+                "fillSpans": false
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "time_series",
+              "spec": {
+                "plugin": {
+                  "kind": "signoz/CompositeQuery",
+                  "spec": {
+                    "queries": [
+                      {
+                        "type": "builder_query",
+                        "spec": {
+                          "name": "A",
+                          "signal": "metrics",
+                          "disabled": false,
+                          "stepInterval": 60,
+                          "aggregations": [
+                            {
+                              "metricName": "checkout.orders.confirmed",
+                              "timeAggregation": "increase",
+                              "spaceAggregation": "sum"
+                            }
+                          ],
+                          "filter": {
+                            "expression": "deployment.environment.name IN $environment"
+                          },
+                          "legend": "confirmed"
+                        }
+                      },
+                      {
+                        "type": "builder_query",
+                        "spec": {
+                          "name": "B",
+                          "signal": "metrics",
+                          "disabled": false,
+                          "stepInterval": 60,
+                          "aggregations": [
+                            {
+                              "metricName": "checkout.payments.failed",
+                              "timeAggregation": "increase",
+                              "spaceAggregation": "sum"
+                            }
+                          ],
+                          "filter": {
+                            "expression": "deployment.environment.name IN $environment"
+                          },
+                          "legend": "declined or failed"
+                        }
+                      },
+                      {
+                        "type": "builder_query",
+                        "spec": {
+                          "name": "C",
+                          "signal": "metrics",
+                          "disabled": false,
+                          "stepInterval": 60,
+                          "aggregations": [
+                            {
+                              "metricName": "checkout.payments.timed_out",
+                              "timeAggregation": "increase",
+                              "spaceAggregation": "sum"
+                            }
+                          ],
+                          "filter": {
+                            "expression": "deployment.environment.name IN $environment"
+                          },
+                          "legend": "timed out"
+                        }
+                      },
+                      {
+                        "type": "builder_query",
+                        "spec": {
+                          "name": "D",
+                          "signal": "metrics",
+                          "disabled": false,
+                          "stepInterval": 60,
+                          "aggregations": [
+                            {
+                              "metricName": "checkout.refunds.completed",
+                              "timeAggregation": "increase",
+                              "spaceAggregation": "sum"
+                            }
+                          ],
+                          "filter": {
+                            "expression": "deployment.environment.name IN $environment"
+                          },
+                          "legend": "refunded"
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "projection-lag-p95": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Projection lag p95",
+            "description": ""
+          },
+          "plugin": {
+            "kind": "signoz/TimeSeriesPanel",
+            "spec": {
+              "formatting": {
+                "unit": "s",
+                "decimalPrecision": "2"
+              },
+              "legend": {
+                "position": "bottom"
+              },
+              "visualization": {
+                "fillSpans": false
+              },
+              "thresholds": [
+                {
+                  "value": 5,
+                  "unit": "s",
+                  "color": "#f1575f",
+                  "label": "alert"
+                }
+              ]
+            }
+          },
+          "queries": [
+            {
+              "kind": "time_series",
+              "spec": {
+                "plugin": {
+                  "kind": "signoz/CompositeQuery",
+                  "spec": {
+                    "queries": [
+                      {
+                        "type": "builder_query",
+                        "spec": {
+                          "name": "A",
+                          "signal": "metrics",
+                          "disabled": false,
+                          "stepInterval": 60,
+                          "aggregations": [
+                            {
+                              "metricName": "catalog.projection.lag.bucket",
+                              "timeAggregation": "rate",
+                              "spaceAggregation": "p95"
+                            }
+                          ],
+                          "filter": {
+                            "expression": "deployment.environment.name IN $environment"
+                          },
+                          "legend": "catalog stock"
+                        }
+                      },
+                      {
+                        "type": "builder_query",
+                        "spec": {
+                          "name": "B",
+                          "signal": "metrics",
+                          "disabled": false,
+                          "stepInterval": 60,
+                          "aggregations": [
+                            {
+                              "metricName": "inventory.product.projection.lag.bucket",
+                              "timeAggregation": "rate",
+                              "spaceAggregation": "p95"
+                            }
+                          ],
+                          "filter": {
+                            "expression": "deployment.environment.name IN $environment"
+                          },
+                          "legend": "inventory products"
+                        }
+                      },
+                      {
+                        "type": "builder_query",
+                        "spec": {
+                          "name": "C",
+                          "signal": "metrics",
+                          "disabled": false,
+                          "stepInterval": 60,
+                          "aggregations": [
+                            {
+                              "metricName": "checkout.reservation.projection.lag.bucket",
+                              "timeAggregation": "rate",
+                              "spaceAggregation": "p95"
+                            }
+                          ],
+                          "filter": {
+                            "expression": "deployment.environment.name IN $environment"
+                          },
+                          "legend": "checkout reservations"
+                        }
+                      },
+                      {
+                        "type": "builder_query",
+                        "spec": {
+                          "name": "D",
+                          "signal": "metrics",
+                          "disabled": false,
+                          "stepInterval": 60,
+                          "aggregations": [
+                            {
+                              "metricName": "catalog.cache.lag.bucket",
+                              "timeAggregation": "rate",
+                              "spaceAggregation": "p95"
+                            }
+                          ],
+                          "filter": {
+                            "expression": "deployment.environment.name IN $environment"
+                          },
+                          "legend": "catalog cache"
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "layouts": [
+      {
+        "kind": "Grid",
+        "spec": {
+          "display": {
+            "title": "Right now",
+            "collapse": {
+              "open": true
+            }
+          },
+          "items": [
+            {
+              "x": 0,
+              "y": 0,
+              "width": 3,
+              "height": 3,
+              "content": {
+                "$ref": "#/spec/panels/gateway-requests-in-range"
+              }
+            },
+            {
+              "x": 3,
+              "y": 0,
+              "width": 3,
+              "height": 3,
+              "content": {
+                "$ref": "#/spec/panels/gateway-p95-latency"
+              }
+            },
+            {
+              "x": 6,
+              "y": 0,
+              "width": 3,
+              "height": 3,
+              "content": {
+                "$ref": "#/spec/panels/technical-error-rate"
+              }
+            },
+            {
+              "x": 9,
+              "y": 0,
+              "width": 3,
+              "height": 3,
+              "content": {
+                "$ref": "#/spec/panels/stock-invariant-violations"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "kind": "Grid",
+        "spec": {
+          "display": {
+            "title": "Customer traffic",
+            "collapse": {
+              "open": true
+            }
+          },
+          "items": [
+            {
+              "x": 0,
+              "y": 0,
+              "width": 6,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/gateway-requests-per-second-by-route"
+              }
+            },
+            {
+              "x": 6,
+              "y": 0,
+              "width": 6,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/gateway-p95-latency-of-successful-requests"
+              }
+            },
+            {
+              "x": 0,
+              "y": 6,
+              "width": 6,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/gateway-technical-errors"
+              }
+            },
+            {
+              "x": 6,
+              "y": 6,
+              "width": 6,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/gateway-admission-refusals-and-conflicts"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "kind": "Grid",
+        "spec": {
+          "display": {
+            "title": "Stock and admission",
+            "collapse": {
+              "open": true
+            }
+          },
+          "items": [
+            {
+              "x": 0,
+              "y": 0,
+              "width": 6,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/reservation-outcomes"
+              }
+            },
+            {
+              "x": 6,
+              "y": 0,
+              "width": 6,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/waiting-pressure"
+              }
+            },
+            {
+              "x": 0,
+              "y": 6,
+              "width": 6,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/stock-availability"
+              }
+            },
+            {
+              "x": 6,
+              "y": 6,
+              "width": 6,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/payment-outcomes"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "kind": "Grid",
+        "spec": {
+          "display": {
+            "title": "Freshness",
+            "collapse": {
+              "open": true
+            }
+          },
+          "items": [
+            {
+              "x": 0,
+              "y": 0,
+              "width": 6,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/projection-lag-p95"
+              }
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

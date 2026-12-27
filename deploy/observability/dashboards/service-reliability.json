@@ -1,0 +1,1147 @@
+{
+  "schemaVersion": "v6",
+  "name": "blinkut-service-reliability",
+  "tags": [
+    {
+      "key": "project",
+      "value": "blinkut"
+    }
+  ],
+  "spec": {
+    "display": {
+      "name": "Blinkut service reliability",
+      "description": "Rate, errors and duration by service and route, then what protects each service."
+    },
+    "duration": "30m",
+    "variables": [
+      {
+        "kind": "ListVariable",
+        "spec": {
+          "name": "environment",
+          "display": {
+            "name": "environment"
+          },
+          "allowAllValue": true,
+          "allowMultiple": true,
+          "sort": "alphabetical-asc",
+          "plugin": {
+            "kind": "signoz/DynamicVariable",
+            "spec": {
+              "name": "deployment.environment.name",
+              "signal": "metrics"
+            }
+          }
+        }
+      }
+    ],
+    "panels": {
+      "requests-per-second-by-service-and-route": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Requests per second by service and route",
+            "description": ""
+          },
+          "plugin": {
+            "kind": "signoz/TimeSeriesPanel",
+            "spec": {
+              "formatting": {
+                "unit": "reqps",
+                "decimalPrecision": "2"
+              },
+              "legend": {
+                "position": "bottom"
+              },
+              "visualization": {
+                "fillSpans": false
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "time_series",
+              "spec": {
+                "plugin": {
+                  "kind": "signoz/BuilderQuery",
+                  "spec": {
+                    "name": "A",
+                    "signal": "metrics",
+                    "disabled": false,
+                    "stepInterval": 60,
+                    "aggregations": [
+                      {
+                        "metricName": "http.server.request.duration.count",
+                        "timeAggregation": "rate",
+                        "spaceAggregation": "sum"
+                      }
+                    ],
+                    "filter": {
+                      "expression": "deployment.environment.name IN $environment"
+                    },
+                    "groupBy": [
+                      {
+                        "name": "service.name"
+                      },
+                      {
+                        "name": "http.route"
+                      }
+                    ],
+                    "legend": "{{service.name}} {{http.route}}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "5xx-responses-by-service-and-route": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "5xx responses by service and route",
+            "description": ""
+          },
+          "plugin": {
+            "kind": "signoz/TimeSeriesPanel",
+            "spec": {
+              "formatting": {
+                "unit": "none",
+                "decimalPrecision": "2"
+              },
+              "legend": {
+                "position": "bottom"
+              },
+              "visualization": {
+                "fillSpans": false
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "time_series",
+              "spec": {
+                "plugin": {
+                  "kind": "signoz/BuilderQuery",
+                  "spec": {
+                    "name": "A",
+                    "signal": "metrics",
+                    "disabled": false,
+                    "stepInterval": 60,
+                    "aggregations": [
+                      {
+                        "metricName": "http.server.request.duration.count",
+                        "timeAggregation": "increase",
+                        "spaceAggregation": "sum"
+                      }
+                    ],
+                    "filter": {
+                      "expression": "deployment.environment.name IN $environment AND http.response.status_code >= 500"
+                    },
+                    "groupBy": [
+                      {
+                        "name": "service.name"
+                      },
+                      {
+                        "name": "http.route"
+                      }
+                    ],
+                    "legend": "{{service.name}} {{http.route}}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "5xx-share-by-service": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "5xx share by service",
+            "description": ""
+          },
+          "plugin": {
+            "kind": "signoz/TimeSeriesPanel",
+            "spec": {
+              "formatting": {
+                "unit": "percent",
+                "decimalPrecision": "2"
+              },
+              "legend": {
+                "position": "bottom"
+              },
+              "visualization": {
+                "fillSpans": false
+              },
+              "thresholds": [
+                {
+                  "value": 5,
+                  "unit": "percent",
+                  "color": "#f1575f",
+                  "label": "alert"
+                }
+              ]
+            }
+          },
+          "queries": [
+            {
+              "kind": "time_series",
+              "spec": {
+                "plugin": {
+                  "kind": "signoz/CompositeQuery",
+                  "spec": {
+                    "queries": [
+                      {
+                        "type": "builder_query",
+                        "spec": {
+                          "name": "A",
+                          "signal": "metrics",
+                          "disabled": true,
+                          "stepInterval": 60,
+                          "aggregations": [
+                            {
+                              "metricName": "http.server.request.duration.count",
+                              "timeAggregation": "increase",
+                              "spaceAggregation": "sum"
+                            }
+                          ],
+                          "filter": {
+                            "expression": "deployment.environment.name IN $environment AND http.response.status_code >= 500"
+                          },
+                          "groupBy": [
+                            {
+                              "name": "service.name"
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "type": "builder_query",
+                        "spec": {
+                          "name": "B",
+                          "signal": "metrics",
+                          "disabled": true,
+                          "stepInterval": 60,
+                          "aggregations": [
+                            {
+                              "metricName": "http.server.request.duration.count",
+                              "timeAggregation": "increase",
+                              "spaceAggregation": "sum"
+                            }
+                          ],
+                          "filter": {
+                            "expression": "deployment.environment.name IN $environment"
+                          },
+                          "groupBy": [
+                            {
+                              "name": "service.name"
+                            }
+                          ]
+                        }
+                      },
+                      {
+                        "type": "builder_formula",
+                        "spec": {
+                          "name": "F1",
+                          "expression": "A * 100 / B",
+                          "legend": "{{service.name}}"
+                        }
+                      }
+                    ]
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "http-responses-by-status": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "HTTP responses by status",
+            "description": ""
+          },
+          "plugin": {
+            "kind": "signoz/TimeSeriesPanel",
+            "spec": {
+              "formatting": {
+                "unit": "none",
+                "decimalPrecision": "2"
+              },
+              "legend": {
+                "position": "bottom"
+              },
+              "visualization": {
+                "fillSpans": false
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "time_series",
+              "spec": {
+                "plugin": {
+                  "kind": "signoz/BuilderQuery",
+                  "spec": {
+                    "name": "A",
+                    "signal": "metrics",
+                    "disabled": false,
+                    "stepInterval": 60,
+                    "aggregations": [
+                      {
+                        "metricName": "http.server.request.duration.count",
+                        "timeAggregation": "increase",
+                        "spaceAggregation": "sum"
+                      }
+                    ],
+                    "filter": {
+                      "expression": "deployment.environment.name IN $environment"
+                    },
+                    "groupBy": [
+                      {
+                        "name": "service.name"
+                      },
+                      {
+                        "name": "http.response.status_code"
+                      }
+                    ],
+                    "legend": "{{service.name}} {{http.response.status_code}}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "responses-other-than-ok-by-outcome": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Responses other than OK by outcome",
+            "description": ""
+          },
+          "plugin": {
+            "kind": "signoz/TimeSeriesPanel",
+            "spec": {
+              "formatting": {
+                "unit": "none",
+                "decimalPrecision": "2"
+              },
+              "legend": {
+                "position": "bottom"
+              },
+              "visualization": {
+                "fillSpans": false
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "time_series",
+              "spec": {
+                "plugin": {
+                  "kind": "signoz/BuilderQuery",
+                  "spec": {
+                    "name": "A",
+                    "signal": "metrics",
+                    "disabled": false,
+                    "stepInterval": 60,
+                    "aggregations": [
+                      {
+                        "metricName": "http.server.request.duration.count",
+                        "timeAggregation": "increase",
+                        "spaceAggregation": "sum"
+                      }
+                    ],
+                    "filter": {
+                      "expression": "deployment.environment.name IN $environment AND outcome != 'OK'"
+                    },
+                    "groupBy": [
+                      {
+                        "name": "service.name"
+                      },
+                      {
+                        "name": "outcome"
+                      }
+                    ],
+                    "legend": "{{service.name}} {{outcome}}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "p50-latency-by-service": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "p50 latency by service",
+            "description": ""
+          },
+          "plugin": {
+            "kind": "signoz/TimeSeriesPanel",
+            "spec": {
+              "formatting": {
+                "unit": "s",
+                "decimalPrecision": "2"
+              },
+              "legend": {
+                "position": "bottom"
+              },
+              "visualization": {
+                "fillSpans": false
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "time_series",
+              "spec": {
+                "plugin": {
+                  "kind": "signoz/BuilderQuery",
+                  "spec": {
+                    "name": "A",
+                    "signal": "metrics",
+                    "disabled": false,
+                    "stepInterval": 60,
+                    "aggregations": [
+                      {
+                        "metricName": "http.server.request.duration.bucket",
+                        "timeAggregation": "rate",
+                        "spaceAggregation": "p50"
+                      }
+                    ],
+                    "filter": {
+                      "expression": "deployment.environment.name IN $environment"
+                    },
+                    "groupBy": [
+                      {
+                        "name": "service.name"
+                      }
+                    ],
+                    "legend": "{{service.name}}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "p95-latency-by-service": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "p95 latency by service",
+            "description": ""
+          },
+          "plugin": {
+            "kind": "signoz/TimeSeriesPanel",
+            "spec": {
+              "formatting": {
+                "unit": "s",
+                "decimalPrecision": "2"
+              },
+              "legend": {
+                "position": "bottom"
+              },
+              "visualization": {
+                "fillSpans": false
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "time_series",
+              "spec": {
+                "plugin": {
+                  "kind": "signoz/BuilderQuery",
+                  "spec": {
+                    "name": "A",
+                    "signal": "metrics",
+                    "disabled": false,
+                    "stepInterval": 60,
+                    "aggregations": [
+                      {
+                        "metricName": "http.server.request.duration.bucket",
+                        "timeAggregation": "rate",
+                        "spaceAggregation": "p95"
+                      }
+                    ],
+                    "filter": {
+                      "expression": "deployment.environment.name IN $environment"
+                    },
+                    "groupBy": [
+                      {
+                        "name": "service.name"
+                      }
+                    ],
+                    "legend": "{{service.name}}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "p99-latency-by-service": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "p99 latency by service",
+            "description": ""
+          },
+          "plugin": {
+            "kind": "signoz/TimeSeriesPanel",
+            "spec": {
+              "formatting": {
+                "unit": "s",
+                "decimalPrecision": "2"
+              },
+              "legend": {
+                "position": "bottom"
+              },
+              "visualization": {
+                "fillSpans": false
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "time_series",
+              "spec": {
+                "plugin": {
+                  "kind": "signoz/BuilderQuery",
+                  "spec": {
+                    "name": "A",
+                    "signal": "metrics",
+                    "disabled": false,
+                    "stepInterval": 60,
+                    "aggregations": [
+                      {
+                        "metricName": "http.server.request.duration.bucket",
+                        "timeAggregation": "rate",
+                        "spaceAggregation": "p99"
+                      }
+                    ],
+                    "filter": {
+                      "expression": "deployment.environment.name IN $environment"
+                    },
+                    "groupBy": [
+                      {
+                        "name": "service.name"
+                      }
+                    ],
+                    "legend": "{{service.name}}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "p95-latency-of-successful-requests-by-route": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "p95 latency of successful requests by route",
+            "description": ""
+          },
+          "plugin": {
+            "kind": "signoz/TimeSeriesPanel",
+            "spec": {
+              "formatting": {
+                "unit": "s",
+                "decimalPrecision": "2"
+              },
+              "legend": {
+                "position": "bottom"
+              },
+              "visualization": {
+                "fillSpans": false
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "time_series",
+              "spec": {
+                "plugin": {
+                  "kind": "signoz/BuilderQuery",
+                  "spec": {
+                    "name": "A",
+                    "signal": "metrics",
+                    "disabled": false,
+                    "stepInterval": 60,
+                    "aggregations": [
+                      {
+                        "metricName": "http.server.request.duration.bucket",
+                        "timeAggregation": "rate",
+                        "spaceAggregation": "p95"
+                      }
+                    ],
+                    "filter": {
+                      "expression": "deployment.environment.name IN $environment AND outcome = 'OK'"
+                    },
+                    "groupBy": [
+                      {
+                        "name": "service.name"
+                      },
+                      {
+                        "name": "http.route"
+                      }
+                    ],
+                    "legend": "{{service.name}} {{http.route}}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "breaker-transitions": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Breaker transitions",
+            "description": ""
+          },
+          "plugin": {
+            "kind": "signoz/TimeSeriesPanel",
+            "spec": {
+              "formatting": {
+                "unit": "none",
+                "decimalPrecision": "2"
+              },
+              "legend": {
+                "position": "bottom"
+              },
+              "visualization": {
+                "fillSpans": false
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "time_series",
+              "spec": {
+                "plugin": {
+                  "kind": "signoz/BuilderQuery",
+                  "spec": {
+                    "name": "A",
+                    "signal": "metrics",
+                    "disabled": false,
+                    "stepInterval": 60,
+                    "aggregations": [
+                      {
+                        "metricName": "resilience.breaker.transitions",
+                        "timeAggregation": "increase",
+                        "spaceAggregation": "sum"
+                      }
+                    ],
+                    "filter": {
+                      "expression": "deployment.environment.name IN $environment"
+                    },
+                    "groupBy": [
+                      {
+                        "name": "caller"
+                      },
+                      {
+                        "name": "dependency"
+                      },
+                      {
+                        "name": "operation"
+                      },
+                      {
+                        "name": "to"
+                      }
+                    ],
+                    "legend": "{{caller}} to {{dependency}} {{operation}}: {{to}}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "calls-a-breaker-saw-fail-or-rejected": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Calls a breaker saw fail or rejected",
+            "description": ""
+          },
+          "plugin": {
+            "kind": "signoz/TimeSeriesPanel",
+            "spec": {
+              "formatting": {
+                "unit": "none",
+                "decimalPrecision": "2"
+              },
+              "legend": {
+                "position": "bottom"
+              },
+              "visualization": {
+                "fillSpans": false
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "time_series",
+              "spec": {
+                "plugin": {
+                  "kind": "signoz/BuilderQuery",
+                  "spec": {
+                    "name": "A",
+                    "signal": "metrics",
+                    "disabled": false,
+                    "stepInterval": 60,
+                    "aggregations": [
+                      {
+                        "metricName": "resilience.breaker.calls",
+                        "timeAggregation": "increase",
+                        "spaceAggregation": "sum"
+                      }
+                    ],
+                    "filter": {
+                      "expression": "deployment.environment.name IN $environment AND outcome IN ('failure', 'rejected', 'overload')"
+                    },
+                    "groupBy": [
+                      {
+                        "name": "caller"
+                      },
+                      {
+                        "name": "dependency"
+                      },
+                      {
+                        "name": "outcome"
+                      }
+                    ],
+                    "legend": "{{caller}} to {{dependency}}: {{outcome}}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "requests-in-flight": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Requests in flight",
+            "description": ""
+          },
+          "plugin": {
+            "kind": "signoz/TimeSeriesPanel",
+            "spec": {
+              "formatting": {
+                "unit": "none",
+                "decimalPrecision": "2"
+              },
+              "legend": {
+                "position": "bottom"
+              },
+              "visualization": {
+                "fillSpans": false
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "time_series",
+              "spec": {
+                "plugin": {
+                  "kind": "signoz/BuilderQuery",
+                  "spec": {
+                    "name": "A",
+                    "signal": "metrics",
+                    "disabled": false,
+                    "stepInterval": 60,
+                    "aggregations": [
+                      {
+                        "metricName": "resilience.in_flight",
+                        "timeAggregation": "max",
+                        "spaceAggregation": "sum"
+                      }
+                    ],
+                    "filter": {
+                      "expression": "deployment.environment.name IN $environment"
+                    },
+                    "groupBy": [
+                      {
+                        "name": "service.name"
+                      },
+                      {
+                        "name": "group"
+                      }
+                    ],
+                    "legend": "{{service.name}} {{group}}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "queue-depth": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Queue depth",
+            "description": ""
+          },
+          "plugin": {
+            "kind": "signoz/TimeSeriesPanel",
+            "spec": {
+              "formatting": {
+                "unit": "none",
+                "decimalPrecision": "2"
+              },
+              "legend": {
+                "position": "bottom"
+              },
+              "visualization": {
+                "fillSpans": false
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "time_series",
+              "spec": {
+                "plugin": {
+                  "kind": "signoz/BuilderQuery",
+                  "spec": {
+                    "name": "A",
+                    "signal": "metrics",
+                    "disabled": false,
+                    "stepInterval": 60,
+                    "aggregations": [
+                      {
+                        "metricName": "resilience.queue.depth",
+                        "timeAggregation": "max",
+                        "spaceAggregation": "sum"
+                      }
+                    ],
+                    "filter": {
+                      "expression": "deployment.environment.name IN $environment"
+                    },
+                    "groupBy": [
+                      {
+                        "name": "service.name"
+                      },
+                      {
+                        "name": "group"
+                      }
+                    ],
+                    "legend": "{{service.name}} {{group}}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "shed-requests": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Shed requests",
+            "description": ""
+          },
+          "plugin": {
+            "kind": "signoz/TimeSeriesPanel",
+            "spec": {
+              "formatting": {
+                "unit": "none",
+                "decimalPrecision": "2"
+              },
+              "legend": {
+                "position": "bottom"
+              },
+              "visualization": {
+                "fillSpans": false
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "time_series",
+              "spec": {
+                "plugin": {
+                  "kind": "signoz/BuilderQuery",
+                  "spec": {
+                    "name": "A",
+                    "signal": "metrics",
+                    "disabled": false,
+                    "stepInterval": 60,
+                    "aggregations": [
+                      {
+                        "metricName": "resilience.rejections",
+                        "timeAggregation": "increase",
+                        "spaceAggregation": "sum"
+                      }
+                    ],
+                    "filter": {
+                      "expression": "deployment.environment.name IN $environment"
+                    },
+                    "groupBy": [
+                      {
+                        "name": "service.name"
+                      },
+                      {
+                        "name": "group"
+                      },
+                      {
+                        "name": "reason"
+                      }
+                    ],
+                    "legend": "{{service.name}} {{group}}: {{reason}}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      },
+      "wait-for-a-connection-pool-slot-p95": {
+        "kind": "Panel",
+        "spec": {
+          "display": {
+            "name": "Wait for a connection pool slot p95",
+            "description": ""
+          },
+          "plugin": {
+            "kind": "signoz/TimeSeriesPanel",
+            "spec": {
+              "formatting": {
+                "unit": "s",
+                "decimalPrecision": "2"
+              },
+              "legend": {
+                "position": "bottom"
+              },
+              "visualization": {
+                "fillSpans": false
+              }
+            }
+          },
+          "queries": [
+            {
+              "kind": "time_series",
+              "spec": {
+                "plugin": {
+                  "kind": "signoz/BuilderQuery",
+                  "spec": {
+                    "name": "A",
+                    "signal": "metrics",
+                    "disabled": false,
+                    "stepInterval": 60,
+                    "aggregations": [
+                      {
+                        "metricName": "resilience.pool.wait.bucket",
+                        "timeAggregation": "rate",
+                        "spaceAggregation": "p95"
+                      }
+                    ],
+                    "filter": {
+                      "expression": "deployment.environment.name IN $environment"
+                    },
+                    "groupBy": [
+                      {
+                        "name": "service.name"
+                      },
+                      {
+                        "name": "group"
+                      }
+                    ],
+                    "legend": "{{service.name}} {{group}}"
+                  }
+                }
+              }
+            }
+          ]
+        }
+      }
+    },
+    "layouts": [
+      {
+        "kind": "Grid",
+        "spec": {
+          "display": {
+            "title": "Rate and errors",
+            "collapse": {
+              "open": true
+            }
+          },
+          "items": [
+            {
+              "x": 0,
+              "y": 0,
+              "width": 6,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/requests-per-second-by-service-and-route"
+              }
+            },
+            {
+              "x": 6,
+              "y": 0,
+              "width": 6,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/5xx-responses-by-service-and-route"
+              }
+            },
+            {
+              "x": 0,
+              "y": 6,
+              "width": 6,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/5xx-share-by-service"
+              }
+            },
+            {
+              "x": 6,
+              "y": 6,
+              "width": 6,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/http-responses-by-status"
+              }
+            },
+            {
+              "x": 0,
+              "y": 12,
+              "width": 6,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/responses-other-than-ok-by-outcome"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "kind": "Grid",
+        "spec": {
+          "display": {
+            "title": "Duration",
+            "collapse": {
+              "open": true
+            }
+          },
+          "items": [
+            {
+              "x": 0,
+              "y": 0,
+              "width": 6,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/p50-latency-by-service"
+              }
+            },
+            {
+              "x": 6,
+              "y": 0,
+              "width": 6,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/p95-latency-by-service"
+              }
+            },
+            {
+              "x": 0,
+              "y": 6,
+              "width": 6,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/p99-latency-by-service"
+              }
+            },
+            {
+              "x": 6,
+              "y": 6,
+              "width": 6,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/p95-latency-of-successful-requests-by-route"
+              }
+            }
+          ]
+        }
+      },
+      {
+        "kind": "Grid",
+        "spec": {
+          "display": {
+            "title": "Breakers, concurrency and shedding",
+            "collapse": {
+              "open": true
+            }
+          },
+          "items": [
+            {
+              "x": 0,
+              "y": 0,
+              "width": 6,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/breaker-transitions"
+              }
+            },
+            {
+              "x": 6,
+              "y": 0,
+              "width": 6,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/calls-a-breaker-saw-fail-or-rejected"
+              }
+            },
+            {
+              "x": 0,
+              "y": 6,
+              "width": 6,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/requests-in-flight"
+              }
+            },
+            {
+              "x": 6,
+              "y": 6,
+              "width": 6,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/queue-depth"
+              }
+            },
+            {
+              "x": 0,
+              "y": 12,
+              "width": 6,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/shed-requests"
+              }
+            },
+            {
+              "x": 6,
+              "y": 12,
+              "width": 6,
+              "height": 6,
+              "content": {
+                "$ref": "#/spec/panels/wait-for-a-connection-pool-slot-p95"
+              }
+            }
+          ]
+        }
+      }
+    ]
+  }
+}

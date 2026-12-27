@@ -1,0 +1,1042 @@
+[
+  {
+    "alert": "Reservation p95 latency above 500 ms",
+    "alertType": "METRIC_BASED_ALERT",
+    "description": "Successful reservation requests are slow, once the traffic floor is met.",
+    "ruleType": "threshold_rule",
+    "schemaVersion": "v2alpha1",
+    "version": "v5",
+    "condition": {
+      "compositeQuery": {
+        "queryType": "builder",
+        "panelType": "graph",
+        "queries": [
+          {
+            "type": "builder_query",
+            "spec": {
+              "name": "A",
+              "signal": "metrics",
+              "disabled": true,
+              "stepInterval": 60,
+              "aggregations": [
+                {
+                  "metricName": "http.server.request.duration.bucket",
+                  "timeAggregation": "rate",
+                  "spaceAggregation": "p95"
+                }
+              ],
+              "filter": {
+                "expression": "service.name = 'gateway' AND http.route = '/api/cart/reserve' AND outcome = 'OK'"
+              },
+              "groupBy": [
+                {
+                  "name": "deployment.environment.name"
+                }
+              ]
+            }
+          },
+          {
+            "type": "builder_query",
+            "spec": {
+              "name": "B",
+              "signal": "metrics",
+              "disabled": true,
+              "stepInterval": 60,
+              "aggregations": [
+                {
+                  "metricName": "http.server.request.duration.count",
+                  "timeAggregation": "increase",
+                  "spaceAggregation": "sum"
+                }
+              ],
+              "filter": {
+                "expression": "service.name = 'gateway' AND http.route = '/api/cart/reserve' AND outcome = 'OK'"
+              },
+              "groupBy": [
+                {
+                  "name": "deployment.environment.name"
+                }
+              ]
+            }
+          },
+          {
+            "type": "builder_formula",
+            "spec": {
+              "name": "F1",
+              "expression": "B >= __TRAFFIC_FLOOR__ ? A : 0",
+              "disabled": false
+            }
+          }
+        ],
+        "unit": "s"
+      },
+      "selectedQueryName": "F1",
+      "thresholds": {
+        "kind": "basic",
+        "spec": [
+          {
+            "name": "warning",
+            "op": "above",
+            "matchType": "all_the_times",
+            "target": 0.5,
+            "targetUnit": "s",
+            "channels": [
+              "blinkut-operators"
+            ]
+          }
+        ]
+      }
+    },
+    "evaluation": {
+      "kind": "rolling",
+      "spec": {
+        "evalWindow": "2m",
+        "frequency": "1m0s"
+      }
+    },
+    "notificationSettings": {
+      "groupBy": [
+        "deployment.environment.name"
+      ],
+      "renotify": {
+        "enabled": true,
+        "interval": "1h",
+        "alertStates": [
+          "firing"
+        ]
+      }
+    },
+    "labels": {
+      "project": "blinkut",
+      "severity": "warning"
+    },
+    "annotations": {
+      "summary": "Reservation p95 latency above 500 ms in {{$deployment.environment.name}}: {{$value}}, threshold {{$threshold}}",
+      "description": "Successful reservation requests are slow, once the traffic floor is met.",
+      "dashboard": "__SIGNOZ_URL__/dashboard/__DASHBOARD:blinkut-service-reliability__",
+      "service": "inventory",
+      "observed": "{{$value}}",
+      "threshold": "above {{$threshold}}"
+    }
+  },
+  {
+    "alert": "Checkout p95 latency above 1000 ms",
+    "alertType": "METRIC_BASED_ALERT",
+    "description": "Successful checkout requests are slow, once the traffic floor is met.",
+    "ruleType": "threshold_rule",
+    "schemaVersion": "v2alpha1",
+    "version": "v5",
+    "condition": {
+      "compositeQuery": {
+        "queryType": "builder",
+        "panelType": "graph",
+        "queries": [
+          {
+            "type": "builder_query",
+            "spec": {
+              "name": "A",
+              "signal": "metrics",
+              "disabled": true,
+              "stepInterval": 60,
+              "aggregations": [
+                {
+                  "metricName": "http.server.request.duration.bucket",
+                  "timeAggregation": "rate",
+                  "spaceAggregation": "p95"
+                }
+              ],
+              "filter": {
+                "expression": "service.name = 'gateway' AND http.route = '/api/checkout' AND outcome = 'OK'"
+              },
+              "groupBy": [
+                {
+                  "name": "deployment.environment.name"
+                }
+              ]
+            }
+          },
+          {
+            "type": "builder_query",
+            "spec": {
+              "name": "B",
+              "signal": "metrics",
+              "disabled": true,
+              "stepInterval": 60,
+              "aggregations": [
+                {
+                  "metricName": "http.server.request.duration.count",
+                  "timeAggregation": "increase",
+                  "spaceAggregation": "sum"
+                }
+              ],
+              "filter": {
+                "expression": "service.name = 'gateway' AND http.route = '/api/checkout' AND outcome = 'OK'"
+              },
+              "groupBy": [
+                {
+                  "name": "deployment.environment.name"
+                }
+              ]
+            }
+          },
+          {
+            "type": "builder_formula",
+            "spec": {
+              "name": "F1",
+              "expression": "B >= __TRAFFIC_FLOOR__ ? A : 0",
+              "disabled": false
+            }
+          }
+        ],
+        "unit": "s"
+      },
+      "selectedQueryName": "F1",
+      "thresholds": {
+        "kind": "basic",
+        "spec": [
+          {
+            "name": "warning",
+            "op": "above",
+            "matchType": "all_the_times",
+            "target": 1,
+            "targetUnit": "s",
+            "channels": [
+              "blinkut-operators"
+            ]
+          }
+        ]
+      }
+    },
+    "evaluation": {
+      "kind": "rolling",
+      "spec": {
+        "evalWindow": "2m",
+        "frequency": "1m0s"
+      }
+    },
+    "notificationSettings": {
+      "groupBy": [
+        "deployment.environment.name"
+      ],
+      "renotify": {
+        "enabled": true,
+        "interval": "1h",
+        "alertStates": [
+          "firing"
+        ]
+      }
+    },
+    "labels": {
+      "project": "blinkut",
+      "severity": "warning"
+    },
+    "annotations": {
+      "summary": "Checkout p95 latency above 1000 ms in {{$deployment.environment.name}}: {{$value}}, threshold {{$threshold}}",
+      "description": "Successful checkout requests are slow, once the traffic floor is met.",
+      "dashboard": "__SIGNOZ_URL__/dashboard/__DASHBOARD:blinkut-service-reliability__",
+      "service": "checkout",
+      "observed": "{{$value}}",
+      "threshold": "above {{$threshold}}"
+    }
+  },
+  {
+    "alert": "Catalog projection lag above 5 s",
+    "alertType": "METRIC_BASED_ALERT",
+    "description": "Stock shown to customers is behind Inventory.",
+    "ruleType": "threshold_rule",
+    "schemaVersion": "v2alpha1",
+    "version": "v5",
+    "condition": {
+      "compositeQuery": {
+        "queryType": "builder",
+        "panelType": "graph",
+        "queries": [
+          {
+            "type": "builder_query",
+            "spec": {
+              "name": "A",
+              "signal": "metrics",
+              "disabled": false,
+              "stepInterval": 60,
+              "aggregations": [
+                {
+                  "metricName": "catalog.projection.lag.bucket",
+                  "timeAggregation": "rate",
+                  "spaceAggregation": "p95"
+                }
+              ],
+              "groupBy": [
+                {
+                  "name": "deployment.environment.name"
+                },
+                {
+                  "name": "service.name"
+                }
+              ]
+            }
+          }
+        ],
+        "unit": "s"
+      },
+      "selectedQueryName": "A",
+      "thresholds": {
+        "kind": "basic",
+        "spec": [
+          {
+            "name": "warning",
+            "op": "above",
+            "matchType": "all_the_times",
+            "target": 5,
+            "targetUnit": "s",
+            "channels": [
+              "blinkut-operators"
+            ]
+          }
+        ]
+      }
+    },
+    "evaluation": {
+      "kind": "rolling",
+      "spec": {
+        "evalWindow": "1m",
+        "frequency": "1m0s"
+      }
+    },
+    "notificationSettings": {
+      "groupBy": [
+        "deployment.environment.name",
+        "service.name"
+      ],
+      "renotify": {
+        "enabled": true,
+        "interval": "1h",
+        "alertStates": [
+          "firing"
+        ]
+      }
+    },
+    "labels": {
+      "project": "blinkut",
+      "severity": "warning"
+    },
+    "annotations": {
+      "summary": "Catalog projection lag above 5 s in {{$deployment.environment.name}} {{$service.name}}: {{$value}}, threshold {{$threshold}}",
+      "description": "Stock shown to customers is behind Inventory.",
+      "dashboard": "__SIGNOZ_URL__/dashboard/__DASHBOARD:blinkut-flash-sale-overview__",
+      "service": "{{$service.name}}",
+      "observed": "{{$value}}",
+      "threshold": "above {{$threshold}}"
+    }
+  },
+  {
+    "alert": "PostgreSQL pool above 85%",
+    "alertType": "METRIC_BASED_ALERT",
+    "description": "A service is close to using every connection of a pool.",
+    "ruleType": "threshold_rule",
+    "schemaVersion": "v2alpha1",
+    "version": "v5",
+    "condition": {
+      "compositeQuery": {
+        "queryType": "builder",
+        "panelType": "graph",
+        "queries": [
+          {
+            "type": "builder_query",
+            "spec": {
+              "name": "A",
+              "signal": "metrics",
+              "disabled": true,
+              "stepInterval": 60,
+              "aggregations": [
+                {
+                  "metricName": "db.pool.connections",
+                  "timeAggregation": "max",
+                  "spaceAggregation": "max"
+                }
+              ],
+              "filter": {
+                "expression": "state = 'used'"
+              },
+              "groupBy": [
+                {
+                  "name": "deployment.environment.name"
+                },
+                {
+                  "name": "service.name"
+                },
+                {
+                  "name": "service.instance.id"
+                },
+                {
+                  "name": "pool"
+                }
+              ]
+            }
+          },
+          {
+            "type": "builder_query",
+            "spec": {
+              "name": "B",
+              "signal": "metrics",
+              "disabled": true,
+              "stepInterval": 60,
+              "aggregations": [
+                {
+                  "metricName": "db.pool.connections",
+                  "timeAggregation": "max",
+                  "spaceAggregation": "max"
+                }
+              ],
+              "filter": {
+                "expression": "state = 'max'"
+              },
+              "groupBy": [
+                {
+                  "name": "deployment.environment.name"
+                },
+                {
+                  "name": "service.name"
+                },
+                {
+                  "name": "service.instance.id"
+                },
+                {
+                  "name": "pool"
+                }
+              ]
+            }
+          },
+          {
+            "type": "builder_formula",
+            "spec": {
+              "name": "F1",
+              "expression": "A * 100 / B",
+              "disabled": false
+            }
+          }
+        ],
+        "unit": "percent"
+      },
+      "selectedQueryName": "F1",
+      "thresholds": {
+        "kind": "basic",
+        "spec": [
+          {
+            "name": "warning",
+            "op": "above",
+            "matchType": "all_the_times",
+            "target": 85,
+            "targetUnit": "percent",
+            "channels": [
+              "blinkut-operators"
+            ]
+          }
+        ]
+      }
+    },
+    "evaluation": {
+      "kind": "rolling",
+      "spec": {
+        "evalWindow": "2m",
+        "frequency": "1m0s"
+      }
+    },
+    "notificationSettings": {
+      "groupBy": [
+        "deployment.environment.name",
+        "service.name",
+        "service.instance.id",
+        "pool"
+      ],
+      "renotify": {
+        "enabled": true,
+        "interval": "1h",
+        "alertStates": [
+          "firing"
+        ]
+      }
+    },
+    "labels": {
+      "project": "blinkut",
+      "severity": "warning"
+    },
+    "annotations": {
+      "summary": "PostgreSQL pool above 85% in {{$deployment.environment.name}} {{$service.name}} {{$pool}}: {{$value}}, threshold {{$threshold}}",
+      "description": "A service is close to using every connection of a pool.",
+      "dashboard": "__SIGNOZ_URL__/dashboard/__DASHBOARD:blinkut-infrastructure__",
+      "service": "{{$service.name}}",
+      "observed": "{{$value}}",
+      "threshold": "above {{$threshold}}",
+      "detail": "pool {{$pool}}"
+    }
+  },
+  {
+    "alert": "Redis memory above 80%",
+    "alertType": "METRIC_BASED_ALERT",
+    "description": "Redis is close to its configured memory limit.",
+    "ruleType": "threshold_rule",
+    "schemaVersion": "v2alpha1",
+    "version": "v5",
+    "condition": {
+      "compositeQuery": {
+        "queryType": "builder",
+        "panelType": "graph",
+        "queries": [
+          {
+            "type": "builder_query",
+            "spec": {
+              "name": "A",
+              "signal": "metrics",
+              "disabled": true,
+              "stepInterval": 60,
+              "aggregations": [
+                {
+                  "metricName": "redis.memory.used",
+                  "timeAggregation": "max",
+                  "spaceAggregation": "max"
+                }
+              ],
+              "groupBy": [
+                {
+                  "name": "deployment.environment.name"
+                }
+              ]
+            }
+          },
+          {
+            "type": "builder_query",
+            "spec": {
+              "name": "B",
+              "signal": "metrics",
+              "disabled": true,
+              "stepInterval": 60,
+              "aggregations": [
+                {
+                  "metricName": "redis.maxmemory",
+                  "timeAggregation": "max",
+                  "spaceAggregation": "max"
+                }
+              ],
+              "groupBy": [
+                {
+                  "name": "deployment.environment.name"
+                }
+              ]
+            }
+          },
+          {
+            "type": "builder_formula",
+            "spec": {
+              "name": "F1",
+              "expression": "A * 100 / B",
+              "disabled": false
+            }
+          }
+        ],
+        "unit": "percent"
+      },
+      "selectedQueryName": "F1",
+      "thresholds": {
+        "kind": "basic",
+        "spec": [
+          {
+            "name": "warning",
+            "op": "above",
+            "matchType": "all_the_times",
+            "target": 80,
+            "targetUnit": "percent",
+            "channels": [
+              "blinkut-operators"
+            ]
+          }
+        ]
+      }
+    },
+    "evaluation": {
+      "kind": "rolling",
+      "spec": {
+        "evalWindow": "2m",
+        "frequency": "1m0s"
+      }
+    },
+    "notificationSettings": {
+      "groupBy": [
+        "deployment.environment.name"
+      ],
+      "renotify": {
+        "enabled": true,
+        "interval": "1h",
+        "alertStates": [
+          "firing"
+        ]
+      }
+    },
+    "labels": {
+      "project": "blinkut",
+      "severity": "warning"
+    },
+    "annotations": {
+      "summary": "Redis memory above 80% in {{$deployment.environment.name}}: {{$value}}, threshold {{$threshold}}",
+      "description": "Redis is close to its configured memory limit.",
+      "dashboard": "__SIGNOZ_URL__/dashboard/__DASHBOARD:blinkut-infrastructure__",
+      "service": "redis",
+      "observed": "{{$value}}",
+      "threshold": "above {{$threshold}}"
+    }
+  },
+  {
+    "alert": "Host CPU above 85%",
+    "alertType": "METRIC_BASED_ALERT",
+    "description": "The host has little CPU left.",
+    "ruleType": "threshold_rule",
+    "schemaVersion": "v2alpha1",
+    "version": "v5",
+    "condition": {
+      "compositeQuery": {
+        "queryType": "builder",
+        "panelType": "graph",
+        "queries": [
+          {
+            "type": "builder_query",
+            "spec": {
+              "name": "A",
+              "signal": "metrics",
+              "disabled": true,
+              "stepInterval": 60,
+              "aggregations": [
+                {
+                  "metricName": "system.cpu.utilization",
+                  "timeAggregation": "avg",
+                  "spaceAggregation": "avg"
+                }
+              ],
+              "filter": {
+                "expression": "state = 'idle'"
+              },
+              "groupBy": [
+                {
+                  "name": "deployment.environment.name"
+                }
+              ]
+            }
+          },
+          {
+            "type": "builder_formula",
+            "spec": {
+              "name": "F1",
+              "expression": "(1 - A) * 100",
+              "disabled": false
+            }
+          }
+        ],
+        "unit": "percent"
+      },
+      "selectedQueryName": "F1",
+      "thresholds": {
+        "kind": "basic",
+        "spec": [
+          {
+            "name": "warning",
+            "op": "above",
+            "matchType": "all_the_times",
+            "target": 85,
+            "targetUnit": "percent",
+            "channels": [
+              "blinkut-operators"
+            ]
+          }
+        ]
+      }
+    },
+    "evaluation": {
+      "kind": "rolling",
+      "spec": {
+        "evalWindow": "2m",
+        "frequency": "1m0s"
+      }
+    },
+    "notificationSettings": {
+      "groupBy": [
+        "deployment.environment.name"
+      ],
+      "renotify": {
+        "enabled": true,
+        "interval": "1h",
+        "alertStates": [
+          "firing"
+        ]
+      }
+    },
+    "labels": {
+      "project": "blinkut",
+      "severity": "warning"
+    },
+    "annotations": {
+      "summary": "Host CPU above 85% in {{$deployment.environment.name}}: {{$value}}, threshold {{$threshold}}",
+      "description": "The host has little CPU left.",
+      "dashboard": "__SIGNOZ_URL__/dashboard/__DASHBOARD:blinkut-infrastructure__",
+      "service": "host",
+      "observed": "{{$value}}",
+      "threshold": "above {{$threshold}}"
+    }
+  },
+  {
+    "alert": "New dead letters",
+    "alertType": "METRIC_BASED_ALERT",
+    "description": "An event, webhook or notification was set aside for an operator. See the dead letter runbook.",
+    "ruleType": "threshold_rule",
+    "schemaVersion": "v2alpha1",
+    "version": "v5",
+    "condition": {
+      "compositeQuery": {
+        "queryType": "builder",
+        "panelType": "graph",
+        "queries": [
+          {
+            "type": "builder_query",
+            "spec": {
+              "name": "A",
+              "signal": "metrics",
+              "disabled": true,
+              "stepInterval": 60,
+              "aggregations": [
+                {
+                  "metricName": "catalog.projector.dead_letters",
+                  "timeAggregation": "increase",
+                  "spaceAggregation": "sum"
+                }
+              ],
+              "groupBy": [
+                {
+                  "name": "deployment.environment.name"
+                },
+                {
+                  "name": "service.name"
+                }
+              ]
+            }
+          },
+          {
+            "type": "builder_query",
+            "spec": {
+              "name": "B",
+              "signal": "metrics",
+              "disabled": true,
+              "stepInterval": 60,
+              "aggregations": [
+                {
+                  "metricName": "inventory.product.projector.dead_letters",
+                  "timeAggregation": "increase",
+                  "spaceAggregation": "sum"
+                }
+              ],
+              "groupBy": [
+                {
+                  "name": "deployment.environment.name"
+                },
+                {
+                  "name": "service.name"
+                }
+              ]
+            }
+          },
+          {
+            "type": "builder_query",
+            "spec": {
+              "name": "C",
+              "signal": "metrics",
+              "disabled": true,
+              "stepInterval": 60,
+              "aggregations": [
+                {
+                  "metricName": "checkout.projector.dead_letters",
+                  "timeAggregation": "increase",
+                  "spaceAggregation": "sum"
+                }
+              ],
+              "groupBy": [
+                {
+                  "name": "deployment.environment.name"
+                },
+                {
+                  "name": "service.name"
+                }
+              ]
+            }
+          },
+          {
+            "type": "builder_query",
+            "spec": {
+              "name": "D",
+              "signal": "metrics",
+              "disabled": true,
+              "stepInterval": 60,
+              "aggregations": [
+                {
+                  "metricName": "notification.ingested",
+                  "timeAggregation": "increase",
+                  "spaceAggregation": "sum"
+                }
+              ],
+              "filter": {
+                "expression": "result = 'dead_letter'"
+              },
+              "groupBy": [
+                {
+                  "name": "deployment.environment.name"
+                },
+                {
+                  "name": "service.name"
+                }
+              ]
+            }
+          },
+          {
+            "type": "builder_query",
+            "spec": {
+              "name": "E",
+              "signal": "metrics",
+              "disabled": true,
+              "stepInterval": 60,
+              "aggregations": [
+                {
+                  "metricName": "notification.deliveries",
+                  "timeAggregation": "increase",
+                  "spaceAggregation": "sum"
+                }
+              ],
+              "filter": {
+                "expression": "result = 'dead_letter'"
+              },
+              "groupBy": [
+                {
+                  "name": "deployment.environment.name"
+                },
+                {
+                  "name": "service.name"
+                }
+              ]
+            }
+          },
+          {
+            "type": "builder_query",
+            "spec": {
+              "name": "G",
+              "signal": "metrics",
+              "disabled": true,
+              "stepInterval": 60,
+              "aggregations": [
+                {
+                  "metricName": "checkout.webhook.processing.duration.count",
+                  "timeAggregation": "increase",
+                  "spaceAggregation": "sum"
+                }
+              ],
+              "filter": {
+                "expression": "result = 'dead_letter'"
+              },
+              "groupBy": [
+                {
+                  "name": "deployment.environment.name"
+                },
+                {
+                  "name": "service.name"
+                }
+              ]
+            }
+          },
+          {
+            "type": "builder_formula",
+            "spec": {
+              "name": "F1",
+              "expression": "A + B + C + D + E + G",
+              "disabled": false
+            }
+          }
+        ]
+      },
+      "selectedQueryName": "F1",
+      "thresholds": {
+        "kind": "basic",
+        "spec": [
+          {
+            "name": "warning",
+            "op": "above",
+            "matchType": "at_least_once",
+            "target": 0,
+            "targetUnit": "",
+            "channels": [
+              "blinkut-operators"
+            ]
+          }
+        ]
+      }
+    },
+    "evaluation": {
+      "kind": "rolling",
+      "spec": {
+        "evalWindow": "1m",
+        "frequency": "1m0s"
+      }
+    },
+    "notificationSettings": {
+      "groupBy": [
+        "deployment.environment.name",
+        "service.name"
+      ],
+      "renotify": {
+        "enabled": true,
+        "interval": "1h",
+        "alertStates": [
+          "firing"
+        ]
+      }
+    },
+    "labels": {
+      "project": "blinkut",
+      "severity": "warning"
+    },
+    "annotations": {
+      "summary": "New dead letters in {{$deployment.environment.name}} {{$service.name}}: {{$value}}, threshold {{$threshold}}",
+      "description": "An event, webhook or notification was set aside for an operator. See the dead letter runbook.",
+      "dashboard": "__SIGNOZ_URL__/dashboard/__DASHBOARD:blinkut-infrastructure__",
+      "service": "{{$service.name}}",
+      "observed": "{{$value}}",
+      "threshold": "above {{$threshold}}"
+    }
+  },
+  {
+    "alert": "Telemetry export failing",
+    "alertType": "METRIC_BASED_ALERT",
+    "description": "The Collector cannot deliver to SigNoz. Dashboards and other alerts may be blind.",
+    "ruleType": "threshold_rule",
+    "schemaVersion": "v2alpha1",
+    "version": "v5",
+    "condition": {
+      "compositeQuery": {
+        "queryType": "builder",
+        "panelType": "graph",
+        "queries": [
+          {
+            "type": "builder_query",
+            "spec": {
+              "name": "A",
+              "signal": "metrics",
+              "disabled": true,
+              "stepInterval": 60,
+              "aggregations": [
+                {
+                  "metricName": "otelcol_exporter_send_failed_spans",
+                  "timeAggregation": "increase",
+                  "spaceAggregation": "sum"
+                }
+              ],
+              "groupBy": [
+                {
+                  "name": "deployment.environment.name"
+                }
+              ]
+            }
+          },
+          {
+            "type": "builder_query",
+            "spec": {
+              "name": "B",
+              "signal": "metrics",
+              "disabled": true,
+              "stepInterval": 60,
+              "aggregations": [
+                {
+                  "metricName": "otelcol_exporter_send_failed_metric_points",
+                  "timeAggregation": "increase",
+                  "spaceAggregation": "sum"
+                }
+              ],
+              "groupBy": [
+                {
+                  "name": "deployment.environment.name"
+                }
+              ]
+            }
+          },
+          {
+            "type": "builder_query",
+            "spec": {
+              "name": "C",
+              "signal": "metrics",
+              "disabled": true,
+              "stepInterval": 60,
+              "aggregations": [
+                {
+                  "metricName": "otelcol_exporter_send_failed_log_records",
+                  "timeAggregation": "increase",
+                  "spaceAggregation": "sum"
+                }
+              ],
+              "groupBy": [
+                {
+                  "name": "deployment.environment.name"
+                }
+              ]
+            }
+          },
+          {
+            "type": "builder_formula",
+            "spec": {
+              "name": "F1",
+              "expression": "A + B + C",
+              "disabled": false
+            }
+          }
+        ]
+      },
+      "selectedQueryName": "F1",
+      "thresholds": {
+        "kind": "basic",
+        "spec": [
+          {
+            "name": "warning",
+            "op": "above",
+            "matchType": "all_the_times",
+            "target": 0,
+            "targetUnit": "",
+            "channels": [
+              "blinkut-operators"
+            ]
+          }
+        ]
+      }
+    },
+    "evaluation": {
+      "kind": "rolling",
+      "spec": {
+        "evalWindow": "1m",
+        "frequency": "1m0s"
+      }
+    },
+    "notificationSettings": {
+      "groupBy": [
+        "deployment.environment.name"
+      ],
+      "renotify": {
+        "enabled": true,
+        "interval": "1h",
+        "alertStates": [
+          "firing"
+        ]
+      }
+    },
+    "labels": {
+      "project": "blinkut",
+      "severity": "warning"
+    },
+    "annotations": {
+      "summary": "Telemetry export failing in {{$deployment.environment.name}}: {{$value}}, threshold {{$threshold}}",
+      "description": "The Collector cannot deliver to SigNoz. Dashboards and other alerts may be blind.",
+      "dashboard": "__SIGNOZ_URL__/dashboard/__DASHBOARD:blinkut-infrastructure__",
+      "service": "otel-collector",
+      "observed": "{{$value}}",
+      "threshold": "above {{$threshold}}"
+    }
+  }
+]
