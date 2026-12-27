@@ -47,6 +47,15 @@ class HotSkuVerdict(unittest.TestCase):
         self.assertEqual(summary["metrics"]["stages"]["contest"]["rps_sustained"], 8)  # 4 answers in its 0.5 s.
         self.assertIn("| idle | yes | 8 | missed | 4 |", text)
 
+    def test_a_stage_that_several_workers_ran_is_one_stage(self):
+        for target, start, reached in ((2, 100.0, 100.2), (3, 100.1, 100.4)):
+            self.run.records.append({"kind": "stage", "name": "contest", "measured": True, "target": target, "from": start,
+                                     "plateau_from": start, "to": start + 0.5, "reached_at": reached, "users_at_end": target})
+        summary, text = self.judge(PASSED)
+        stage, = summary["stages_run"]
+        self.assertEqual((stage["target"], stage["users_at_end"], stage["from"], stage["to"]), (5, 5, 100.0, 100.6))
+        self.assertIn("| contest | yes | 5 | yes | 5 |", text)
+
     def test_only_passed_exits_with_zero(self):
         self.assertEqual([v for v, code in EXIT_CODES.items() if code == 0], [PASSED])
         self.assertEqual(set(EXIT_CODES), set(Verdict))

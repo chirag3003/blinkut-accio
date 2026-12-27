@@ -46,7 +46,7 @@ def evaluate(directory):
         "resources": _resources(evidence),
         "dataset": list(evidence.pairs.values()),
         "facts": evidence.of("fact"),
-        "stages_run": evidence.of("stage"),
+        "stages_run": _stages_run(evidence.of("stage")),
         "operator": operator,
         "settings": settings,
         "generator": evidence.generator,
@@ -114,6 +114,23 @@ def _stages(measured, opened, seconds, run):
         stages[name] = metrics.summarize(attempts, start, length) | {
             "seconds": length, "routes": metrics.by("route", attempts, start, length)}
     return stages
+
+
+def _stages_run(records):
+    """Each stage once: the workers ran it together, each with its share."""
+    found = {}
+    for record in records:
+        stage = found.setdefault(record["name"], record)
+        if stage is record:
+            continue
+        missed = None in (stage["reached_at"], record["reached_at"])
+        found[record["name"]] = stage | {
+            "target": stage["target"] + record["target"], "users_at_end": stage["users_at_end"] + record["users_at_end"],
+            "from": min(stage["from"], record["from"]), "plateau_from": min(stage["plateau_from"], record["plateau_from"]),
+            "to": max(stage["to"], record["to"]),
+            "reached_at": None if missed else max(stage["reached_at"], record["reached_at"]),
+        }
+    return list(found.values())
 
 
 def _targets(evidence, measured):

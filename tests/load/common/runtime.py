@@ -129,10 +129,14 @@ class Run:
         self.recorder.write({"kind": "fault", "error": repr(error)[:200]})
 
     def end(self):
-        self.environment.runner.stop()
+        runner = self.environment.runner
+        # Only the customers for now: stop() also kills a load shape, which is all that
+        # Locust's main greenlet waits for, so it would exit before the shard is delivered.
+        runner.stop_users(runner.user_classes_count)
         if self._watcher:
             self._watcher.kill()  # Nobody writes to the shard after this.
         self.recorder.finish()
+        runner.stop()
         if self.environment.web_ui:
             self.environment.web_ui.stop()
         # Failed requests are evidence for the report, not a failure to run.
