@@ -91,15 +91,22 @@ up:
 down:
 	docker compose down
 
-.PHONY: backup restore restore-switch bootstrap prod-seed prod-restock prod-update-product rehearse rehearse-clean lint-deploy
+.PHONY: backup restore restore-switch bootstrap prod-seed prod-restock prod-update-product prod-audit fault-slow-inventory fault-kill-consumer rehearse rehearse-clean lint-deploy
 
 # Production commands. They act on the Swarm that the docker command talks to,
 # with the settings in deploy/.env or DEPLOY_ENV_FILE.
 bootstrap:
 	@deploy/scripts/bootstrap.sh
 
-prod-seed prod-restock prod-update-product:
+prod-seed prod-restock prod-update-product prod-audit:
 	@deploy/scripts/admin.sh $(@:prod-%=%) $(ARGS)
+
+# Faults for an exercise, caused from the host and undone by the same command.
+fault-slow-inventory:
+	@deploy/scripts/fault-slow-inventory.sh "$(SECONDS)"
+
+fault-kill-consumer:
+	@deploy/scripts/fault-kill-consumer.sh
 
 # A verified, encrypted, off-host copy of the database, and the way back.
 backup:

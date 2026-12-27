@@ -120,6 +120,31 @@ If `AUDIT` is not set but `DATABASE_URL` is, the run uses `go run ./cmd/audit`.
 With neither, the verdict is inconclusive. Locust never receives the
 credentials: it starts with an environment of its own.
 
+### Against a deployment
+
+`make prod-audit ARGS="-pair store/product"`, run on the deployment host, does
+the same with the running release's tools image. From another machine, this
+`AUDIT` runs it over SSH, with the checkout in `blinkut` in the operator's home:
+
+```sh
+export AUDIT="sh -c 'ssh operator@blinkut.example.com \"make -s -C blinkut prod-audit ARGS=\\\"\$*\\\"\"' audit"
+```
+
+## Fault exercises
+
+Run on the deployment host while a load runs:
+
+```sh
+make fault-slow-inventory SECONDS=120   # Inventory answers later than callers wait
+make fault-kill-consumer                # kills the Catalog replica reading stock
+```
+
+The first delays what Inventory sends to the other services (`DELAY_MS`, 4000)
+and removes the delay when it ends or is interrupted. The second needs stock to
+be changing. It prints a timeline and fails unless another replica takes over
+and the projected stock equals Inventory's again. Neither has a switch in any
+service.
+
 ## Local stack
 
 `make load-local` starts an isolated system with two replicas of each service
