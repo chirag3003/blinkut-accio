@@ -60,6 +60,10 @@ func registerRoutes(app *fiber.App, r *service.Resources) error {
 	if err != nil {
 		return err
 	}
+	outboxAge, err := outbox.NewAgeGauge(r.Pools["background"], "inventory.outbox_events")
+	if err != nil {
+		return err
+	}
 	beat, err := newHeartbeat(r.Pools["background"])
 	if err != nil {
 		return err
@@ -87,6 +91,8 @@ func registerRoutes(app *fiber.App, r *service.Resources) error {
 	r.Go(products.run)
 	r.Go(relay.Run)
 	r.Go(beat.run)
+	r.Go(beat.reportBlocked)
+	r.Go(outboxAge.Run)
 	r.OnStop(stores.client.Close)
 	r.OnStop(func() { _ = room.close() })
 

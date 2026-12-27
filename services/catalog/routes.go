@@ -41,6 +41,10 @@ func registerRoutes(app *fiber.App, r *service.Resources) error {
 	if err != nil {
 		return err
 	}
+	outboxAge, err := outbox.NewAgeGauge(r.Pools["background"], "catalog.outbox_events")
+	if err != nil {
+		return err
+	}
 	index, err := newStoreIndex(r)
 	if err != nil {
 		return err
@@ -71,6 +75,7 @@ func registerRoutes(app *fiber.App, r *service.Resources) error {
 	r.Go(cache.health.run)
 	r.Go(func(ctx context.Context) { cache.runInvalidations(ctx, r.Pools["background"]) })
 	r.Go(relay.Run)
+	r.Go(outboxAge.Run)
 	r.Go(index.run)
 	r.OnStop(cache.loading.Wait) // Loads outlive the requests that started them.
 

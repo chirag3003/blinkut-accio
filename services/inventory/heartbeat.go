@@ -26,7 +26,6 @@ type heartbeat struct {
 	interval, blockedAfter time.Duration
 
 	blockedKeys metric.Int64Gauge
-	oldestAge   metric.Float64Gauge
 }
 
 func newHeartbeat(pool *pgxpool.Pool) (*heartbeat, error) {
@@ -38,11 +37,7 @@ func newHeartbeat(pool *pgxpool.Pool) (*heartbeat, error) {
 	if h.blockedAfter, err = config.Duration("INVENTORY_HEARTBEAT_BLOCKED_AFTER", 10*time.Second); err != nil {
 		return nil, err
 	}
-	meter := otel.Meter("blinkut")
-	if h.blockedKeys, err = meter.Int64Gauge("inventory.outbox.blocked_keys"); err != nil {
-		return nil, err
-	}
-	h.oldestAge, err = meter.Float64Gauge("inventory.outbox.oldest_unpublished_age", metric.WithUnit("s"))
+	h.blockedKeys, err = otel.Meter("blinkut").Int64Gauge("inventory.outbox.blocked_keys")
 	return h, err
 }
 
@@ -63,6 +58,42 @@ func (h *heartbeat) run(ctx context.Context) {
 	}
 }
 
+// reportBlocked samples the number of blocked keys on every replica. A gauge
+// keeps its last value, so one recorded only by the replica writing a beat
+// would outlive that replica's turn.
+func (h *heartbeat) reportBlocked(ctx context.Context) {
+	tick := time.NewTicker(h.interval)
+	defer tick.Stop()
+	for {
+		if err := h.sampleBlocked(ctx); err != nil && ctx.Err() == nil {
+			slog.Warn("blocked stock keys could not be counted", "error", err)
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-tick.C:
+		}
+	}
+}
+
+func (h *heartbeat) sampleBlocked(ctx context.Context) error {
+	ctx, cancel := context.WithTimeout(ctx, h.interval)
+	defer cancel()
+	// As many as a beat reports.
+	waiting, err := inventorydb.New(h.pool).OldestUnpublishedStock(ctx, events.MaxBlockedAggregates)
+	if err != nil {
+		return err
+	}
+	var blocked int64
+	for _, w := range waiting {
+		if w.AgeSeconds >= h.blockedAfter.Seconds() {
+			blocked++
+		}
+	}
+	h.blockedKeys.Record(ctx, blocked)
+	return nil
+}
+
 // beat writes one heartbeat if it is due.
 func (h *heartbeat) beat(ctx context.Context, q *inventorydb.Queries) error {
 	claimed, err := q.ClaimHeartbeat(ctx, h.interval.Seconds())
@@ -78,10 +109,8 @@ func (h *heartbeat) beat(ctx context.Context, q *inventorydb.Queries) error {
 		return err
 	}
 	var data events.InventoryHeartbeatData
-	var oldest float64
 	if len(waiting) > 0 {
-		oldest = max(0, waiting[0].AgeSeconds)
-		data.OldestUnpublishedAgeMS = int64(oldest * 1000)
+		data.OldestUnpublishedAgeMS = int64(max(0, waiting[0].AgeSeconds) * 1000)
 	}
 	for _, w := range waiting {
 		if w.AgeSeconds < h.blockedAfter.Seconds() {
@@ -97,9 +126,6 @@ func (h *heartbeat) beat(ctx context.Context, q *inventorydb.Queries) error {
 		}
 		data.BlockedAggregates = append(data.BlockedAggregates, blocked)
 	}
-	h.blockedKeys.Record(ctx, int64(len(data.BlockedAggregates)))
-	h.oldestAge.Record(ctx, oldest)
-
 	env, err := events.NewInventoryHeartbeat(claimed.Version, data, claimed.EmittedAt.Time)
 	if err != nil {
 		return err

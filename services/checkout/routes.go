@@ -95,6 +95,10 @@ func registerRoutes(app *fiber.App, r *service.Resources) error {
 	if err != nil {
 		return err
 	}
+	outboxAge, err := outbox.NewAgeGauge(r.Pools["background"], "checkout.outbox_events")
+	if err != nil {
+		return err
+	}
 
 	reservations, err := newReservationConsumer(r.Config, r.RabbitMQ, contradictions)
 	if err != nil {
@@ -121,6 +125,7 @@ func registerRoutes(app *fiber.App, r *service.Resources) error {
 		r.Go(func(ctx context.Context) { scan(ctx, w.interval, w.scan) })
 	}
 	r.Go(relay.Run)
+	r.Go(outboxAge.Run)
 	r.Go(reservations.Run)
 	r.OnStop(dispatcher.client.CloseIdleConnections)
 	r.OnStop(invClient.http.Close)
