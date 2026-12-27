@@ -5,3 +5,6 @@
 /coverage.out
 *.test
 *.pem
+__pycache__/
+/tests/load/.venv/
+/tests/load/reports/

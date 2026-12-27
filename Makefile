@@ -1,5 +1,5 @@
 SERVICE ?= gateway
-.PHONY: build run lint test e2e drill migrate generate seed restock update-product dlq-list dlq-inspect dlq-replay dlq-replay-all projection-rebuild projection-recover up down
+.PHONY: build run lint test e2e drill load test-load load-local migrate generate seed restock update-product dlq-list dlq-inspect dlq-replay dlq-replay-all projection-rebuild projection-recover up down
 
 build:
 	go build -o bin/ ./services/...
@@ -22,6 +22,27 @@ e2e:
 # A contended sale through a stop of every dependency and service.
 drill:
 	BLINKUT_DRILL=1 go test -count=1 -timeout 15m -v -run '^TestSaleDrill$$' ./tests/integration
+
+# The load scripts' own Python environment, from pinned and hashed packages.
+LOAD_VENV = tests/load/.venv
+$(LOAD_VENV)/synced: tests/load/requirements.txt
+	uv venv --quiet --clear $(LOAD_VENV)
+	uv pip sync --quiet --require-hashes --python $(LOAD_VENV) $<
+	touch $@
+
+# One load scenario: make load HOST=https://... SCENARIO=hot-sku PROFILE=small.
+# Variables given to make reach run.py in its environment.
+load: $(LOAD_VENV)/synced
+	@$(LOAD_VENV)/bin/python tests/load/run.py
+
+# The unit tests of the load scripts. They need no Docker.
+test-load: $(LOAD_VENV)/synced
+	cd tests/load && .venv/bin/python -m unittest discover -s unit -t .
+	cd tests/load && .venv/bin/python -m unittest unit.locust_transport
+
+# Every load scenario at small against a local stack of its own.
+load-local:
+	BLINKUT_LOAD=1 go test -count=1 -timeout 30m -v -run '^TestLoadScenarios$$' ./tests/integration
 
 migrate:
 	go run ./cmd/migrate
